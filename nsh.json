@@ -24,7 +24,7 @@
   },
   "updater": {
     "source": "runtime",
-    "url": "https://github.com/mioclip/mioclip/releases/latest/download/latest.json",
+    "url": "https://github.com/gogogogood/mioclip/releases/latest/download/latest.json",
     "publicKey": "gqSbIm+MHIIOBrOFN09NC7nxMlDWd8Zua9l8+ORRoRg="
   }
 }
