@@ -210,6 +210,8 @@ impl Engine {
                 trigger,
                 trigger_hwnd,
                 effective_point_hwnd,
+                start_hwnd,
+                drag_overshot_window,
                 &process,
                 &profile,
                 is_ibeam,
@@ -275,6 +277,8 @@ impl Engine {
                 trigger,
                 trigger_hwnd,
                 effective_point_hwnd,
+                start_hwnd,
+                drag_overshot_window,
                 &process,
                 &profile,
                 is_ibeam,
@@ -316,7 +320,7 @@ impl Engine {
 
         let cursor_in_fg = !point_hwnd.is_invalid() && win::same_root_window(point_hwnd, hwnd);
         let uia_started = std::time::Instant::now();
-        let attempt = if profile.uia_skip {
+        let mut attempt = if profile.uia_skip {
             uia::UiaAttempt::default()
         } else {
             let uia_point = if drag_overshot_window {
@@ -330,6 +334,29 @@ impl Engine {
                 None => uia::UiaAttempt::default(),
             }
         };
+        if !profile.uia_skip
+            && !triggered_by_user
+            && !drag_overshot_window
+            && trigger.kind == crate::hook::gesture::TriggerKind::Drag
+            && attempt.outcome.is_none()
+            && attempt.text_only.is_none()
+            && !attempt.is_password
+            && trigger.mouse_start != trigger.mouse_end
+            && !start_hwnd.is_invalid()
+            && win::same_root_window(start_hwnd, hwnd)
+            && let Some(uia) = &self.uia
+        {
+            let rescue = uia.capture_drag_start_rescue(trigger.mouse_start);
+            if rescue.is_password || rescue.outcome.is_some() || rescue.text_only.is_some() {
+                tracing::debug!(
+                    process = %process,
+                    start = ?trigger.mouse_start,
+                    end = ?trigger.mouse_end,
+                    "rescued drag selection from mouse_start after mouse_end missed"
+                );
+                attempt = rescue;
+            }
+        }
         let uia_ms = uia_started.elapsed().as_millis() as u64;
 
         // Abort entire capture immediately if UIA reported IsPassword == true.
@@ -369,6 +396,8 @@ impl Engine {
                             trigger,
                             trigger_hwnd,
                             effective_point_hwnd,
+                            start_hwnd,
+                            drag_overshot_window,
                             &process,
                             &profile,
                             is_ibeam,
@@ -383,6 +412,8 @@ impl Engine {
                     trigger,
                     trigger_hwnd,
                     effective_point_hwnd,
+                    start_hwnd,
+                    drag_overshot_window,
                     &process,
                     &profile,
                     is_ibeam,
@@ -894,11 +925,18 @@ impl Engine {
         trigger: &Trigger,
         trigger_hwnd: windows::Win32::Foundation::HWND,
         point_hwnd: windows::Win32::Foundation::HWND,
+        start_hwnd: windows::Win32::Foundation::HWND,
+        drag_overshot_window: bool,
         process: &str,
         profile: &EffectiveWindowProfile,
         is_ibeam: bool,
         win32_probe: Option<&legacy::Win32ControlProbe>,
     ) -> (bool, bool) {
+        let edit_point = if drag_overshot_window {
+            trigger.mouse_start
+        } else {
+            trigger.mouse_end
+        };
         match profile.editable {
             EditablePolicy::Never => (false, false),
             EditablePolicy::Always => (true, false),
@@ -908,8 +946,7 @@ impl Engine {
                     && (trigger.hwnd == 0 || win::same_root_window(trigger_hwnd, hwnd))
                     && win::cursor_matches(trigger.down_cursor, &profile.editable_cursors)
                     && win::cursor_matches(trigger.up_cursor, &profile.editable_cursors)
-                    && (!profile.client_area_only
-                        || win::is_client_point(point_hwnd, trigger.mouse_end));
+                    && (!profile.client_area_only || win::is_client_point(point_hwnd, edit_point));
                 (matched, false)
             }
             EditablePolicy::Default | EditablePolicy::Unknown => {
@@ -928,7 +965,7 @@ impl Engine {
                 }
                 if !profile.is_browser
                     && (win::is_window_editable(hwnd, process)
-                        || win::is_point_window_editable(trigger.mouse_end, process))
+                        || win::is_point_window_editable(edit_point, process))
                 {
                     return (true, false);
                 }
@@ -936,14 +973,24 @@ impl Engine {
                     return (is_ibeam, false);
                 }
                 if let Some(uia) = self.uia.as_ref() {
-                    match uia.point_editability(trigger.mouse_end, is_ibeam) {
+                    match uia.point_editability(edit_point, is_ibeam) {
                         uia::PointEditability::Editable => (true, true),
-                        uia::PointEditability::ReadOnly | uia::PointEditability::Protected => {
-                            (false, false)
+                        uia::PointEditability::ReadOnly => {
+                            if trigger.kind == crate::hook::gesture::TriggerKind::Drag
+                                && !drag_overshot_window
+                                && !start_hwnd.is_invalid()
+                                && win::same_root_window(start_hwnd, hwnd)
+                                && uia.is_focused_editable_for_point(trigger.mouse_start)
+                            {
+                                (true, true)
+                            } else {
+                                (false, false)
+                            }
                         }
+                        uia::PointEditability::Protected => (false, false),
                         uia::PointEditability::Opaque if !profile.is_browser => {
                             let (verdict, _) = legacy::probe_msaa_at_timeout(
-                                trigger.mouse_end,
+                                edit_point,
                                 std::time::Duration::from_millis(legacy::MSAA_TIMEOUT_MS),
                             );
                             match verdict {
@@ -958,7 +1005,7 @@ impl Engine {
                     }
                 } else if !profile.is_browser {
                     let (verdict, _) = legacy::probe_msaa_at_timeout(
-                        trigger.mouse_end,
+                        edit_point,
                         std::time::Duration::from_millis(legacy::MSAA_TIMEOUT_MS),
                     );
                     match verdict {

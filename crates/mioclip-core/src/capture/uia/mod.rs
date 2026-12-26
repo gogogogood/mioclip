@@ -350,7 +350,7 @@ impl UiaCapture {
         PointEditability::Opaque
     }
 
-    fn is_focused_editable_for_point(&self, point: crate::types::Point) -> bool {
+    pub(crate) fn is_focused_editable_for_point(&self, point: crate::types::Point) -> bool {
         let Ok(focused) = self.automation.get_focused_element() else {
             return false;
         };
@@ -387,6 +387,68 @@ impl UiaCapture {
             return true;
         }
         false
+    }
+
+    fn is_point_in_focused_element(&self, point: crate::types::Point) -> bool {
+        let Ok(focused) = self.automation.get_focused_element() else {
+            return false;
+        };
+        if is_password_element(&focused) {
+            return false;
+        }
+        let Ok(rect) = focused.get_bounding_rectangle() else {
+            return false;
+        };
+        let width = rect.get_width();
+        let height = rect.get_height();
+        width > 0
+            && height > 0
+            && point.x >= rect.get_left()
+            && point.x <= rect.get_right()
+            && point.y >= rect.get_top()
+            && point.y <= rect.get_bottom()
+    }
+
+    /// Rescue a drag selection whose mouse-up drifted onto same-window chrome
+    /// (e.g. browser bookmarks bar or toolbar buttons) by probing `mouse_start`.
+    pub fn capture_drag_start_rescue(&self, mouse_start: crate::types::Point) -> UiaAttempt {
+        let (start_ct, start_probe) = self.under_cursor(mouse_start);
+        match start_probe.read {
+            RangeRead::Located(outcome) => UiaAttempt {
+                control_type: start_ct,
+                outcome: Some(*outcome),
+                ..UiaAttempt::default()
+            },
+            RangeRead::Protected => UiaAttempt {
+                control_type: start_ct,
+                focused_editable: Some(false),
+                is_password: true,
+                ..UiaAttempt::default()
+            },
+            RangeRead::TextOnly(text) => {
+                if self.is_point_in_focused_element(mouse_start) {
+                    let mut attempt = self.at_focus();
+                    if attempt.is_password || attempt.outcome.is_some() {
+                        return attempt;
+                    }
+                    attempt.text_only = Some(text);
+                    return attempt;
+                }
+                UiaAttempt {
+                    control_type: start_ct,
+                    text_only: Some(text),
+                    ..UiaAttempt::default()
+                }
+            }
+            RangeRead::NoPattern | RangeRead::Nothing => {
+                if !should_skip_focus_fallback(start_ct)
+                    && self.is_point_in_focused_element(mouse_start)
+                {
+                    return self.at_focus();
+                }
+                UiaAttempt::default()
+            }
+        }
     }
 
     /// Hotkey-triggered UIA selection read:
