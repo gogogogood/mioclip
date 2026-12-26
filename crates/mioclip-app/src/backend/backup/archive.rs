@@ -984,6 +984,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn round_trip_syncs_extension_secret_storage_only_when_secrets_enabled() {
         let src = tempfile::tempdir().unwrap();

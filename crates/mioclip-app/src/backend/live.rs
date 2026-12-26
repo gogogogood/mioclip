@@ -95,6 +95,7 @@ impl AppBackend for LiveBackend {
             return false;
         };
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        #[allow(clippy::unnecessary_cast)]
         let target_hwnd = win::foreground_window()
             .filter(|&h| !win::is_current_process_window(h))
             .map_or(m.last_source, |h| h.0 as isize);

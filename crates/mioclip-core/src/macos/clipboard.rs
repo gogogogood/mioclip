@@ -565,8 +565,8 @@ pub(crate) fn read_for_history(
                 }
             }
         }
-        let source_app = crate::macos::win::foreground_window()
-            .and_then(crate::macos::win::process_name)
+        let source_app = crate::win::foreground_window()
+            .and_then(crate::win::process_name)
             .unwrap_or_default();
         if let Some(text) = read_text()
             && !text.trim().is_empty()

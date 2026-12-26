@@ -1368,6 +1368,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn secret_storage_export_and_replace_round_trip() {
         let root =

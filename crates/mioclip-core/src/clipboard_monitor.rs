@@ -164,7 +164,7 @@ pub fn focus_window_for_paste(hwnd: isize) -> bool {
     #[cfg(target_os = "macos")]
     {
         if hwnd > 0 {
-            crate::macos::win::activate_window(crate::macos::win::to_hwnd(hwnd))
+            crate::win::activate_window(crate::win::to_hwnd(hwnd))
         } else {
             false
         }
@@ -178,6 +178,7 @@ pub fn focus_window_for_paste(hwnd: isize) -> bool {
 
 /// Decodes an uncompressed 32-bit (`BI_RGB` / `BI_BITFIELDS`) or 24-bit (`BI_RGB`)
 /// Windows `CF_DIB` payload into top-down RGBA bytes.
+#[cfg(any(windows, test))]
 pub(crate) fn decode_cf_dib_to_rgba(dib: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     if dib.len() < 40 || dib.len() > MAX_HISTORY_DIB_BYTES {
         return None;
