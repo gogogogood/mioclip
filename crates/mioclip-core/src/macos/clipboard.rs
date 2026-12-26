@@ -540,6 +540,45 @@ pub(crate) fn capture_via_clipboard(
     result
 }
 
+/// Polls `NSPasteboard::changeCount` for an app's own `copy_on_select` write within `window_ms`.
+/// Never synthesizes keys and never overwrites/restores the pasteboard.
+pub(crate) fn read_auto_copy(
+    trigger: &crate::hook::gesture::Trigger,
+    window_ms: u32,
+) -> Option<(String, Option<String>)> {
+    if trigger.clipboard_sequence == 0 || window_ms == 0 {
+        return None;
+    }
+    let same_fg = || {
+        crate::win::foreground_window().is_some_and(|fg| trigger.hwnd == 0 || fg.0 == trigger.hwnd)
+    };
+    let max_cold_ms = window_ms.max(2_000);
+    let mut checked_seq: Option<u32> = None;
+    let mut attempted_initial_sample = false;
+    while {
+        let elapsed = crate::win::tick_count().wrapping_sub(trigger.release_ms);
+        same_fg() && (elapsed <= window_ms || (!attempted_initial_sample && elapsed <= max_cold_ms))
+    } {
+        attempted_initial_sample = true;
+        let seq = change_count();
+        if seq != trigger.clipboard_sequence && checked_seq != Some(seq) {
+            checked_seq = Some(seq);
+            if let Some(raw) = read_text() {
+                let cleaned = crate::capture::text::clean(&raw);
+                if crate::capture::text::is_meaningful(&cleaned) {
+                    return Some((cleaned, read_html()));
+                }
+            }
+        }
+        let elapsed = crate::win::tick_count().wrapping_sub(trigger.release_ms);
+        if elapsed >= window_ms {
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    None
+}
+
 pub(crate) fn read_for_history(
     save_images: bool,
 ) -> Option<crate::clipboard_monitor::ClipboardCaptured> {

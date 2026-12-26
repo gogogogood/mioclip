@@ -37,6 +37,7 @@ static LAST_MOVE_MS: AtomicU32 = AtomicU32::new(0);
 static DRAG_EXCEEDED: AtomicBool = AtomicBool::new(false);
 static DRAG_SAW_IBEAM: AtomicBool = AtomicBool::new(false);
 static LAST_CURSOR_SAMPLE_MS: AtomicU32 = AtomicU32::new(0);
+static DOWN_CLIPBOARD_SEQ: AtomicU32 = AtomicU32::new(0);
 static BAR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CALLBACK_HITS: AtomicUsize = AtomicUsize::new(0);
 
@@ -274,6 +275,10 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
             DRAG_EXCEEDED.store(false, Ordering::Relaxed);
             DRAG_SAW_IBEAM.store(false, Ordering::Relaxed);
             LAST_CURSOR_SAMPLE_MS.store(now_ms, Ordering::Relaxed);
+            // Sample pasteboard changeCount at mouse-down because macOS LISTEN_ONLY event
+            // taps deliver asynchronously: by the time LeftUp's snapshot runs, native apps
+            // with copy_on_select (e.g. Herdr) may already have written the clipboard.
+            DOWN_CLIPBOARD_SEQ.store(crate::capture::clipboard::change_count(), Ordering::Relaxed);
             LEFT_DOWN.store(true, Ordering::Relaxed);
             MouseEventKind::LeftDown
         }
@@ -373,6 +378,17 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
         (0, 0, 0, Rect::default(), 0, Rect::default())
     };
 
+    let up_clipboard_seq = if kind == MouseEventKind::LeftUp {
+        let down_seq = DOWN_CLIPBOARD_SEQ.swap(0, Ordering::Relaxed);
+        if down_seq != 0 {
+            down_seq
+        } else {
+            crate::capture::clipboard::change_count()
+        }
+    } else {
+        0
+    };
+
     Some(RawMouseEvent {
         kind,
         point,
@@ -387,11 +403,7 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
         foreground_rect,
         cursor,
         saw_ibeam,
-        clipboard_sequence: if kind == MouseEventKind::LeftUp {
-            crate::capture::clipboard::change_count()
-        } else {
-            0
-        },
+        clipboard_sequence: up_clipboard_seq,
     })
 }
 

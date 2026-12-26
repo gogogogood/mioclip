@@ -339,6 +339,24 @@ pub fn bundle_id(pid: i32) -> Option<String> {
     })
 }
 
+pub fn bundle_path(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    autoreleasepool(|_| {
+        let app = running_app_for_pid(pid);
+        if app.is_null() {
+            return None;
+        }
+        let bundle_url: *mut AnyObject = unsafe { msg_send![app, bundleURL] };
+        if bundle_url.is_null() {
+            return None;
+        }
+        let path_obj: *mut AnyObject = unsafe { msg_send![bundle_url, path] };
+        ns_to_string(path_obj).filter(|s| !s.is_empty())
+    })
+}
+
 fn ax_focused_window(pid: i32) -> Option<CfGuard> {
     if pid <= 0 {
         return None;
@@ -506,8 +524,8 @@ pub fn activate_window(hwnd: NativeWindow) -> bool {
     })
 }
 
-fn woken_map() -> &'static Mutex<HashMap<i32, Instant>> {
-    static WOKEN: OnceLock<Mutex<HashMap<i32, Instant>>> = OnceLock::new();
+fn woken_map() -> &'static Mutex<HashMap<i32, Option<Instant>>> {
+    static WOKEN: OnceLock<Mutex<HashMap<i32, Option<Instant>>>> = OnceLock::new();
     WOKEN.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -588,25 +606,37 @@ pub(crate) fn was_woken_within(pid: i32, window: Duration) -> bool {
     woken_map()
         .lock()
         .ok()
-        .and_then(|guard| guard.get(&pid).map(|t| t.elapsed() < window))
-        .unwrap_or(false)
+        .and_then(|guard| guard.get(&pid).copied().flatten())
+        .is_some_and(|t| t.elapsed() < window)
 }
 
 /// Enable `AXEnhancedUserInterface` and `AXManualAccessibility` once per Chromium/Electron/Firefox PID
 /// so accessibility text attributes populate reliably (same strategy used by PopClip/selection-hook).
+/// Native/GPUI apps (such as Herdr) are skipped so we never disturb their accessibility or rendering state.
 pub fn wake_chromium_uia(hwnd: NativeWindow) -> bool {
     let pid = hwnd.0 as i32;
     if pid <= 0 || pid == std::process::id() as i32 || !accessibility_trusted() {
         return false;
     }
-    if bundle_id(pid).as_deref().is_some_and(is_system_ui_bundle) {
+    if let Ok(guard) = woken_map().lock()
+        && guard.contains_key(&pid)
+    {
+        return false;
+    }
+    let process = process_name(hwnd).unwrap_or_default();
+    let bid = bundle_id(pid);
+    let bpath = bundle_path(pid);
+    if !should_proactively_wake_app(&process, bid.as_deref(), bpath.as_deref()) {
+        if let Ok(mut guard) = woken_map().lock() {
+            guard.entry(pid).or_insert(None);
+        }
         return false;
     }
     if let Ok(mut guard) = woken_map().lock() {
         if guard.contains_key(&pid) {
             return false;
         }
-        guard.insert(pid, Instant::now());
+        guard.insert(pid, Some(Instant::now()));
     }
     let Some(app_el) = CfGuard::new(unsafe { AXUIElementCreateApplication(pid) }) else {
         return false;
@@ -950,6 +980,59 @@ pub fn is_cursor_ibeam(cursor: isize) -> bool {
     cursor == 1
 }
 
+/// Matches a sampled macOS cursor token (`1` = I-Beam, `0` = non-IBeam) against
+/// declarative `editableCursors` entries from an adapter rule.
+pub fn cursor_matches(cursor: isize, allowed: &[crate::manifest::CursorKind]) -> bool {
+    use crate::manifest::CursorKind;
+    if is_cursor_ibeam(cursor) {
+        allowed.contains(&CursorKind::Ibeam)
+    } else {
+        allowed.iter().any(|c| {
+            matches!(
+                c,
+                CursorKind::Arrow | CursorKind::Hidden | CursorKind::Custom
+            )
+        })
+    }
+}
+
+fn point_inside_insets(rect: Rect, point: Point, insets: crate::manifest::WindowInsets) -> bool {
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return false;
+    }
+    let left = rect.left.saturating_add(insets.left.max(0));
+    let top = rect.top.saturating_add(insets.top.max(0));
+    let right = rect.right.saturating_sub(insets.right.max(0));
+    let bottom = rect.bottom.saturating_sub(insets.bottom.max(0));
+    if right <= left || bottom <= top {
+        return false;
+    }
+    point.x >= left && point.x < right && point.y >= top && point.y < bottom
+}
+
+/// Checks whether Quartz `point` falls inside `hwnd`'s window bounds after applying logical `insets`.
+pub fn is_point_inside_client_insets(
+    hwnd: NativeWindow,
+    point: Point,
+    insets: crate::manifest::WindowInsets,
+) -> bool {
+    let pid = hwnd.0 as i32;
+    if pid <= 0 {
+        return false;
+    }
+    let (hit_hwnd, is_overlay, hit_rect, fg_rect) = hit_test_and_fg_rects(point, pid);
+    if is_overlay {
+        return false;
+    }
+    let rect =
+        if hit_hwnd == hwnd.0 && hit_rect.right > hit_rect.left && hit_rect.bottom > hit_rect.top {
+            hit_rect
+        } else {
+            fg_rect
+        };
+    point_inside_insets(rect, point, insets)
+}
+
 fn hotspot_eq(a: CGPoint, b: (f64, f64)) -> bool {
     (a.x - b.0).abs() <= 0.5 && (a.y - b.1).abs() <= 0.5
 }
@@ -1117,6 +1200,58 @@ mod tests {
         assert!(!should_proactively_wake_bundle("com.apple.finder"));
         assert!(!should_proactively_wake_bundle("com.apple.Terminal"));
         assert!(!should_proactively_wake_bundle("com.apple.Notes"));
+        assert!(!should_proactively_wake_app(
+            "herdr",
+            Some("dev.herdr.app"),
+            None
+        ));
+    }
+
+    #[test]
+    fn point_inside_insets_respects_top_and_edge_insets() {
+        let rect = Rect {
+            left: 100,
+            top: 50,
+            right: 900,
+            bottom: 650,
+        };
+        let insets = crate::manifest::WindowInsets {
+            top: 40,
+            right: 10,
+            bottom: 12,
+            left: 8,
+        };
+        // Title bar / top inset rejected.
+        assert!(!point_inside_insets(rect, Point::new(200, 89), insets));
+        // Inside adjusted rect accepted.
+        assert!(point_inside_insets(rect, Point::new(108, 90), insets));
+        assert!(point_inside_insets(rect, Point::new(889, 637), insets));
+        // Edge insets rejected.
+        assert!(!point_inside_insets(rect, Point::new(107, 120), insets));
+        assert!(!point_inside_insets(rect, Point::new(890, 120), insets));
+        assert!(!point_inside_insets(rect, Point::new(200, 638), insets));
+        // Collapsed or invalid rect rejected.
+        assert!(!point_inside_insets(
+            Rect::default(),
+            Point::new(0, 0),
+            insets
+        ));
+    }
+
+    #[test]
+    fn cursor_matches_handles_ibeam_and_non_ibeam_sets() {
+        use crate::manifest::CursorKind;
+        assert!(cursor_matches(1, &[CursorKind::Ibeam]));
+        assert!(!cursor_matches(0, &[CursorKind::Ibeam]));
+        assert!(cursor_matches(0, &[CursorKind::Arrow]));
+        assert!(cursor_matches(0, &[CursorKind::Hidden]));
+        assert!(cursor_matches(0, &[CursorKind::Custom]));
+        assert!(!cursor_matches(1, &[CursorKind::Arrow, CursorKind::Hidden]));
+        assert!(cursor_matches(
+            0,
+            &[CursorKind::Ibeam, CursorKind::Arrow, CursorKind::Hidden]
+        ));
+        assert!(!cursor_matches(0, &[]));
     }
 
     #[test]

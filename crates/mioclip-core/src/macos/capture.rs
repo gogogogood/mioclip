@@ -81,8 +81,6 @@ impl Engine {
             .rules
             .resolve_capture_profile(&fg_snap, None, None, None, None);
 
-        win::wake_chromium_uia(hwnd);
-
         let is_ibeam =
             win::is_cursor_ibeam(trigger.down_cursor) || win::is_cursor_ibeam(trigger.up_cursor);
 
@@ -100,6 +98,38 @@ impl Engine {
             return None;
         }
 
+        if !triggered_by_user && !is_ibeam && !trigger.saw_ibeam {
+            if profile.suppress_non_ibeam {
+                tracing::debug!(
+                    process = %process,
+                    "gesture suppressed by rule with non-IBeam cursor; ignoring"
+                );
+                return None;
+            }
+            if !profile.client_insets.is_zero()
+                && (!win::is_point_inside_client_insets(
+                    hwnd,
+                    trigger.mouse_start,
+                    profile.client_insets,
+                ) || (trigger.kind != TriggerKind::Drag
+                    && !win::is_point_inside_client_insets(
+                        hwnd,
+                        trigger.mouse_end,
+                        profile.client_insets,
+                    )))
+            {
+                tracing::debug!(
+                    process = %process,
+                    "non-IBeam gesture outside adapter clientInsets; ignoring"
+                );
+                return None;
+            }
+        }
+
+        if !profile.uia_skip {
+            win::wake_chromium_uia(hwnd);
+        }
+
         let prefer_place = match profile.prefer_place {
             crate::manifest::BarPlacePolicy::Below => Some(crate::types::Place::Below),
             crate::manifest::BarPlacePolicy::Above => Some(crate::types::Place::Above),
@@ -114,7 +144,8 @@ impl Engine {
             );
             return None;
         }
-        if let Some(focused) = ax_focused_element(pid)
+        if !profile.uia_skip
+            && let Some(focused) = ax_focused_element(pid)
             && ax_is_secure_element(focused.as_ptr().cast_mut())
         {
             tracing::debug!(
@@ -124,12 +155,7 @@ impl Engine {
             return None;
         }
         if trigger.kind == TriggerKind::Hold {
-            let is_editable = match profile.editable {
-                crate::manifest::EditablePolicy::Never => false,
-                crate::manifest::EditablePolicy::Always => true,
-                _ => ax_focused_element(pid)
-                    .is_some_and(|el| ax_element_is_editable(el.as_ptr().cast_mut())),
-            };
+            let is_editable = resolve_editability(hwnd, trigger, &profile, is_ibeam, None);
             if !is_editable {
                 tracing::debug!(
                     process = %process,
@@ -154,24 +180,59 @@ impl Engine {
             });
         }
 
-        if !triggered_by_user && !is_ibeam && !trigger.saw_ibeam && profile.suppress_non_ibeam {
-            tracing::debug!(
-                process = %process,
-                "gesture suppressed by rule with non-IBeam cursor; ignoring"
-            );
-            return None;
+        let auto_copy_eligible = profile.auto_copy_ms.filter(|&ms| ms > 0).is_some()
+            && !triggered_by_user
+            && (trigger.hwnd == 0 || trigger.hwnd == hwnd.0)
+            && trigger.clipboard_sequence != 0
+            && profile.mode != Some(crate::rules::AppCaptureMode::PureUia)
+            && (self.clipboard_enabled
+                || profile.mode == Some(crate::rules::AppCaptureMode::Aggressive));
+
+        // Fast path for auto-copy adapters that skip AX/UIA (e.g. Herdr GPUI terminal).
+        if profile.uia_skip && auto_copy_eligible {
+            if let Some(auto_ms) = profile.auto_copy_ms
+                && let Some((cleaned, html)) = clipboard::read_auto_copy(trigger, auto_ms)
+            {
+                let is_editable = resolve_editability(hwnd, trigger, &profile, is_ibeam, None);
+                tracing::debug!(
+                    process = %process,
+                    auto_ms,
+                    elapsed_ms = win::tick_count().wrapping_sub(trigger.release_ms),
+                    chars = cleaned.chars().count(),
+                    "captured text via auto-copy (uia skipped)"
+                );
+                return Some(Selection {
+                    text: cleaned,
+                    html,
+                    deferred: false,
+                    method: CaptureMethod::Clipboard,
+                    pos_level: trigger.fallback_pos_level,
+                    mouse_start: trigger.mouse_start,
+                    mouse_end: trigger.mouse_end,
+                    process,
+                    hwnd: hwnd.0,
+                    trigger_kind: Some(trigger.kind),
+                    is_editable,
+                    prefer_place,
+                    ..Default::default()
+                });
+            }
+            if !profile.allow_ctrl_c {
+                tracing::debug!(
+                    process = %process,
+                    before_seq = trigger.clipboard_sequence,
+                    now_seq = clipboard::change_count(),
+                    "auto-copy returned nothing and allowCtrlC is false; skipping"
+                );
+                return None;
+            }
         }
 
         // Tier 1: macOS Accessibility API (`AXUIElement`) — zero clipboard perturbation.
-        if win::accessibility_trusted() {
-            if let Some(ax_sel) = capture_via_ax(
-                trigger,
-                pid,
-                &process,
-                hwnd.0,
-                prefer_place,
-                profile.editable,
-            ) {
+        if !profile.uia_skip && win::accessibility_trusted() {
+            if let Some(ax_sel) =
+                capture_via_ax(trigger, pid, &process, hwnd.0, prefer_place, &profile)
+            {
                 return Some(ax_sel);
             }
             // Newly woken Chromium/Electron/Firefox PIDs build their AX tree asynchronously,
@@ -186,14 +247,9 @@ impl Engine {
             };
             for attempt in 1..=retries {
                 std::thread::sleep(Duration::from_millis(delay_ms));
-                if let Some(ax_sel) = capture_via_ax(
-                    trigger,
-                    pid,
-                    &process,
-                    hwnd.0,
-                    prefer_place,
-                    profile.editable,
-                ) {
+                if let Some(ax_sel) =
+                    capture_via_ax(trigger, pid, &process, hwnd.0, prefer_place, &profile)
+                {
                     tracing::debug!(
                         process = %process,
                         attempt,
@@ -205,10 +261,35 @@ impl Engine {
             }
         }
 
+        // Non-`uia_skip` auto-copy adapters (e.g. terminals running TUI agents).
+        if !profile.uia_skip
+            && auto_copy_eligible
+            && let Some(auto_ms) = profile.auto_copy_ms
+            && let Some((cleaned, html)) = clipboard::read_auto_copy(trigger, auto_ms)
+        {
+            let is_editable = resolve_editability(hwnd, trigger, &profile, is_ibeam, None);
+            return Some(Selection {
+                text: cleaned,
+                html,
+                deferred: false,
+                method: CaptureMethod::Clipboard,
+                pos_level: trigger.fallback_pos_level,
+                mouse_start: trigger.mouse_start,
+                mouse_end: trigger.mouse_end,
+                process,
+                hwnd: hwnd.0,
+                trigger_kind: Some(trigger.kind),
+                is_editable,
+                prefer_place,
+                ..Default::default()
+            });
+        }
+
         // Tier 2: Auto-copy detection / `AXMenuBar` Copy & `NSPasteboard` fallback.
         let auto_copied = trigger.clipboard_sequence != 0
             && clipboard::change_count() != trigger.clipboard_sequence;
-        let copy_menu_enabled = if !triggered_by_user && !auto_copied {
+        let allow_synthetic_copy = profile.allow_ctrl_c;
+        let copy_menu_enabled = if !triggered_by_user && !auto_copied && allow_synthetic_copy {
             let enabled = win::edit_menu_enabled(pid, win::EditMenuItem::Copy);
             if enabled == Some(false) {
                 tracing::debug!(process = %process, "capture skipped: copy menu disabled");
@@ -224,7 +305,6 @@ impl Engine {
             Some(crate::rules::AppCaptureMode::Aggressive) => true,
             _ => self.clipboard_enabled,
         };
-        let allow_synthetic_copy = profile.allow_ctrl_c;
 
         let allow_fallback = triggered_by_user
             || auto_copied
@@ -249,10 +329,15 @@ impl Engine {
             return None;
         }
 
+        let effective_shortcut = if allow_synthetic_copy || triggered_by_user {
+            profile.copy_shortcut
+        } else {
+            crate::manifest::CopyShortcut::None
+        };
         let Some((raw_text, html)) = clipboard::capture_via_clipboard(
             pid,
             fg_snap.class_name.as_deref(),
-            profile.copy_shortcut,
+            effective_shortcut,
             trigger.clipboard_sequence,
         ) else {
             tracing::debug!(process = %process, "capture skipped: clipboard returned nothing");
@@ -263,14 +348,7 @@ impl Engine {
             tracing::debug!(process = %process, "capture skipped: clipboard text not meaningful");
             return None;
         }
-        let is_editable = match profile.editable {
-            crate::manifest::EditablePolicy::Never => false,
-            crate::manifest::EditablePolicy::Always => true,
-            _ => match ax_focused_element(pid) {
-                Some(el) => ax_element_is_editable(el.as_ptr().cast_mut()),
-                None => win::edit_menu_enabled(pid, win::EditMenuItem::Cut) == Some(true),
-            },
-        };
+        let is_editable = resolve_editability(hwnd, trigger, &profile, is_ibeam, None);
 
         Some(Selection {
             text: cleaned,
@@ -884,13 +962,51 @@ fn ax_selection_corners(
     corners_from_whole_rect(r, selected_text, mouse_start, mouse_end)
 }
 
+fn resolve_editability(
+    hwnd: win::NativeWindow,
+    trigger: &Trigger,
+    profile: &crate::manifest::EffectiveWindowProfile,
+    is_ibeam: bool,
+    ax_el: Option<*mut std::ffi::c_void>,
+) -> bool {
+    use crate::manifest::EditablePolicy;
+    match profile.editable {
+        EditablePolicy::Never => false,
+        EditablePolicy::Always => true,
+        EditablePolicy::ClientCursors => {
+            (trigger.hwnd == 0 || trigger.hwnd == hwnd.0)
+                && win::cursor_matches(trigger.down_cursor, &profile.editable_cursors)
+                && win::cursor_matches(trigger.up_cursor, &profile.editable_cursors)
+                && (!profile.client_area_only
+                    || win::is_point_inside_client_insets(
+                        hwnd,
+                        trigger.mouse_end,
+                        profile.client_insets,
+                    ))
+        }
+        EditablePolicy::Default | EditablePolicy::Unknown | EditablePolicy::Win32EditOnly => {
+            if profile.uia_skip {
+                is_ibeam
+            } else if let Some(el) = ax_el {
+                ax_element_is_editable(el)
+            } else {
+                let pid = hwnd.0 as i32;
+                match ax_focused_element(pid) {
+                    Some(el) => ax_element_is_editable(el.as_ptr().cast_mut()),
+                    None => win::edit_menu_enabled(pid, win::EditMenuItem::Cut) == Some(true),
+                }
+            }
+        }
+    }
+}
+
 fn capture_via_ax(
     trigger: &Trigger,
     pid: i32,
     process: &str,
     hwnd: isize,
     prefer_place: Option<crate::types::Place>,
-    editable_policy: crate::manifest::EditablePolicy,
+    profile: &crate::manifest::EffectiveWindowProfile,
 ) -> Option<Selection> {
     let focused_guard = ax_focused_element(pid)?;
     let (matched_guard, raw) = ax_find_selected_text(&focused_guard)?;
@@ -902,9 +1018,14 @@ fn capture_via_ax(
     if !text::is_meaningful(&cleaned) {
         return None;
     }
-    let is_editable = match editable_policy {
-        crate::manifest::EditablePolicy::Never => false,
-        crate::manifest::EditablePolicy::Always => true,
+    let is_ibeam =
+        win::is_cursor_ibeam(trigger.down_cursor) || win::is_cursor_ibeam(trigger.up_cursor);
+    let is_editable = match profile.editable {
+        crate::manifest::EditablePolicy::Never
+        | crate::manifest::EditablePolicy::Always
+        | crate::manifest::EditablePolicy::ClientCursors => {
+            resolve_editability(win::NativeWindow(hwnd), trigger, profile, is_ibeam, None)
+        }
         _ => {
             ax_element_is_editable(el) || ax_element_is_editable(focused_guard.as_ptr().cast_mut())
         }

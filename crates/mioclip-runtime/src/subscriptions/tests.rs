@@ -20,13 +20,13 @@ fn seed_official_manifest_parses_cleanly_with_zero_incompatibilities() {
     let manifest = &mgr.manifests[OFFICIAL_SUBSCRIPTION_ID];
     #[cfg(target_os = "linux")]
     {
-        assert_eq!(manifest.version, "1.3.2");
+        assert_eq!(manifest.version, "1.3.4");
         assert!(manifest.items.is_empty());
     }
     #[cfg(target_os = "macos")]
     {
-        assert_eq!(manifest.version, "1.3.2");
-        assert_eq!(manifest.items.len(), 5);
+        assert_eq!(manifest.version, "1.3.4");
+        assert_eq!(manifest.items.len(), 6);
         assert!(manifest.items.iter().all(|i| i.status
             == mioclip_core::manifest::RuleSupportStatus::Supported
             && i.enabled));
@@ -135,8 +135,8 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
         RulePlatform::Macos,
     )
     .expect("seed_official.json should parse cleanly for macOS");
-    assert_eq!(parsed.version, "1.3.2");
-    assert_eq!(parsed.items.len(), 5);
+    assert_eq!(parsed.version, "1.3.4");
+    assert_eq!(parsed.items.len(), 6);
     assert!(
         parsed
             .items
@@ -145,7 +145,7 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
     );
 
     let compiled = CompiledRules::compile(&[], &[], &parsed.items);
-    assert_eq!(compiled.active_rule_count(), 5);
+    assert_eq!(compiled.active_rule_count(), 6);
 
     let finder = WindowSnapshot {
         process: "finder".to_owned(),
@@ -201,6 +201,34 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
             .resolve_capture_profile(&photos, None, None, None, None)
             .editable,
         EditablePolicy::Never
+    );
+
+    let herdr = WindowSnapshot {
+        process: "herdr".to_owned(),
+        class_name: Some("dev.herdr.app".to_owned()),
+        ..Default::default()
+    };
+    let herdr_profile = compiled.resolve_capture_profile(&herdr, None, None, None, None);
+    assert_eq!(herdr_profile.mode, Some(AppCaptureMode::Aggressive));
+    assert!(herdr_profile.uia_skip);
+    assert_eq!(herdr_profile.auto_copy_ms, Some(350));
+    assert!(!herdr_profile.allow_ctrl_c);
+    assert!(!herdr_profile.allow_deferred);
+    assert_eq!(herdr_profile.editable, EditablePolicy::ClientCursors);
+    assert!(herdr_profile.client_area_only);
+    assert_eq!(herdr_profile.client_insets.top, 40);
+    assert_eq!(herdr_profile.paste_settle_ms, Some(60));
+
+    let uuremote = WindowSnapshot {
+        process: "uuremote".to_owned(),
+        class_name: Some("com.netease.uuremote".to_owned()),
+        ..Default::default()
+    };
+    assert_eq!(
+        compiled
+            .resolve_capture_profile(&uuremote, None, None, None, None)
+            .mode,
+        Some(AppCaptureMode::Disabled)
     );
 }
 
@@ -338,7 +366,7 @@ fn seed_upgrade_replaces_older_cached_official_and_blocks_remote_downgrade() {
 
     let mut mgr = SubscriptionManager::load_in(Some(dir.clone()));
     let manifest = &mgr.manifests[OFFICIAL_SUBSCRIPTION_ID];
-    assert_eq!(manifest.version, "1.3.2");
+    assert_eq!(manifest.version, "1.3.4");
     #[cfg(windows)]
     {
         assert!(manifest.items.iter().any(|i| i.id == "fork-git-client"));
@@ -364,7 +392,7 @@ fn seed_upgrade_replaces_older_cached_official_and_blocks_remote_downgrade() {
     }]);
 
     let after = SubscriptionManager::load_in(Some(dir.clone()));
-    assert_eq!(after.manifests[OFFICIAL_SUBSCRIPTION_ID].version, "1.3.2");
+    assert_eq!(after.manifests[OFFICIAL_SUBSCRIPTION_ID].version, "1.3.4");
     #[cfg(windows)]
     assert!(
         after.manifests[OFFICIAL_SUBSCRIPTION_ID]
