@@ -596,7 +596,13 @@ pub(super) fn deliver(event: Message) {
     m.button_roots = button_roots;
     m.source = s.hwnd;
     if s.hwnd != 0 {
-        m.last_source = s.hwnd;
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        let is_own = win::is_current_process_window(win::to_hwnd(s.hwnd));
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        let is_own = false;
+        if !is_own {
+            m.last_source = s.hwnd;
+        }
     }
     mioclip_core::hook::MouseHook::set_bar_active(true);
     m.stats.record_popup(trigger, stats::LocalNow::now());

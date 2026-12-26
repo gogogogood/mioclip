@@ -294,6 +294,8 @@ fn save_then_load_is_the_identity() {
         disabled_commands: Vec::new(),
         tools_hotkey: "Ctrl+Shift+Space".into(),
         tools_shortcut_enabled: false,
+        clipboard_hotkey: String::new(),
+        clipboard_shortcut_enabled: false,
         extra: Map::new(),
     };
     original.extra.insert("scratch".into(), json!(7));
@@ -828,7 +830,9 @@ fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
     let (mut parsed, warnings) = Settings::from_value(&json!({
         "disabled commands": ["ext.a#cmd1", "ext.a#cmd1", "ext.b#cmd2"],
         "tools hotkey": "Alt+Space",
-        "tools shortcut enabled": true
+        "tools shortcut enabled": true,
+        "clipboard hotkey": "Ctrl+Alt+V",
+        "clipboard shortcut enabled": true
     }));
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
@@ -839,6 +843,8 @@ fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
     assert!(!parsed.is_command_disabled("ext.a", "cmd2"));
     assert_eq!(parsed.tools_hotkey, "Alt+Space");
     assert!(parsed.tools_shortcut_enabled);
+    assert_eq!(parsed.clipboard_hotkey, "Ctrl+Alt+V");
+    assert!(parsed.clipboard_shortcut_enabled);
 
     let sync = parsed.sync_value();
     assert_eq!(
@@ -847,10 +853,14 @@ fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
     );
     assert!(sync.get("tools hotkey").is_none());
     assert!(sync.get("tools shortcut enabled").is_none());
+    assert!(sync.get("clipboard hotkey").is_none());
+    assert!(sync.get("clipboard shortcut enabled").is_none());
 
     let local = parsed.local_value();
     assert_eq!(local["tools hotkey"], "Alt+Space");
     assert_eq!(local["tools shortcut enabled"], true);
+    assert_eq!(local["clipboard hotkey"], "Ctrl+Alt+V");
+    assert_eq!(local["clipboard shortcut enabled"], true);
 
     parsed.remove_extension("ext.a");
     assert_eq!(parsed.disabled_commands, vec!["ext.b#cmd2".to_owned()]);

@@ -95,12 +95,15 @@ impl AppBackend for LiveBackend {
             return false;
         };
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        let actual_fg = win::foreground_window();
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         #[allow(clippy::unnecessary_cast)]
-        let target_hwnd = win::foreground_window()
-            .filter(|&h| !win::is_current_process_window(h))
-            .map_or(m.last_source, |h| h.0 as isize);
+        let (target_hwnd, remember_hwnd) = match actual_fg {
+            Some(h) => (h.0 as isize, !win::is_current_process_window(h)),
+            None => (m.last_source, false),
+        };
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-        let target_hwnd = m.last_source;
+        let (target_hwnd, remember_hwnd) = (m.last_source, false);
 
         let rev = m.revision.wrapping_add(1);
         m.revision = rev;
@@ -108,7 +111,7 @@ impl AppBackend for LiveBackend {
         m.button_roots = button_roots;
         m.current_labels = labels.clone();
         m.source = target_hwnd;
-        if target_hwnd != 0 {
+        if remember_hwnd && target_hwnd != 0 {
             m.last_source = target_hwnd;
         }
         m.is_tools_bar = true;
@@ -125,6 +128,62 @@ impl AppBackend for LiveBackend {
         .to_string();
         mioclip_core::hook::MouseHook::set_bar_active(true);
         EVENT_WAITER.notify();
+        true
+    }
+
+    fn trigger_clipboard_bar(&self) -> bool {
+        let Some(raw_text) = mioclip_core::read_clipboard_text() else {
+            return false;
+        };
+        if raw_text.trim().is_empty() {
+            return false;
+        }
+        let html = mioclip_core::read_clipboard_html();
+        let point = win::cursor_pos();
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        let actual_fg = win::foreground_window();
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        let actual_fg: Option<win::NativeWindow> = None;
+        let (target_hwnd, process) = {
+            let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+            if !m.started && capture::spawn(m.shared.clone(), deliver).is_ok() {
+                m.started = true;
+            }
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            #[allow(clippy::unnecessary_cast)]
+            let hwnd = actual_fg.map_or(m.last_source, |h| h.0 as isize);
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            let hwnd = m.last_source;
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let proc_name = actual_fg
+                .filter(|&h| !win::is_current_process_window(h))
+                .and_then(win::process_name)
+                .unwrap_or_default();
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            let proc_name = String::new();
+            (hwnd, proc_name)
+        };
+        let sel = mioclip_core::Selection {
+            text: raw_text,
+            html,
+            deferred: false,
+            method: mioclip_core::CaptureMethod::Clipboard,
+            pos_level: mioclip_core::PosLevel::MouseSingle,
+            mouse_start: point,
+            mouse_end: point,
+            process,
+            hwnd: target_hwnd,
+            trigger_kind: Some(mioclip_core::TriggerKind::Drag),
+            is_editable: false,
+            from_clipboard_fallback: true,
+            ..Default::default()
+        };
+        tracing::debug!(
+            hwnd = target_hwnd,
+            chars = sel.text.chars().count(),
+            "clipboard bar hotkey triggered"
+        );
+        deliver(mioclip_runtime::capture::Message::Show(Box::new(sel), true));
         true
     }
 

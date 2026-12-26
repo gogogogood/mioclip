@@ -1129,6 +1129,9 @@ pub fn match_actions(
                     }));
                 }
             } else {
+                if selection.from_clipboard_fallback && offer.extension_id == "mioclip.copy" {
+                    continue;
+                }
                 let effective_options = if !offer.options.is_empty() {
                     &offer.options
                 } else {
@@ -1328,6 +1331,9 @@ fn match_offer_children_with_cache(
                     }));
                 }
             } else {
+                if selection.from_clipboard_fallback && child_offer.extension_id == "mioclip.copy" {
+                    continue;
+                }
                 let effective_options = if !child_offer.options.is_empty() {
                     &child_offer.options
                 } else {

@@ -39,6 +39,46 @@ pub use rules::{
 };
 pub use types::{Anchor, CaptureMethod, Place, Point, PosLevel, Rect, Selection};
 
+/// Read the current clipboard plain text without simulating copy or mutating the clipboard.
+pub fn read_clipboard_text() -> Option<String> {
+    #[cfg(windows)]
+    {
+        capture::clipboard::read_text()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::clipboard::read_text()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::clipboard::read_text()
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// Read the current clipboard HTML fragment without simulating copy or mutating the clipboard.
+pub fn read_clipboard_html() -> Option<String> {
+    #[cfg(windows)]
+    {
+        capture::clipboard::read_html()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::clipboard::read_html()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::clipboard::read_html()
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub use capture::{
     Engine, fetch_deferred_selection_with_shortcut, fetch_deferred_text, fetch_deferred_text_with,

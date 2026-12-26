@@ -1985,3 +1985,52 @@ description:
     let _ = std::fs::remove_dir_all(&tmp);
     Ok(())
 }
+
+#[test]
+fn preferences_process_clipboard_shortcut_records_and_updates_snapshot() -> Result<(), String> {
+    let state = MockBackend::with_sample_data();
+    {
+        let mut st = state.lock().unwrap();
+        st.snapshot.language = 1; // ZH
+        st.snapshot.clipboard_hotkey.clear();
+        st.snapshot.clipboard_shortcut_enabled = false;
+    }
+    let driver = Arc::new(MockUpdateDriver {
+        available: Mutex::new(None),
+        installed: AtomicBool::new(false),
+    });
+    let st_run = Arc::clone(&state);
+    let id =
+        register_test_fixture(move || build_app_with_backend(MockBackend::new(st_run), driver, 4));
+    // Explicitly set `Os::Linux` because `EngineConfig::new` defaults to host OS
+    // and `nsh-testing` only delivers raw `KeyDown` events to focused custom views on `Os::Linux`.
+    let mut cfg = EngineConfig {
+        viewport: Size::new(Points(880.0), Points(680.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps { id }))
+    };
+    cfg.environment.os = nsh_core::platform::Os::Linux;
+    let mut app = Headless::start(cfg).expect("start clipboard shortcut ui test");
+    app.wait_for("处理剪贴板快捷键")?;
+    app.wait_for("直接对当前剪贴板文本弹出动作条")?;
+
+    app.press("id:clipboard-hotkey-recorder-trigger")?;
+    app.wait_for("id:hotkey-recorder-pad")?;
+    app.press("id:hotkey-recorder-pad")?;
+    app.wait(Duration::from_millis(30))?;
+    app.press_key("ctrl+alt+v")?;
+    app.wait_for("id:hotkey-recorder-pad >> V")?;
+    app.press("确认")?;
+    app.wait_for_gone("id:hotkey-recorder-pad", Duration::from_secs(1))?;
+
+    let st = state.lock().unwrap();
+    assert!(
+        st.changes
+            .iter()
+            .any(|(k, v, en)| k == "clipboardShortcut" && v == "Ctrl+Alt+V" && *en),
+        "expected clipboardShortcut change, got {:?}",
+        st.changes
+    );
+    assert_eq!(st.snapshot.clipboard_hotkey, "Ctrl+Alt+V");
+    assert!(st.snapshot.clipboard_shortcut_enabled);
+    Ok(())
+}

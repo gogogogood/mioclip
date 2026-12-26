@@ -426,10 +426,13 @@ fn macos_choose_file_script_filters_safely() {
     );
 }
 
+static MODEL_TEST_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn dismiss_bar_keep_stream_preserves_cancel_and_queues_card_patches() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    let _guard = MODEL_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
 
     let cancel = Arc::new(AtomicBool::new(false));
     let (prev_source, prev_cancel, prev_card_cancels, prev_event, prev_envs, prev_bytes) = {
@@ -615,6 +618,7 @@ fn revoke_extension_cards_cancels_settings_sessions_and_cancel_cleans_map() {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+    let _guard = MODEL_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let mut m = super::MODEL.lock().unwrap();
     let prev_cancels = std::mem::take(&mut m.ui_cancels);
     let prev_sessions = std::mem::take(&mut m.settings_sessions);
@@ -684,6 +688,7 @@ fn tools_bar_builds_direct_button_for_single_command_and_submenu_for_multi_comma
     let scanned = mioclip_ext::registry::scan_directory(&dir).unwrap();
     assert_eq!(scanned.len(), 2);
 
+    let _guard = MODEL_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let mut m = super::MODEL.lock().unwrap_or_else(|e| e.into_inner());
     let prev_entries = std::mem::replace(&mut m.entries, scanned);
     let prev_order = std::mem::replace(
@@ -741,4 +746,85 @@ fn tools_bar_builds_direct_button_for_single_command_and_submenu_for_multi_comma
     m.prefs.disabled_commands = prev_disabled_cmds;
     m.prefs.disabled_extensions = prev_disabled_exts;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clipboard_shortcut_deliver_hides_copy_and_cut_and_keeps_text_actions() {
+    let _guard = MODEL_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let entries = mioclip_runtime::catalog::builtin_entries();
+    let prefs = mioclip_runtime::settings::Settings {
+        auto_trigger: true,
+        disabled_extensions: Vec::new(),
+        ..Default::default()
+    };
+    let actions = mioclip_runtime::catalog::compose(
+        &entries,
+        &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+    );
+    let sel = mioclip_core::Selection {
+        text: "https://example.com".into(),
+        html: None,
+        deferred: false,
+        method: mioclip_core::CaptureMethod::Clipboard,
+        pos_level: mioclip_core::PosLevel::MouseSingle,
+        mouse_start: mioclip_core::Point::new(200, 200),
+        mouse_end: mioclip_core::Point::new(200, 200),
+        process: "notepad.exe".into(),
+        hwnd: 0,
+        trigger_kind: Some(mioclip_core::TriggerKind::Drag),
+        is_editable: false,
+        from_clipboard_fallback: true,
+        ..Default::default()
+    };
+
+    let (prev_entries, prev_actions, prev_prefs, prev_event, prev_buttons, prev_source) = {
+        let mut m = super::MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        let pe = std::mem::replace(&mut m.entries, entries);
+        let pa = std::mem::replace(&mut m.actions, std::sync::Arc::new(actions));
+        let pp = std::mem::replace(&mut m.prefs, prefs);
+        let pev = std::mem::take(&mut m.event);
+        let pb = std::mem::take(&mut m.buttons);
+        let ps = std::mem::replace(&mut m.source, 0);
+        (pe, pa, pp, pev, pb, ps)
+    };
+
+    super::preview_deliver::deliver(mioclip_runtime::capture::Message::Show(Box::new(sel), true));
+
+    let (event_json, btn_count) = {
+        let mut m = super::MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        let ev = std::mem::replace(&mut m.event, prev_event);
+        let count = m.buttons.len();
+        m.entries = prev_entries;
+        m.actions = prev_actions;
+        m.prefs = prev_prefs;
+        m.buttons = prev_buttons;
+        m.source = prev_source;
+        (ev, count)
+    };
+
+    assert!(btn_count > 0);
+    let parsed: serde_json::Value = serde_json::from_str(&event_json).expect("valid bar JSON");
+    let titles: Vec<&str> = parsed["labels"]
+        .as_array()
+        .expect("labels array")
+        .iter()
+        .filter_map(|v| v["title"].as_str())
+        .collect();
+    assert!(
+        titles.iter().any(|t| *t == "Open Link" || *t == "打开链接"),
+        "expected Open Link in {titles:?}"
+    );
+    assert!(
+        titles.iter().any(|t| *t == "Search" || *t == "搜索"),
+        "expected Search in {titles:?}"
+    );
+    assert!(
+        !titles.iter().any(|t| *t == "Copy" || *t == "复制"),
+        "unexpected Copy in {titles:?}"
+    );
+    assert!(
+        !titles.iter().any(|t| *t == "Cut" || *t == "剪切"),
+        "unexpected Cut in {titles:?}"
+    );
 }

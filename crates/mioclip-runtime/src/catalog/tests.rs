@@ -1032,6 +1032,30 @@ fn builtin_cut_matches_only_editable_non_hold_selections() {
 }
 
 #[test]
+fn clipboard_shortcut_hides_copy_and_cut_but_keeps_text_actions() {
+    let entries = builtin_entries();
+    let offers = compose(&entries, &HashMap::new(), &HashMap::new());
+    let has_ext = |buttons: &[Option<LiveButton>], id: &str| {
+        buttons.iter().flatten().any(|b| match b.target {
+            LiveAction::Top(idx) => offers[idx].extension_id == id,
+            _ => false,
+        })
+    };
+
+    let cb_sel = Selection {
+        text: "https://example.com".into(),
+        is_editable: false,
+        from_clipboard_fallback: true,
+        ..Default::default()
+    };
+    let matched = match_actions(&cb_sel, &offers, &HashMap::new());
+    assert!(!has_ext(&matched, "mioclip.copy"));
+    assert!(!has_ext(&matched, "mioclip.cut"));
+    assert!(has_ext(&matched, "mioclip.search"));
+    assert!(has_ext(&matched, "mioclip.open-link"));
+}
+
+#[test]
 fn submenu_without_parent_requirements_matches_blank_editable_paste_children() {
     let mk_entry = || {
         let built = Extension::from_value(&serde_json::json!({

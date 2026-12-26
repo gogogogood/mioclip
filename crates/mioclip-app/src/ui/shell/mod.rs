@@ -773,6 +773,170 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         }
     };
 
+    let clipboard_shortcut_ctrl = {
+        let backend_cb_save = backend.clone();
+        let backend_cb_reg = backend.clone();
+        let backend_cb_res = backend.clone();
+        let close_cb = close_selection_bar_immediate.clone();
+        let refresh_cb = refresh_snapshot.clone();
+        let cbhk_registered = signal(None::<String>);
+        let cbhk_pending = signal(false);
+        let cbhk_error = signal(None::<String>);
+        let cbhk_paused = signal(false);
+        ShortcutController {
+            registered: cbhk_registered,
+            pending: cbhk_pending,
+            error: cbhk_error,
+            bind_fn: Rc::new(
+                move |spec: String,
+                      enable: bool,
+                      save: bool,
+                      on_done: Option<Box<dyn FnOnce(bool)>>| {
+                    if cbhk_pending.get_untracked() {
+                        if let Some(cb) = on_done {
+                            cb(false);
+                        }
+                        return;
+                    }
+                    cbhk_error.set(None);
+                    let trimmed = spec.trim().to_owned();
+                    let key = trimmed.to_ascii_lowercase();
+                    let persist = {
+                        let b_save = backend_cb_save.clone();
+                        let close = close_cb.clone();
+                        let refresh = refresh_cb.clone();
+                        move |val: &str, en: bool| -> Result<(), String> {
+                            close();
+                            let err = b_save.change("clipboardShortcut", val, en);
+                            if !err.is_empty() {
+                                Err(err)
+                            } else {
+                                refresh();
+                                Ok(())
+                            }
+                        }
+                    };
+                    if headless {
+                        if enable
+                            && (trimmed.is_empty()
+                                || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err())
+                        {
+                            cbhk_error.set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                            if let Some(cb) = on_done {
+                                cb(false);
+                            }
+                            return;
+                        }
+                        if save && let Err(err) = persist(&trimmed, enable) {
+                            cbhk_error.set(Some(err));
+                            if let Some(cb) = on_done {
+                                cb(false);
+                            }
+                            return;
+                        }
+                        cbhk_registered.set(if enable && !key.is_empty() {
+                            Some(key)
+                        } else {
+                            None
+                        });
+                        if let Some(cb) = on_done {
+                            cb(true);
+                        }
+                        return;
+                    }
+                    let b = backend_cb_reg.clone();
+                    cbhk_pending.set(true);
+                    owner.run(|| {
+                        spawn(async move {
+                            let old = cbhk_registered.get_untracked();
+                            let was_paused = cbhk_paused.get_untracked();
+                            if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
+                                if trimmed.is_empty()
+                                    || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
+                                {
+                                    let _ = cbhk_error
+                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                                    let _ = cbhk_pending.try_set(false);
+                                    if let Some(cb) = on_done {
+                                        cb(false);
+                                    }
+                                    return;
+                                }
+                                let key_log = key.clone();
+                                let ans = owner.run(|| {
+                                    register_global_shortcut(&key, move || {
+                                        tracing::debug!(shortcut = %key_log, "clipboard bar hotkey pressed");
+                                        let _ = b.trigger_clipboard_bar();
+                                    })
+                                });
+                                if !ans.await {
+                                    let _ = cbhk_error
+                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                                    let _ = cbhk_pending.try_set(false);
+                                    if let Some(cb) = on_done {
+                                        cb(false);
+                                    }
+                                    return;
+                                }
+                            }
+                            if save && let Err(err) = persist(&trimmed, enable) {
+                                if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
+                                    unregister_global_shortcut(&key);
+                                }
+                                let _ = cbhk_error.try_set(Some(err));
+                                let _ = cbhk_pending.try_set(false);
+                                if let Some(cb) = on_done {
+                                    cb(false);
+                                }
+                                return;
+                            }
+                            if !was_paused
+                                && let Some(prev) = old
+                                && (!enable || prev != key)
+                            {
+                                unregister_global_shortcut(&prev);
+                            }
+                            let _ = cbhk_paused.try_set(false);
+                            let _ = cbhk_registered.try_set(if enable && !key.is_empty() {
+                                Some(key)
+                            } else {
+                                None
+                            });
+                            let _ = cbhk_pending.try_set(false);
+                            if let Some(cb) = on_done {
+                                cb(true);
+                            }
+                        });
+                    });
+                },
+            ),
+            pause_fn: Rc::new(move || {
+                if !headless && let Some(prev) = cbhk_registered.get_untracked() {
+                    unregister_global_shortcut(&prev);
+                    cbhk_paused.set(true);
+                }
+            }),
+            resume_fn: Rc::new(move || {
+                if !headless && cbhk_paused.get_untracked() {
+                    cbhk_paused.set(false);
+                    if let Some(prev) = cbhk_registered.get_untracked() {
+                        let b = backend_cb_res.clone();
+                        let prev_log = prev.clone();
+                        owner.run(|| {
+                            spawn(async move {
+                                let _ = register_global_shortcut(&prev, move || {
+                                    tracing::debug!(shortcut = %prev_log, "clipboard bar hotkey pressed");
+                                    let _ = b.trigger_clipboard_bar();
+                                })
+                                .await;
+                            });
+                        });
+                    }
+                }
+            }),
+        }
+    };
+
     let backend_change = backend.clone();
     let ref_after_ch = refresh_snapshot.clone();
     let close_on_ch = close_selection_bar_immediate.clone();
@@ -1014,22 +1178,35 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             ]);
         });
 
-        let (shortcut_enabled, hotkey, tools_enabled, tools_hk, auto_on, hold_on) = snapshot
-            .with_untracked(|s| {
-                (
-                    s.shortcut_enabled,
-                    s.hotkey.clone(),
-                    s.tools_shortcut_enabled,
-                    s.tools_hotkey.clone(),
-                    s.auto,
-                    s.hold,
-                )
-            });
+        let (
+            shortcut_enabled,
+            hotkey,
+            tools_enabled,
+            tools_hk,
+            cb_enabled,
+            cb_hk,
+            auto_on,
+            hold_on,
+        ) = snapshot.with_untracked(|s| {
+            (
+                s.shortcut_enabled,
+                s.hotkey.clone(),
+                s.tools_shortcut_enabled,
+                s.tools_hotkey.clone(),
+                s.clipboard_shortcut_enabled,
+                s.clipboard_hotkey.clone(),
+                s.auto,
+                s.hold,
+            )
+        });
         if shortcut_enabled && !hotkey.trim().is_empty() {
             shortcut_ctrl.bind(hotkey.clone(), true, false);
         }
         if tools_enabled && !tools_hk.trim().is_empty() {
             tools_shortcut_ctrl.bind(tools_hk.clone(), true, false);
+        }
+        if cb_enabled && !cb_hk.trim().is_empty() {
+            clipboard_shortcut_ctrl.bind(cb_hk.clone(), true, false);
         }
         if silent_launch {
             let sub_text = if shortcut_enabled && !hotkey.is_empty() {
@@ -1452,6 +1629,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let refresh_c = refresh_snapshot.clone();
         let apply_hk_c = shortcut_ctrl.clone();
         let apply_tools_hk_c = tools_shortcut_ctrl.clone();
+        let apply_cb_hk_c = clipboard_shortcut_ctrl.clone();
         let inst_c = installer.clone();
         let sub_c = sub_ctrl.clone();
         let ext_upd_c = ext_update_count.clone();
@@ -1652,6 +1830,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                     let chc = on_change_c.clone();
                                     let hkc = apply_hk_c.clone();
                                     let thkc = apply_tools_hk_c.clone();
+                                    let cbhkc = apply_cb_hk_c.clone();
                                     let hu_prefs = has_update.clone();
                                     move || {
                                         preferences_page(PreferencesParams {
@@ -1661,6 +1840,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                             on_change: chc.clone(),
                                             shortcut: hkc.clone(),
                                             tools_shortcut: thkc.clone(),
+                                            clipboard_shortcut: cbhkc.clone(),
                                             allow_login_item: !headless,
                                             active_tab: prefs_tab,
                                             updater,

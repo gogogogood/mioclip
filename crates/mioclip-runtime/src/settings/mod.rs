@@ -374,6 +374,11 @@ pub struct Settings {
     pub tools_hotkey: String,
     /// Whether `tools_hotkey` is currently enabled (stored strictly in `local/locals.json`).
     pub tools_shortcut_enabled: bool,
+    /// Machine-local global hotkey that processes the current clipboard text directly.
+    /// Stored strictly in `local/locals.json`.
+    pub clipboard_hotkey: String,
+    /// Whether `clipboard_hotkey` is currently enabled (stored strictly in `local/locals.json`).
+    pub clipboard_shortcut_enabled: bool,
     /// Machine-local/per-OS extension app filters (empty when unused; pruned from `settings.json`).
     pub extension_app_filters: std::collections::HashMap<String, ExtensionAppFilter>,
     /// User-configured third-party extension store sources (synced in `settings.json`).
@@ -434,6 +439,8 @@ impl Default for Settings {
             disabled_commands: Vec::new(),
             tools_hotkey: "Ctrl+Shift+Space".into(),
             tools_shortcut_enabled: false,
+            clipboard_hotkey: String::new(),
+            clipboard_shortcut_enabled: false,
             extension_app_filters: std::collections::HashMap::new(),
             store_sources: Vec::new(),
             other_platform_extension_app_filters: std::collections::HashMap::new(),
@@ -477,6 +484,8 @@ const KNOWN: &[&str] = &[
     "disabled commands",
     "tools hotkey",
     "tools shortcut enabled",
+    "clipboard hotkey",
+    "clipboard shortcut enabled",
     "extension app filters",
     "store sources",
 ];
@@ -660,6 +669,13 @@ impl Settings {
             "tools shortcut enabled",
             &mut settings.tools_shortcut_enabled,
         );
+        boolean(
+            "clipboard shortcut enabled",
+            &mut settings.clipboard_shortcut_enabled,
+        );
+        if let Some(raw) = map.get("clipboard hotkey").and_then(Value::as_str) {
+            settings.clipboard_hotkey = raw.trim().to_owned();
+        }
         if let Some(raw) = map.get("tools hotkey").and_then(Value::as_str) {
             settings.tools_hotkey = raw.trim().to_owned();
         }
@@ -1187,6 +1203,8 @@ impl Settings {
             "extension position modes": self.extension_position_modes,
             "tools hotkey": self.tools_hotkey,
             "tools shortcut enabled": self.tools_shortcut_enabled,
+            "clipboard hotkey": self.clipboard_hotkey,
+            "clipboard shortcut enabled": self.clipboard_shortcut_enabled,
         }) {
             Value::Object(map) => map,
             _ => unreachable!("json! of an object literal"),

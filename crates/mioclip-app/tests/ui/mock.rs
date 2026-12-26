@@ -119,6 +119,8 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         update_priority: "mirror".to_owned(),
         shortcut_enabled: true,
         tools_shortcut_enabled: false,
+        clipboard_hotkey: String::new(),
+        clipboard_shortcut_enabled: false,
         accent: "blue".to_owned(),
         material: "window".to_owned(),
         silent_start: false,
@@ -438,6 +440,11 @@ impl AppBackend for MockBackend {
             "auto" => st.snapshot.auto = enabled,
             "hold" => st.snapshot.hold = enabled,
             "fallback" => st.snapshot.fallback = enabled,
+            "clipboardShortcut" => {
+                st.snapshot.clipboard_hotkey = value.trim().to_owned();
+                st.snapshot.clipboard_shortcut_enabled =
+                    enabled && !st.snapshot.clipboard_hotkey.is_empty();
+            }
             "silentStart" => st.snapshot.silent_start = enabled,
             "checkExtUpdatesOnStartup" => st.snapshot.check_ext_updates_on_startup = enabled,
             "verboseDiagLog" => st.snapshot.verbose_diag_log = enabled,

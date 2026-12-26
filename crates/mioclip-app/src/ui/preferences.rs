@@ -74,6 +74,7 @@ pub struct PreferencesParams<F> {
     pub on_change: crate::ui::ChangeCallback,
     pub shortcut: ShortcutController,
     pub tools_shortcut: ShortcutController,
+    pub clipboard_shortcut: ShortcutController,
     pub allow_login_item: bool,
     pub active_tab: Signal<SharedString>,
     pub updater: UpdaterController,
@@ -95,6 +96,9 @@ where
     let tools_recorder_open = signal(false);
     let tools_recorder_draft = signal(String::new());
     let tools_recorder_hint = signal(None::<String>);
+    let cb_recorder_open = signal(false);
+    let cb_recorder_draft = signal(String::new());
+    let cb_recorder_hint = signal(None::<String>);
     let login_enabled = signal(false);
     let login_available = signal(false);
     let login_loaded = stored(false);
@@ -129,6 +133,7 @@ where
     let gs_cfb = params.get_snapshot.clone();
     let gs_hk = params.get_snapshot.clone();
     let gs_tools_hk = params.get_snapshot.clone();
+    let gs_cb_hk = params.get_snapshot.clone();
     let gs_prio = params.get_snapshot.clone();
     let gs_backup = params.get_snapshot.clone();
     let gs_ext_upd = params.get_snapshot.clone();
@@ -154,6 +159,7 @@ where
     let ch_sil = params.on_change;
     let shortcut = params.shortcut;
     let tools_shortcut = params.tools_shortcut;
+    let clipboard_shortcut = params.clipboard_shortcut;
 
     let gs_off_y = gs_off.clone();
     let gs_off_x = gs_off;
@@ -385,7 +391,30 @@ where
             let t_dlg = tools_shortcut.clone();
             let t_err_vis = tools_shortcut.clone();
             let t_err_txt = tools_shortcut;
+            let cb_gs_sw = gs_cb_hk.clone();
+            let cb_gs_btn = gs_cb_hk.clone();
+            let cb_gs_open = gs_cb_hk;
+            let cb_sw_chk = clipboard_shortcut.clone();
+            let cb_sw_act = clipboard_shortcut.clone();
+            let cb_open = clipboard_shortcut.clone();
+            let cb_open_sw = clipboard_shortcut.clone();
+            let cb_dlg = clipboard_shortcut.clone();
+            let cb_err_vis = clipboard_shortcut.clone();
+            let cb_err_txt = clipboard_shortcut;
             let login_owner = owner;
+
+            let open_cb_recorder = {
+                let gs_open = cb_gs_open;
+                let hk_p = cb_open;
+                move || {
+                    hk_p.pause_for_recording();
+                    hk_p.error.set(None);
+                    cb_recorder_hint.set(None);
+                    cb_recorder_draft.set(gs_open().clipboard_hotkey);
+                    cb_recorder_open.set(true);
+                }
+            };
+            let open_cb_recorder_sw = open_cb_recorder.clone();
 
             let open_tools_recorder = {
                 let gs_open = t_gs_open;
@@ -432,11 +461,18 @@ where
                             .child(
                                 view()
                                     .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap(px(2.0))
                                     .child(
                                         text(|| t_owned("全局快捷键"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(|| t_owned("对当前选中文本弹出动作条"))
+                                            .text_size(px(11.5))
+                                            .text_color(text_muted),
                                     ),
                             )
                             .child(
@@ -520,12 +556,122 @@ where
                             .px(px(14.0))
                             .py(px(8.0))
                             .child(
-                                view().flex_1().child(
-                                    text(|| t_owned("工具条快捷键"))
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().foreground),
-                                ),
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap(px(2.0))
+                                    .child(
+                                        text(|| t_owned("处理剪贴板快捷键"))
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(|| t_owned("直接对当前剪贴板文本弹出动作条"))
+                                            .text_size(px(11.5))
+                                            .text_color(text_muted),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        button()
+                                            .test_id("clipboard-hotkey-recorder-trigger")
+                                            .h(px(30.0))
+                                            .px(px(10.0))
+                                            .rounded(px(8.0))
+                                            .border_1()
+                                            .border_color(AdaptiveColor::new(
+                                                rgb(0x000000).opacity(0.10),
+                                                rgb(0xFFFFFF).opacity(0.12),
+                                            ))
+                                            .bg(AdaptiveColor::new(
+                                                rgb(0xFFFFFF).opacity(0.80),
+                                                rgb(0xFFFFFF).opacity(0.08),
+                                            ))
+                                            .hover(|s| {
+                                                s.border_color(move || theme().primary.opacity(0.45))
+                                                    .bg(move || theme().primary.opacity(0.06))
+                                            })
+                                            .active(|s| s.opacity(0.75))
+                                            .items_center()
+                                            .justify_center()
+                                            .accessibility_label(move || {
+                                                Some(SharedString::from(tr(
+                                                    "设置处理剪贴板快捷键",
+                                                    "Set Process Clipboard Shortcut",
+                                                )))
+                                            })
+                                            .on_press(open_cb_recorder)
+                                            .child(dynamic(move || {
+                                                let hk = cb_gs_btn().clipboard_hotkey;
+                                                let _ = crate::i18n::language();
+                                                untracked(|| {
+                                                    if hk.trim().is_empty() {
+                                                        text(|| {
+                                                            SharedString::from(tr(
+                                                                "点击设置快捷键",
+                                                                "Click to record",
+                                                            ))
+                                                        })
+                                                        .text_size(px(12.0))
+                                                        .text_color(text_muted)
+                                                        .into_element()
+                                                    } else {
+                                                        keycap_badges(&hk, false).into_element()
+                                                    }
+                                                })
+                                            })),
+                                    )
+                                    .child(setting_row_switch(
+                                        move || t_owned("处理剪贴板快捷键"),
+                                        move || cb_sw_chk.is_registered(),
+                                        move |next| {
+                                            let cur = cb_gs_sw();
+                                            if next {
+                                                if cur.clipboard_hotkey.trim().is_empty() {
+                                                    open_cb_recorder_sw();
+                                                } else {
+                                                    cb_open_sw.error.set(None);
+                                                    cb_sw_act.bind(
+                                                        cur.clipboard_hotkey,
+                                                        true,
+                                                        true,
+                                                    );
+                                                }
+                                            } else {
+                                                cb_sw_act.bind(cur.clipboard_hotkey, false, true);
+                                            }
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .px(px(14.0))
+                            .py(px(8.0))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap(px(2.0))
+                                    .child(
+                                        text(|| t_owned("工具条快捷键"))
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(|| t_owned("在鼠标处呼出扩展命令快捷工具条"))
+                                            .text_size(px(11.5))
+                                            .text_color(text_muted),
+                                    ),
                             )
                             .child(
                                 view()
@@ -653,16 +799,19 @@ where
                         move || {
                             hk_err_vis.error.get().is_some()
                                 || t_err_vis.error.get().is_some()
+                                || cb_err_vis.error.get().is_some()
                                 || login_err.get().is_some()
                         },
                         move || {
                             let h = hk_err_txt.clone();
                             let th = t_err_txt.clone();
+                            let cbh = cb_err_txt.clone();
                             text(move || {
                                 SharedString::from(
                                     h.error
                                         .get()
                                         .or_else(|| th.error.get())
+                                        .or_else(|| cbh.error.get())
                                         .or_else(|| login_err.get())
                                         .unwrap_or_default(),
                                 )
@@ -682,6 +831,12 @@ where
                         tools_recorder_draft,
                         tools_recorder_hint,
                         t_dlg,
+                    ))
+                    .child(shortcut_recorder_dialog(
+                        cb_recorder_open,
+                        cb_recorder_draft,
+                        cb_recorder_hint,
+                        cb_dlg,
                     )),
             )
         })

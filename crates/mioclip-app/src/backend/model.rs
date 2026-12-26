@@ -609,6 +609,8 @@ impl Model {
                 .unwrap_or(false),
             tools_hotkey: self.prefs.tools_hotkey.clone(),
             tools_shortcut_enabled: self.prefs.tools_shortcut_enabled,
+            clipboard_hotkey: self.prefs.clipboard_hotkey.clone(),
+            clipboard_shortcut_enabled: self.prefs.clipboard_shortcut_enabled,
             accent: self
                 .prefs
                 .extra
@@ -914,6 +916,10 @@ impl Model {
             "toolsShortcut" if !value.is_empty() || !enabled => {
                 next.tools_hotkey = value.trim().to_string();
                 next.tools_shortcut_enabled = enabled && !next.tools_hotkey.is_empty();
+            }
+            "clipboardShortcut" if !value.is_empty() || !enabled => {
+                next.clipboard_hotkey = value.trim().to_string();
+                next.clipboard_shortcut_enabled = enabled && !next.clipboard_hotkey.is_empty();
             }
             "hold" => {
                 if enabled && !self.started {

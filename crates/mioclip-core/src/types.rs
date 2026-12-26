@@ -183,6 +183,9 @@ pub struct Selection {
     pub trigger_kind: Option<crate::hook::gesture::TriggerKind>,
     /// Whether the selection occurred in an editable control (e.g. input box, text editor).
     pub is_editable: bool,
+    /// Whether this selection was populated from the clipboard because the user pressed
+    /// the global hotkey with no active selection (no text is selected to cut).
+    pub from_clipboard_fallback: bool,
     /// Optional placement side override from an `adapter` rule.
     pub prefer_place: Option<Place>,
 }
@@ -198,9 +201,9 @@ impl Selection {
         self.is_hold() || self.is_editable
     }
 
-    /// Whether the target selection supports cutting (must be editable and not hold).
+    /// Whether the target selection supports cutting (must be editable, not hold, and not from clipboard fallback).
     pub fn can_cut(&self) -> bool {
-        self.is_editable && !self.is_hold()
+        self.is_editable && !self.is_hold() && !self.from_clipboard_fallback
     }
 
     /// Whether there is nothing here worth showing a bar for.
@@ -719,6 +722,16 @@ mod tests {
         };
         assert!(!empty_non_editable.can_paste());
         assert!(empty_non_editable.is_empty());
+
+        // Hotkey clipboard fallback inside an editable field: paste allowed, cut disallowed
+        let editable_cb_fallback = Selection {
+            text: "copied text".into(),
+            is_editable: true,
+            from_clipboard_fallback: true,
+            ..Default::default()
+        };
+        assert!(editable_cb_fallback.can_paste());
+        assert!(!editable_cb_fallback.can_cut());
     }
 
     #[test]

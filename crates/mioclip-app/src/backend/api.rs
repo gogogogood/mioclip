@@ -21,6 +21,10 @@ pub trait AppBackend: Send + Sync + 'static {
     fn trigger_tools_bar(&self) -> bool {
         false
     }
+    /// Triggers the action bar directly on the current clipboard text at the cursor position.
+    fn trigger_clipboard_bar(&self) -> bool {
+        false
+    }
     fn poll(&self) -> String;
     fn dismiss(&self);
     /// Close the transient selection bar without cancelling an active streaming result/card.

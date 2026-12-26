@@ -89,6 +89,15 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "当 UI 自动化读取失败时，临时借用剪贴板取词。" => {
             "Temporarily use the clipboard if UI Automation cannot read the selection."
         }
+        "处理剪贴板快捷键" => "Process clipboard shortcut",
+        "设置处理剪贴板快捷键" => "Set Process Clipboard Shortcut",
+        "对当前选中文本弹出动作条" => "Trigger action bar on selected text",
+        "直接对当前剪贴板文本弹出动作条" => {
+            "Show actions for current clipboard text"
+        }
+        "在鼠标处呼出扩展命令快捷工具条" => {
+            "Summon extension commands bar at cursor"
+        }
         "长按时长" => "Press duration",
         "窗口材质" => "Window material",
         "云母" => "Mica",
