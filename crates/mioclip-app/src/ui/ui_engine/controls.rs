@@ -1,13 +1,13 @@
 //! Interactive control renderers: `button`, `select`, `toggle`, and `input`.
 //!
-//! Each input/control binds to `FormState` inside `CardSessionHandle`, tracks
+//! Each input/control binds to `FormState` inside `UiSessionHandle`, tracks
 //! focus via `ElementRef` + `on_focus`/`on_blur` (for blur-on-hide and the
 //! 7-level IME/keyboard priority chain), and syncs external `PatchNode { value }`
 //! updates via `ext_value_rev_sig` without overwriting user edits/selection/IME.
 
 use std::{rc::Rc, time::Duration};
 
-use mioclip_exec::ui::{CardEventPayload, CardNode, NodeKey, sanitize_input_value_with_multiline};
+use mioclip_exec::ui::{NodeKey, UiEventPayload, UiNode, sanitize_input_value_with_multiline};
 use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover, select, theme};
 use nsh_core::{KeyboardType, element::input, prelude::*};
 use serde_json::Value;
@@ -21,8 +21,8 @@ use crate::{
         ui_engine::{
             interaction::ViewCtx,
             style::{
-                apply_reactive_style_and_visibility, render_icon_or_svg, resolve_card_color,
-                resolve_node_style, wrap_rect,
+                apply_reactive_style_and_visibility, render_icon_or_svg, resolve_node_style,
+                resolve_ui_color, wrap_rect,
             },
         },
     },
@@ -30,7 +30,7 @@ use crate::{
 
 pub(crate) fn render_control_node(
     key: NodeKey,
-    node: &CardNode,
+    node: &UiNode,
     ctx: &ViewCtx,
     in_row: bool,
 ) -> View {
@@ -43,7 +43,7 @@ pub(crate) fn render_control_node(
     let init_vis = node.visibility();
 
     match node {
-        CardNode::Button {
+        UiNode::Button {
             common,
             label,
             icon: ic_name,
@@ -69,14 +69,14 @@ pub(crate) fn render_control_node(
             let custom_color = st
                 .as_ref()
                 .and_then(|s| s.color.as_ref())
-                .and_then(resolve_card_color);
+                .and_then(resolve_ui_color);
             let read_variant = {
                 let vi = var_init.clone();
                 move || {
                     ns_btn
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::Button { variant, .. } => {
+                            UiNode::Button { variant, .. } => {
                                 Some(variant.as_deref().unwrap_or("ghost").to_ascii_lowercase())
                             }
                             _ => None,
@@ -97,7 +97,7 @@ pub(crate) fn render_control_node(
                     ns_btn
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::Button { disabled, .. } => Some(disabled),
+                            UiNode::Button { disabled, .. } => Some(disabled),
                             _ => None,
                         })
                         .unwrap_or(dis_init)
@@ -173,9 +173,7 @@ pub(crate) fn render_control_node(
                         ns_btn
                             .and_then(|s| s.try_get())
                             .and_then(|n| match n {
-                                CardNode::Button { label, .. } => {
-                                    Some(label.map(SharedString::from))
-                                }
+                                UiNode::Button { label, .. } => Some(label.map(SharedString::from)),
                                 _ => None,
                             })
                             .unwrap_or_else(|| lbl_init.clone().map(SharedString::from))
@@ -195,7 +193,7 @@ pub(crate) fn render_control_node(
                 init_vis,
             )
         }
-        CardNode::Menu {
+        UiNode::Menu {
             common,
             label,
             icon: ic_name,
@@ -245,7 +243,7 @@ pub(crate) fn render_control_node(
             let def_var_str = default_var;
             if let Some(ns_watch) = ns_menu {
                 effect(move || {
-                    if let Some(CardNode::Menu {
+                    if let Some(UiNode::Menu {
                         disabled, common, ..
                     }) = ns_watch.try_get()
                         && (disabled || !common.hidden.is_visible())
@@ -258,12 +256,12 @@ pub(crate) fn render_control_node(
             let custom_menu_color = st
                 .as_ref()
                 .and_then(|s| s.color.as_ref())
-                .and_then(resolve_card_color);
+                .and_then(resolve_ui_color);
             let read_variant: Rc<dyn Fn() -> String> = Rc::new(move || {
                 ns_menu
                     .and_then(|sig| sig.try_get())
                     .and_then(|n| match n {
-                        CardNode::Menu { variant, .. } => variant.map(|v| v.to_ascii_lowercase()),
+                        UiNode::Menu { variant, .. } => variant.map(|v| v.to_ascii_lowercase()),
                         _ => None,
                     })
                     .unwrap_or_else(|| {
@@ -293,7 +291,7 @@ pub(crate) fn render_control_node(
                     ns_menu
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::Menu { disabled, .. } => Some(disabled),
+                            UiNode::Menu { disabled, .. } => Some(disabled),
                             _ => None,
                         })
                         .unwrap_or(dis_init)
@@ -366,7 +364,7 @@ pub(crate) fn render_control_node(
                             ns_menu
                                 .and_then(|s| s.try_get())
                                 .and_then(|n| match n {
-                                    CardNode::Menu { label, .. } => {
+                                    UiNode::Menu { label, .. } => {
                                         Some(label.map(SharedString::from))
                                     }
                                     _ => None,
@@ -389,7 +387,7 @@ pub(crate) fn render_control_node(
                 let cur_items = ns_menu
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Menu { items, .. } => Some(items),
+                        UiNode::Menu { items, .. } => Some(items),
                         _ => None,
                     })
                     .unwrap_or_else(|| items_fallback.clone());
@@ -479,7 +477,7 @@ pub(crate) fn render_control_node(
                         let item_count = ns_menu
                             .and_then(|s| untracked(|| s.try_get()))
                             .and_then(|n| match n {
-                                CardNode::Menu { items, .. } => Some(items.len()),
+                                UiNode::Menu { items, .. } => Some(items.len()),
                                 _ => None,
                             })
                             .unwrap_or(items_count_fallback);
@@ -550,7 +548,7 @@ pub(crate) fn render_control_node(
                 init_vis,
             )
         }
-        CardNode::Select {
+        UiNode::Select {
             common,
             value: default_value,
             placeholder,
@@ -595,7 +593,7 @@ pub(crate) fn render_control_node(
                     node_sig_opt
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::Select { options, .. } => Some(options),
+                            UiNode::Select { options, .. } => Some(options),
                             _ => None,
                         })
                         .unwrap_or_else(|| init_opts.clone())
@@ -629,7 +627,7 @@ pub(crate) fn render_control_node(
                 let is_disabled = ns_sel
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Select { disabled, .. } => Some(disabled),
+                        UiNode::Select { disabled, .. } => Some(disabled),
                         _ => None,
                     })
                     .unwrap_or(dis_init);
@@ -701,7 +699,7 @@ pub(crate) fn render_control_node(
                                         false,
                                     );
                                 } else {
-                                    let ev = CardEventPayload {
+                                    let ev = UiEventPayload {
                                         event: "change".to_owned(),
                                         component: "select".to_owned(),
                                         id: sel_id_cb.clone(),
@@ -711,6 +709,7 @@ pub(crate) fn render_control_node(
                                         values: ctx_chg.session.form_values_snapshot(ctx_chg.view_id),
                                         state: ctx_chg.session.view_state_snapshot(ctx_chg.view_id),
                                         text: ctx_chg.source_text.clone(),
+                                        window_pinned: ctx_chg.pinned,
                                     };
                                     let view_gen = ctx_chg.session.view_generation(ctx_chg.view_id);
                                     (ctx_chg.cbs.on_event_for_view)(
@@ -786,7 +785,7 @@ pub(crate) fn render_control_node(
                                     false,
                                 );
                             } else {
-                                let ev = CardEventPayload {
+                                let ev = UiEventPayload {
                                     event: "change".to_owned(),
                                     component: "select".to_owned(),
                                     id: sel_id_cb.clone(),
@@ -796,6 +795,7 @@ pub(crate) fn render_control_node(
                                     values: ctx_chg.session.form_values_snapshot(ctx_chg.view_id),
                                     state: ctx_chg.session.view_state_snapshot(ctx_chg.view_id),
                                     text: ctx_chg.source_text.clone(),
+                                    window_pinned: ctx_chg.pinned,
                                 };
                                 let view_gen = ctx_chg.session.view_generation(ctx_chg.view_id);
                                 (ctx_chg.cbs.on_event_for_view)(
@@ -825,7 +825,7 @@ pub(crate) fn render_control_node(
                 init_vis,
             )
         }
-        CardNode::Toggle {
+        UiNode::Toggle {
             common,
             label,
             checked: _default_checked,
@@ -865,7 +865,7 @@ pub(crate) fn render_control_node(
                     ns_tg
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::Toggle { label, .. } => {
+                            UiNode::Toggle { label, .. } => {
                                 Some(SharedString::from(label.unwrap_or_default()))
                             }
                             _ => None,
@@ -877,7 +877,7 @@ pub(crate) fn render_control_node(
                 ns_tg
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Toggle { disabled, .. } => Some(disabled),
+                        UiNode::Toggle { disabled, .. } => Some(disabled),
                         _ => None,
                     })
                     .unwrap_or(dis_init)
@@ -907,7 +907,7 @@ pub(crate) fn render_control_node(
                         false,
                     );
                 } else {
-                    let ev = CardEventPayload {
+                    let ev = UiEventPayload {
                         event: "change".to_owned(),
                         component: "toggle".to_owned(),
                         id: tid_cb.clone(),
@@ -917,6 +917,7 @@ pub(crate) fn render_control_node(
                         values: ctx_chg.session.form_values_snapshot(ctx_chg.view_id),
                         state: ctx_chg.session.view_state_snapshot(ctx_chg.view_id),
                         text: ctx_chg.source_text.clone(),
+                        window_pinned: ctx_chg.pinned,
                     };
                     let view_gen = ctx_chg.session.view_generation(ctx_chg.view_id);
                     (ctx_chg.cbs.on_event_for_view)(
@@ -1016,7 +1017,7 @@ pub(crate) fn render_control_node(
                 init_vis,
             )
         }
-        CardNode::Input {
+        UiNode::Input {
             common,
             value: default_value,
             placeholder,
@@ -1123,7 +1124,7 @@ pub(crate) fn render_control_node(
                         ns_inp
                             .and_then(|s| s.try_get())
                             .and_then(|n| match n {
-                                CardNode::Input {
+                                UiNode::Input {
                                     read_only,
                                     disabled,
                                     ..

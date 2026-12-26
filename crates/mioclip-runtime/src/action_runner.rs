@@ -58,8 +58,8 @@ pub enum ActionFeedback {
         height: u16,
         window: mioclip_exec::BubbleWindowOpts,
     },
-    Card {
-        doc: Box<mioclip_exec::card::ResultCardDoc>,
+    Ui {
+        doc: Box<mioclip_exec::ui::UiDoc>,
     },
     OpenSettings {
         extension_id: String,
@@ -294,9 +294,9 @@ where
                 window,
             });
         }
-        Ok(mioclip_exec::Effect::ShowCard(doc)) => {
+        Ok(mioclip_exec::Effect::ShowUi(doc)) => {
             tracing::info!(action = %action.title, "action produced declarative card");
-            on_feedback(ActionFeedback::Card { doc });
+            on_feedback(ActionFeedback::Ui { doc });
         }
         Ok(mioclip_exec::Effect::ShowImage {
             svg,
@@ -476,8 +476,8 @@ pub fn run_module_action_with_callbacks<E>(
                 window,
             });
         }
-        Ok(mioclip_exec::Effect::ShowCard(doc)) => {
-            on_feedback(ActionFeedback::Card { doc });
+        Ok(mioclip_exec::Effect::ShowUi(doc)) => {
+            on_feedback(ActionFeedback::Ui { doc });
         }
         Ok(mioclip_exec::Effect::ShowImage {
             svg,
@@ -570,7 +570,7 @@ pub fn run_module_action_with_callbacks<E>(
 /// Captured execution context enabling stateless re-entry into an extension's
 /// `onUIAction` handler when a user interacts with a declarative UI panel.
 #[derive(Clone)]
-pub struct CardExecContext {
+pub struct UiExecContext {
     pub extension_id: String,
     pub base_dir: Option<std::path::PathBuf>,
     pub script_source: mioclip_ext::ScriptSource,
@@ -586,13 +586,85 @@ pub struct CardExecContext {
     pub can_cut: bool,
     pub process: String,
     pub policy: ProcessActionPolicy,
+    pub target_hwnd: isize,
+    pub command_id: Option<String>,
+}
+
+/// Executes a declared extension command (`exports.commands[id]`, `exports.onCommand`, or legacy `open`).
+pub fn run_module_command_with_callbacks<E>(ctx: &UiExecContext, command_id: &str, on_feedback: E)
+where
+    E: FnOnce(ActionFeedback),
+{
+    let app_name = ctx.process.strip_suffix(".exe").unwrap_or(&ctx.process);
+    let inv = mioclip_exec::Invocation {
+        full_text: &ctx.full_text,
+        matched: &ctx.matched,
+        html: None,
+        markdown: None,
+        options: &ctx.options,
+        boolean_options: Some(&ctx.boolean_options),
+        number_options: Some(&ctx.number_options),
+        item: ctx.item.as_ref(),
+        modifiers: Modifiers::default(),
+        can_paste: ctx.can_paste,
+        can_cut: ctx.can_cut,
+        app_name,
+        process: &ctx.process,
+        copy_shortcut: ctx.policy.copy_shortcut,
+        paste_shortcut: ctx.policy.paste_shortcut,
+        paste_settle_ms: ctx.policy.paste_settle_ms,
+    };
+    let res = mioclip_exec::with_extension_scope_full(
+        crate::settings::storage_dir(),
+        crate::settings::sync_storage_dir(),
+        crate::settings::secret_storage_dir(),
+        crate::settings::extension_data_dir(),
+        ctx.extension_id.clone(),
+        || {
+            mioclip_exec::host_bridge::with_target_hwnd(ctx.target_hwnd, || {
+                mioclip_exec::module_rt::execute_module_command(
+                    &ctx.script_source,
+                    ctx.base_dir.as_deref(),
+                    command_id,
+                    Some(&ctx.secret_options),
+                    &inv,
+                )
+            })
+        },
+    );
+    match res {
+        Ok(mioclip_exec::Effect::ShowUi(doc)) => on_feedback(ActionFeedback::Ui { doc }),
+        Ok(mioclip_exec::Effect::ShowResult {
+            text,
+            pastable,
+            large,
+            preview,
+            window,
+        }) => on_feedback(ActionFeedback::Result {
+            text,
+            pastable,
+            large,
+            preview,
+            window,
+        }),
+        Ok(mioclip_exec::Effect::ShowStatus { ok: false }) => {
+            on_feedback(ActionFeedback::Error {
+                message: String::new(),
+            });
+        }
+        Ok(_) => {}
+        Err(mioclip_exec::ExecError::Cancelled) => {}
+        Err(e) => on_feedback(ActionFeedback::Error {
+            message: e.to_string(),
+        }),
+    }
 }
 
 /// Dispatches a custom extension settings UI open (`event = None`) or interaction
 /// (`event = Some(ev)`) statelessly to a JS module extension.
 pub fn run_settings_ui_with_callbacks<E>(
-    ctx: &CardExecContext,
-    event: Option<&mioclip_exec::card::CardEventPayload>,
+    ctx: &UiExecContext,
+    event: Option<&mioclip_exec::ui::UiEventPayload>,
     on_feedback: E,
 ) where
     E: FnOnce(ActionFeedback),
@@ -633,7 +705,7 @@ pub fn run_settings_ui_with_callbacks<E>(
         },
     );
     match res {
-        Ok(mioclip_exec::Effect::ShowCard(doc)) => on_feedback(ActionFeedback::Card { doc }),
+        Ok(mioclip_exec::Effect::ShowUi(doc)) => on_feedback(ActionFeedback::Ui { doc }),
         Ok(mioclip_exec::Effect::ShowStatus { ok: false }) => {
             on_feedback(ActionFeedback::Error {
                 message: String::new(),
@@ -648,9 +720,9 @@ pub fn run_settings_ui_with_callbacks<E>(
 }
 
 /// Dispatches a card UI event back into its extension statelessly.
-pub fn run_card_event_with_callbacks<E>(
-    ctx: &CardExecContext,
-    event: &mioclip_exec::card::CardEventPayload,
+pub fn run_ui_event_with_callbacks<E>(
+    ctx: &UiExecContext,
+    event: &mioclip_exec::ui::UiEventPayload,
     on_feedback: E,
 ) where
     E: FnOnce(ActionFeedback),
@@ -681,27 +753,29 @@ pub fn run_card_event_with_callbacks<E>(
         crate::settings::extension_data_dir(),
         ctx.extension_id.clone(),
         || {
-            if ctx.is_module {
-                mioclip_exec::module_rt::execute_module_card_event(
-                    &ctx.script_source,
-                    ctx.base_dir.as_deref(),
-                    event,
-                    Some(&ctx.secret_options),
-                    &inv,
-                )
-            } else {
-                mioclip_exec::javascript::run_card_event(
-                    &ctx.script_source,
-                    ctx.base_dir.as_deref(),
-                    None,
-                    event,
-                    &inv,
-                )
-            }
+            mioclip_exec::host_bridge::with_target_hwnd(ctx.target_hwnd, || {
+                if ctx.is_module {
+                    mioclip_exec::module_rt::execute_module_card_event(
+                        &ctx.script_source,
+                        ctx.base_dir.as_deref(),
+                        event,
+                        Some(&ctx.secret_options),
+                        &inv,
+                    )
+                } else {
+                    mioclip_exec::javascript::run_ui_event(
+                        &ctx.script_source,
+                        ctx.base_dir.as_deref(),
+                        None,
+                        event,
+                        &inv,
+                    )
+                }
+            })
         },
     );
     match res {
-        Ok(mioclip_exec::Effect::ShowCard(doc)) => on_feedback(ActionFeedback::Card { doc }),
+        Ok(mioclip_exec::Effect::ShowUi(doc)) => on_feedback(ActionFeedback::Ui { doc }),
         Ok(mioclip_exec::Effect::ShowResult {
             text,
             pastable,

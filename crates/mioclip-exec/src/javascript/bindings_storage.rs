@@ -40,6 +40,13 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         }
     })
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let fs_remove_fn = Function::new(ctx.clone(), |path: String| -> String {
+        match crate::fs_ops::remove_file(&path) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_fs_exists", fs_exists_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
@@ -51,6 +58,9 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_fs_append_text", fs_append_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_fs_remove", fs_remove_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     // 7c. Native storage (per-extension local KV cache with TTL + syncable JSON store + OS-encrypted secret store)

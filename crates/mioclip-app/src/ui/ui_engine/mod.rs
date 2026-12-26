@@ -13,17 +13,17 @@ mod style;
 
 use std::rc::Rc;
 
-use mioclip_exec::ui::{CardEventPayload, CardNode, NodeKey, ResultCardDoc, ViewId, WindowId};
+use mioclip_exec::ui::{NodeKey, UiDoc, UiEventPayload, UiNode, ViewId, WindowId};
 use nsh_core::prelude::*;
 
 use crate::ui::surface::text_primary;
 
-pub use store::CardSessionHandle;
+pub use store::UiSessionHandle;
 pub(crate) use style::render_icon_or_svg;
 
 /// Host callbacks wired by the transient selection bar or a detached floating window.
 #[derive(Clone)]
-pub struct CardCallbacks {
+pub struct UiCallbacks {
     pub on_copy: Rc<dyn Fn(String)>,
     pub on_paste: Rc<dyn Fn(String)>,
     pub on_speak: Rc<dyn Fn(String, Option<String>)>,
@@ -33,12 +33,12 @@ pub struct CardCallbacks {
     pub on_detach: Rc<dyn Fn()>,
     pub on_pin: Rc<dyn Fn()>,
     pub on_close: Rc<dyn Fn()>,
-    pub on_event: Rc<dyn Fn(CardEventPayload)>,
+    pub on_event: Rc<dyn Fn(UiEventPayload)>,
     /// View-scoped callback receiving `(view_id, generation, source_key, payload)`.
-    pub on_event_for_view: Rc<dyn Fn(ViewId, u64, Option<String>, CardEventPayload)>,
+    pub on_event_for_view: Rc<dyn Fn(ViewId, u64, Option<String>, UiEventPayload)>,
 }
 
-impl Default for CardCallbacks {
+impl Default for UiCallbacks {
     fn default() -> Self {
         Self {
             on_copy: Rc::new(|_| {}),
@@ -70,45 +70,45 @@ pub(crate) fn render_node_by_key(
         return view();
     };
     match &node {
-        CardNode::Row { .. }
-        | CardNode::Col { .. }
-        | CardNode::Canvas { .. }
-        | CardNode::Scroll { .. }
-        | CardNode::Group { .. }
-        | CardNode::Tabs { .. } => containers::render_container_node(key, &node, ctx, in_row),
-        CardNode::ListItem { .. }
-        | CardNode::Text { .. }
-        | CardNode::Markdown { .. }
-        | CardNode::Icon { .. }
-        | CardNode::Image { .. }
-        | CardNode::Progress { .. }
-        | CardNode::Divider { .. }
-        | CardNode::Spacer { .. } => {
+        UiNode::Row { .. }
+        | UiNode::Col { .. }
+        | UiNode::Canvas { .. }
+        | UiNode::Scroll { .. }
+        | UiNode::Group { .. }
+        | UiNode::Tabs { .. } => containers::render_container_node(key, &node, ctx, in_row),
+        UiNode::ListItem { .. }
+        | UiNode::Text { .. }
+        | UiNode::Markdown { .. }
+        | UiNode::Icon { .. }
+        | UiNode::Image { .. }
+        | UiNode::Progress { .. }
+        | UiNode::Divider { .. }
+        | UiNode::Spacer { .. } => {
             display::render_display_node(key, &node, ctx, in_row, active_list_sig)
         }
-        CardNode::Button { .. }
-        | CardNode::Menu { .. }
-        | CardNode::Select { .. }
-        | CardNode::Toggle { .. }
-        | CardNode::Input { .. } => controls::render_control_node(key, &node, ctx, in_row),
-        CardNode::Unknown => view(),
+        UiNode::Button { .. }
+        | UiNode::Menu { .. }
+        | UiNode::Select { .. }
+        | UiNode::Toggle { .. }
+        | UiNode::Input { .. } => controls::render_control_node(key, &node, ctx, in_row),
+        UiNode::Unknown => view(),
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-enum CardHeightMode {
+enum UiHeightMode {
     Unbounded,
     MaxHeight(f32),
     FillParent,
 }
 
 fn render_single_view(
-    session: CardSessionHandle,
+    session: UiSessionHandle,
     view_id: ViewId,
     source_fallback: String,
     pinned: bool,
-    height_mode: CardHeightMode,
-    cbs: CardCallbacks,
+    height_mode: UiHeightMode,
+    cbs: UiCallbacks,
 ) -> View {
     let Some((header_sig, blocks_sig, footer_sig, meta_sig, _state_sig, _form_rev_sig)) =
         session.root_signals(view_id)
@@ -150,7 +150,7 @@ fn render_single_view(
         ));
 
     let blocks_el: AnyElement = match height_mode {
-        CardHeightMode::MaxHeight(_) => scroll()
+        UiHeightMode::MaxHeight(_) => scroll()
             .test_id("card-blocks-scroll")
             .w_full()
             .min_w(px(0.0))
@@ -158,7 +158,7 @@ fn render_single_view(
             .flex_shrink_1()
             .child(blocks_view)
             .into_element(),
-        CardHeightMode::FillParent => scroll()
+        UiHeightMode::FillParent => scroll()
             .test_id("card-blocks-scroll")
             .w_full()
             .min_w(px(0.0))
@@ -166,7 +166,7 @@ fn render_single_view(
             .flex_1()
             .child(blocks_view)
             .into_element(),
-        CardHeightMode::Unbounded => blocks_view.into_element(),
+        UiHeightMode::Unbounded => blocks_view.into_element(),
     };
 
     let mut page = view()
@@ -236,23 +236,23 @@ fn render_single_view(
             },
         ));
     match height_mode {
-        CardHeightMode::MaxHeight(mh) => {
+        UiHeightMode::MaxHeight(mh) => {
             page = page.flex_shrink_1().min_h(px(0.0)).max_h(px(mh));
         }
-        CardHeightMode::FillParent => {
+        UiHeightMode::FillParent => {
             page = page.flex_1().min_h(px(0.0));
         }
-        CardHeightMode::Unbounded => {}
+        UiHeightMode::Unbounded => {}
     }
     page
 }
 
-fn render_card_session_inner(
-    session: CardSessionHandle,
+fn render_ui_session_inner(
+    session: UiSessionHandle,
     source_text: String,
     pinned: bool,
-    height_mode: CardHeightMode,
-    cbs: CardCallbacks,
+    height_mode: UiHeightMode,
+    cbs: UiCallbacks,
 ) -> View {
     session.set_on_close(Rc::clone(&cbs.on_close));
 
@@ -272,7 +272,7 @@ fn render_card_session_inner(
         .w_full()
         .min_w(px(0.0))
         .focusable(true)
-        .child(interaction::mount_card_keybindings(root_ctx_keys))
+        .child(interaction::mount_ui_keybindings(root_ctx_keys))
         .child(each(
             session.stack_view_ids_sig,
             |pair| *pair,
@@ -291,60 +291,54 @@ fn render_card_session_inner(
         .child(interaction::render_confirm_overlay(s_confirm));
 
     match height_mode {
-        CardHeightMode::MaxHeight(mh) => {
+        UiHeightMode::MaxHeight(mh) => {
             root = root.flex_shrink_1().min_h(px(0.0)).max_h(px(mh));
         }
-        CardHeightMode::FillParent => {
+        UiHeightMode::FillParent => {
             root = root.flex_1().min_h(px(0.0));
         }
-        CardHeightMode::Unbounded => {}
+        UiHeightMode::Unbounded => {}
     }
     root
 }
 
-/// Renders a live multi-view `CardSessionHandle` with keyed `each()` containers,
+/// Renders a live multi-view `UiSessionHandle` with keyed `each()` containers,
 /// `ViewStack` preservation, 7-level IME/keyboard priority handling, native `Toast`
 /// pill overlay, and native `Confirm` modal overlay.
-pub fn render_card_session(
-    session: CardSessionHandle,
+pub fn render_ui_session(
+    session: UiSessionHandle,
     source_text: String,
     pinned: bool,
     max_body_h: Option<f32>,
-    cbs: CardCallbacks,
+    cbs: UiCallbacks,
 ) -> View {
-    let mode = max_body_h.map_or(CardHeightMode::Unbounded, CardHeightMode::MaxHeight);
-    render_card_session_inner(session, source_text, pinned, mode, cbs)
+    let mode = max_body_h.map_or(UiHeightMode::Unbounded, UiHeightMode::MaxHeight);
+    render_ui_session_inner(session, source_text, pinned, mode, cbs)
 }
 
-/// Renders a live multi-view `CardSessionHandle` filling its parent's remaining
+/// Renders a live multi-view `UiSessionHandle` filling its parent's remaining
 /// height with a scrollable `blocks` viewport (`card-blocks-scroll`) and pinned
 /// header/footer slots (used for detached resizable windows).
-pub fn render_card_session_fill(
-    session: CardSessionHandle,
+pub fn render_ui_session_fill(
+    session: UiSessionHandle,
     source_text: String,
     pinned: bool,
-    cbs: CardCallbacks,
+    cbs: UiCallbacks,
 ) -> View {
-    render_card_session_inner(
-        session,
-        source_text,
-        pinned,
-        CardHeightMode::FillParent,
-        cbs,
-    )
+    render_ui_session_inner(session, source_text, pinned, UiHeightMode::FillParent, cbs)
 }
 
-/// Legacy compatibility wrapper rendering a `Signal<ResultCardDoc>` through the
-/// keyed `CardSessionHandle` renderer.
-pub fn render_card_view_scrollable(
-    doc_sig: Signal<ResultCardDoc>,
+/// Legacy compatibility wrapper rendering a `Signal<UiDoc>` through the
+/// keyed `UiSessionHandle` renderer.
+pub fn render_ui_view_scrollable(
+    doc_sig: Signal<UiDoc>,
     source_text: String,
     pinned: bool,
     max_body_h: Option<f32>,
-    cbs: CardCallbacks,
+    cbs: UiCallbacks,
 ) -> View {
     let initial = doc_sig.get_untracked();
-    let session = CardSessionHandle::new(WindowId(0), initial);
+    let session = UiSessionHandle::new(WindowId(0), initial);
     let seen_doc = stored(doc_sig.get_untracked());
     let sess_sync = session.clone();
     effect(move || {
@@ -363,15 +357,15 @@ pub fn render_card_view_scrollable(
             sess_sync.sync_top_doc_preserving_identity(next);
         }
     });
-    render_card_session(session, source_text, pinned, max_body_h, cbs)
+    render_ui_session(session, source_text, pinned, max_body_h, cbs)
 }
 
-/// Legacy compatibility wrapper rendering a `Signal<ResultCardDoc>` without outer scroll cap.
-pub fn render_card_view(
-    doc_sig: Signal<ResultCardDoc>,
+/// Legacy compatibility wrapper rendering a `Signal<UiDoc>` without outer scroll cap.
+pub fn render_ui_view(
+    doc_sig: Signal<UiDoc>,
     source_text: String,
     pinned: bool,
-    cbs: CardCallbacks,
+    cbs: UiCallbacks,
 ) -> View {
-    render_card_view_scrollable(doc_sig, source_text, pinned, None, cbs)
+    render_ui_view_scrollable(doc_sig, source_text, pinned, None, cbs)
 }

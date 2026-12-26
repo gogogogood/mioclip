@@ -3,7 +3,7 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use mioclip_exec::ui::{CardActionSpec, CardNode, NodeKey};
+use mioclip_exec::ui::{NodeKey, UiActionSpec, UiNode};
 use nsh_base::{button, theme};
 use nsh_core::{
     element::{ClaimRequest, TouchClaim},
@@ -26,7 +26,7 @@ use crate::ui::{
 
 pub(crate) fn render_container_node(
     key: NodeKey,
-    node: &CardNode,
+    node: &UiNode,
     ctx: &ViewCtx,
     in_row: bool,
 ) -> View {
@@ -39,7 +39,7 @@ pub(crate) fn render_container_node(
     let init_vis = node.visibility();
 
     match node {
-        CardNode::Row {
+        UiNode::Row {
             common,
             gap,
             align,
@@ -85,7 +85,7 @@ pub(crate) fn render_container_node(
                 init_vis,
             )
         }
-        CardNode::Col {
+        UiNode::Col {
             common,
             gap,
             align,
@@ -130,6 +130,8 @@ pub(crate) fn render_container_node(
                     gap_val,
                     filter_by.clone(),
                     *reorderable,
+                    false,
+                    None,
                     on_reorder,
                     active_list_sig,
                     ctx,
@@ -144,7 +146,7 @@ pub(crate) fn render_container_node(
                 init_vis,
             )
         }
-        CardNode::Canvas {
+        UiNode::Canvas {
             common,
             width,
             height,
@@ -186,7 +188,7 @@ pub(crate) fn render_container_node(
                 init_vis,
             )
         }
-        CardNode::Scroll {
+        UiNode::Scroll {
             common,
             direction,
             height,
@@ -197,6 +199,8 @@ pub(crate) fn render_container_node(
             filter_by,
             keyboard_nav,
             reorderable,
+            virtualized,
+            estimated_item_height,
             on,
             ..
         } => {
@@ -279,6 +283,8 @@ pub(crate) fn render_container_node(
                         gap_val,
                         filter_by.clone(),
                         *reorderable,
+                        *virtualized,
+                        *estimated_item_height,
                         on_reorder,
                         active_list_sig,
                         ctx,
@@ -312,6 +318,12 @@ pub(crate) fn render_container_node(
             if let Some(mh) = max_height {
                 sc = sc.max_h(px(*mh));
             }
+            if height.is_none()
+                && max_height.is_none()
+                && st.as_ref().is_some_and(|s| s.flex.is_some())
+            {
+                sc = sc.flex_1();
+            }
             if scrollbar
                 .as_deref()
                 .is_some_and(|s| s.eq_ignore_ascii_case("hidden"))
@@ -337,7 +349,7 @@ pub(crate) fn render_container_node(
                 init_vis,
             )
         }
-        CardNode::Group {
+        UiNode::Group {
             common,
             title,
             icon: ic_name,
@@ -385,7 +397,7 @@ pub(crate) fn render_container_node(
                         node_sig_t
                             .and_then(|s| s.try_get())
                             .and_then(|n| match n {
-                                CardNode::Group { title, .. } => Some(SharedString::from(title)),
+                                UiNode::Group { title, .. } => Some(SharedString::from(title)),
                                 _ => None,
                             })
                             .unwrap_or_else(|| SharedString::from(title_fallback.clone()))
@@ -399,7 +411,7 @@ pub(crate) fn render_container_node(
                     let st_val = node_sig_s
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::Group { status, .. } => Some(status),
+                            UiNode::Group { status, .. } => Some(status),
                             _ => None,
                         })
                         .unwrap_or_else(|| status_fallback.clone());
@@ -542,7 +554,7 @@ pub(crate) fn render_container_node(
                 init_vis,
             )
         }
-        CardNode::Tabs {
+        UiNode::Tabs {
             common,
             variant,
             tabs,
@@ -609,9 +621,7 @@ pub(crate) fn render_container_node(
                         ns_tabs
                             .and_then(|s| s.try_get())
                             .and_then(|n| match n {
-                                CardNode::Tabs { tabs, .. } => {
-                                    tabs.get(tab_idx).map(|t| t.disabled)
-                                }
+                                UiNode::Tabs { tabs, .. } => tabs.get(tab_idx).map(|t| t.disabled),
                                 _ => None,
                             })
                             .unwrap_or(dis_init)
@@ -702,7 +712,7 @@ pub(crate) fn render_container_node(
                         node_sig_tabs
                             .and_then(|s| s.try_get())
                             .and_then(|n| match n {
-                                CardNode::Tabs { tabs, .. } => tabs
+                                UiNode::Tabs { tabs, .. } => tabs
                                     .get(tab_idx)
                                     .map(|t| SharedString::from(t.label.clone())),
                                 _ => None,
@@ -853,7 +863,9 @@ fn render_vertical_children(
     gap_val: f32,
     filter_by: Option<String>,
     reorderable: bool,
-    on_reorder: Option<CardActionSpec>,
+    virtualized: bool,
+    estimated_item_height: Option<f32>,
+    on_reorder: Option<UiActionSpec>,
     active_list_sig: Option<Signal<Option<NodeKey>>>,
     ctx: &ViewCtx,
     ch_sig: Signal<Vec<NodeKey>>,
@@ -876,6 +888,36 @@ fn render_vertical_children(
     };
 
     if !reorderable {
+        if virtualized {
+            let est_h = estimated_item_height.unwrap_or(44.0).clamp(16.0, 600.0);
+            let items_memo: Memo<Rc<Vec<NodeKey>>> = if let Some(filtered_memo) = list_source {
+                computed(move || Rc::new(filtered_memo.get()))
+            } else {
+                computed(move || Rc::new(ch_sig.get()))
+            };
+            return list(
+                move || items_memo.with(|l| l.len()),
+                move |at| {
+                    let row_key: Memo<Option<NodeKey>> =
+                        computed(move || items_memo.with(|l| l.get(at.index()).copied()));
+                    let ctx_cell = ctx_c.clone();
+                    dynamic(move || {
+                        if let Some(k) = row_key.get() {
+                            render_node_by_key(k, &ctx_cell, false, active_list_sig).into_element()
+                        } else {
+                            view().into_element()
+                        }
+                    })
+                },
+            )
+            .viewport(ListViewport::Parent)
+            .key_at(move |i| {
+                items_memo.with(|l| l.get(i).copied().map(|k| k.0).unwrap_or(u64::MAX))
+            })
+            .estimated_item_size(px(est_h))
+            .row_gap(px(gap_val))
+            .into_element();
+        }
         return if let Some(filtered_memo) = list_source {
             each(
                 filtered_memo,

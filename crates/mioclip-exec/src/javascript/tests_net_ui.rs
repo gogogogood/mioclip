@@ -60,20 +60,20 @@ return seen.length + "|" + all.map(r => r.text()).join(",");
     let ev_cb = std::sync::Arc::clone(&events);
     let opts = HashMap::new();
     let inv = test_inv("hello", "hello", &opts);
-    let out = crate::with_live_card(
+    let out = crate::with_live_ui(
         std::sync::Arc::new(move |u, _ign| ev_cb.lock().unwrap().push(u)),
         || run_outcome(&ScriptSource::Inline(script), None, None, &inv).expect("card script"),
     );
     server.join().unwrap();
     assert_eq!(out.text.as_deref(), Some("2|alpha,beta"));
-    // Single-authority commit: when live channel is active, no duplicate Effect::ShowCard snapshot.
-    assert!(out.show_card.is_none());
+    // Single-authority commit: when live channel is active, no duplicate Effect::ShowUi snapshot.
+    assert!(out.show_ui.is_none());
     let evs = events.lock().unwrap();
     assert_eq!(evs.len(), 3); // 1 replace + 2 atomic mixed patches
     assert!(matches!(evs[0], crate::ui::UiUpdate::Replace { .. }));
     assert!(matches!(evs[1], crate::ui::UiUpdate::Batch { .. }));
     assert!(matches!(evs[2], crate::ui::UiUpdate::Batch { .. }));
-    // Verify offline run populates show_card via the same pure-Rust UiModel.
+    // Verify offline run populates show_ui via the same pure-Rust UiModel.
     let offline = run_outcome(
             &ScriptSource::Inline(
                 r#"
@@ -88,11 +88,11 @@ mioclip.patchUI("a", { status: "ok", children: [ui.markdown("**ok**")] });
             &inv,
         )
         .expect("offline card script");
-    let doc = offline.show_card.expect("offline show_card doc");
+    let doc = offline.show_ui.expect("offline show_ui doc");
     assert!(doc.frameless);
     assert_eq!(doc.blocks.len(), 2);
-    assert!(matches!(doc.blocks[0], crate::card::CardNode::Group { .. }));
-    assert!(matches!(doc.blocks[1], crate::card::CardNode::Tabs { .. }));
+    assert!(matches!(doc.blocks[0], crate::ui::UiNode::Group { .. }));
+    assert!(matches!(doc.blocks[1], crate::ui::UiNode::Tabs { .. }));
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn show_text_image_and_card_forward_window_opts() {
             &inv,
         )
         .unwrap();
-    let doc = card.show_card.expect("card doc");
+    let doc = card.show_ui.expect("card doc");
     assert!(doc.window.is_movable());
     assert!(!doc.window.is_close_on_blur());
     assert!(!doc.window.is_always_on_top());
@@ -427,28 +427,28 @@ return [failAccepted, beAccepted, stOk, toastOk, pushOk, popOk].join(",");
         offline.text.as_deref(),
         Some("false,true,true,true,true,true")
     );
-    let doc = offline.show_card.expect("offline show_card");
+    let doc = offline.show_ui.expect("offline show_ui");
     assert_eq!(doc.state["turn"], 2);
     assert_eq!(doc.state["tag"], "ok");
     // Prompt was NOT cleared by the failed atomic batch!
-    let crate::ui::CardNode::Input { value, .. } = &doc.blocks[1] else {
+    let crate::ui::UiNode::Input { value, .. } = &doc.blocks[1] else {
         panic!("expected input");
     };
     assert_eq!(value, "hi");
     // Progress value was cleared to None (indeterminate) by bestEffort patch.
-    let crate::ui::CardNode::Progress { value: pv, .. } = &doc.blocks[2] else {
+    let crate::ui::UiNode::Progress { value: pv, .. } = &doc.blocks[2] else {
         panic!("expected progress");
     };
     assert_eq!(*pv, None);
 
-    // Online live mode: emits strictly via live channel with NO duplicate show_card snapshot.
+    // Online live mode: emits strictly via live channel with NO duplicate show_ui snapshot.
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen_cb = std::sync::Arc::clone(&seen);
-    let live = crate::with_live_card(
+    let live = crate::with_live_ui(
         std::sync::Arc::new(move |u, _ign| seen_cb.lock().unwrap().push(u)),
         || run_outcome(&ScriptSource::Inline(script.into()), None, None, &inv).unwrap(),
     );
-    assert!(live.show_card.is_none());
+    assert!(live.show_ui.is_none());
     let evs = seen.lock().unwrap();
     assert_eq!(evs.len(), 7); // showUI + 2 batches + setState + toast + pushUI + popUI
     assert!(matches!(evs[0], crate::ui::UiUpdate::Replace { .. }));
@@ -592,10 +592,10 @@ fn javascript_download_caches_binary_image_and_enforces_limits() {
         "no leftover temp download files allowed"
     );
 
-    let card = outcome.show_card.expect("expected ShowCard");
+    let card = outcome.show_ui.expect("expected ShowUi");
     assert!(matches!(
         &card.blocks[0],
-        crate::ui::CardNode::Image {
+        crate::ui::UiNode::Image {
             file_path: Some(_),
             ..
         }
@@ -1128,10 +1128,10 @@ return JSON.stringify({ blocks: [m1, m2] });
             .to_owned(),
         );
     let out = run_outcome(&code, None, None, &inv).unwrap();
-    let doc = crate::ui::parse_card_doc_json(out.text.as_deref().unwrap()).unwrap();
+    let doc = crate::ui::parse_ui_doc_json(out.text.as_deref().unwrap()).unwrap();
     assert_eq!(doc.blocks.len(), 2);
-    assert!(matches!(doc.blocks[0], crate::ui::CardNode::Menu { .. }));
-    assert!(matches!(doc.blocks[1], crate::ui::CardNode::Menu { .. }));
+    assert!(matches!(doc.blocks[0], crate::ui::UiNode::Menu { .. }));
+    assert!(matches!(doc.blocks[1], crate::ui::UiNode::Menu { .. }));
 }
 
 #[test]

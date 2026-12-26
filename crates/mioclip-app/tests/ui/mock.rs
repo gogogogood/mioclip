@@ -72,9 +72,10 @@ pub(crate) struct MockState {
     pub(crate) needs_ax_permission: bool,
     pub(crate) grant_ax_on_open: bool,
     pub(crate) ax_settings_opened: usize,
-    pub(crate) settings_ui_doc: Option<mioclip_exec::ui::ResultCardDoc>,
+    pub(crate) settings_ui_doc: Option<mioclip_exec::ui::UiDoc>,
     pub(crate) settings_ui_events: Vec<String>,
     pub(crate) ext_data_bytes: HashMap<String, u64>,
+    pub(crate) opened_standalone_exts: Vec<(String, isize)>,
 }
 
 pub(crate) struct MockBackend {
@@ -114,13 +115,16 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         offset: 8,
         offset_x: 0,
         hotkey: "Ctrl+Alt+Q".to_owned(),
+        tools_hotkey: "Ctrl+Shift+Space".to_owned(),
         update_priority: "mirror".to_owned(),
         shortcut_enabled: true,
+        tools_shortcut_enabled: false,
         accent: "blue".to_owned(),
         material: "window".to_owned(),
         silent_start: false,
         check_ext_updates_on_startup: true,
         verbose_diag_log: false,
+        extension_hotkeys: HashMap::new(),
         auto: true,
         hold: true,
         fallback: true,
@@ -143,8 +147,14 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
                 default_icon: Some("copy".into()),
                 description: Some("复制所选文本到剪贴板".into()),
                 fields: vec![],
+                position_mode: None,
+                default_position_mode: None,
+                lock_position_mode: false,
                 app_filter: None,
                 has_settings_ui: false,
+                commands: Vec::new(),
+                events: Vec::new(),
+                entitlements: Vec::new(),
             },
             ExtensionItem {
                 version: Some("1.2.0".into()),
@@ -245,8 +255,14 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
                         list_fields: None,
                     },
                 ],
+                position_mode: None,
+                default_position_mode: None,
+                lock_position_mode: false,
                 app_filter: None,
                 has_settings_ui: false,
+                commands: Vec::new(),
+                events: Vec::new(),
+                entitlements: Vec::new(),
             },
             ExtensionItem {
                 version: Some("0.9.0".into()),
@@ -317,8 +333,14 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
                         },
                     ]),
                 }],
+                position_mode: None,
+                default_position_mode: None,
+                lock_position_mode: false,
                 app_filter: None,
                 has_settings_ui: false,
+                commands: Vec::new(),
+                events: Vec::new(),
+                entitlements: Vec::new(),
             },
         ],
         preview: Some(vec![
@@ -510,8 +532,14 @@ impl AppBackend for MockBackend {
                         default_icon: None,
                         description: None,
                         fields: vec![],
+                        position_mode: None,
+                        default_position_mode: None,
+                        lock_position_mode: false,
                         app_filter: None,
                         has_settings_ui: false,
+                        commands: Vec::new(),
+                        events: Vec::new(),
+                        entitlements: Vec::new(),
                     });
                 } else {
                     st.snapshot.extensions.retain(|e| e.id != value);
@@ -540,8 +568,14 @@ impl AppBackend for MockBackend {
                         default_icon: Some("folder".into()),
                         description: None,
                         fields: vec![],
+                        position_mode: None,
+                        default_position_mode: None,
+                        lock_position_mode: false,
                         app_filter: None,
                         has_settings_ui: false,
+                        commands: Vec::new(),
+                        events: Vec::new(),
+                        entitlements: Vec::new(),
                     },
                 );
                 if let Some(pid) = parent
@@ -650,6 +684,42 @@ impl AppBackend for MockBackend {
             "shortcut" => {
                 st.snapshot.hotkey = value.to_owned();
                 st.snapshot.shortcut_enabled = enabled && !value.is_empty();
+            }
+            "extHotkey" => {
+                let parsed: Option<(String, String, String)> =
+                    serde_json::from_str::<(String, String, String)>(value)
+                        .ok()
+                        .or_else(|| {
+                            serde_json::from_str::<(String, String)>(value)
+                                .ok()
+                                .map(|(id, spec)| (id, "open".to_owned(), spec))
+                        });
+                if let Some((ext_id, cmd_id, spec)) = parsed {
+                    let key = mioclip_runtime::settings::command_hotkey_key(&ext_id, &cmd_id);
+                    let trimmed = spec.trim();
+                    if cmd_id == "open" {
+                        st.snapshot.extension_hotkeys.remove(&ext_id);
+                    }
+                    if !enabled || trimmed.is_empty() {
+                        st.snapshot.extension_hotkeys.remove(&key);
+                        if let Some(ext) =
+                            st.snapshot.extensions.iter_mut().find(|e| e.id == ext_id)
+                            && let Some(cmd) = ext.commands.iter_mut().find(|c| c.id == cmd_id)
+                        {
+                            cmd.hotkey = None;
+                        }
+                    } else {
+                        st.snapshot
+                            .extension_hotkeys
+                            .insert(key, trimmed.to_owned());
+                        if let Some(ext) =
+                            st.snapshot.extensions.iter_mut().find(|e| e.id == ext_id)
+                            && let Some(cmd) = ext.commands.iter_mut().find(|c| c.id == cmd_id)
+                        {
+                            cmd.hotkey = Some(trimmed.to_owned());
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -846,8 +916,14 @@ impl AppBackend for MockBackend {
                 default_icon: Some("sparkles".into()),
                 description: Some("AI assistant".into()),
                 fields: vec![],
+                position_mode: None,
+                default_position_mode: None,
+                lock_position_mode: false,
                 app_filter: None,
                 has_settings_ui: false,
+                commands: Vec::new(),
+                events: Vec::new(),
+                entitlements: Vec::new(),
             });
         }
         Box::pin(async { Ok(()) })
@@ -1104,8 +1180,14 @@ impl AppBackend for MockBackend {
                 default_icon: item.as_ref().map(|i| i.icon.clone()),
                 description: item.as_ref().map(|i| i.description_zh.clone()),
                 fields: Vec::new(),
+                position_mode: None,
+                default_position_mode: None,
+                lock_position_mode: false,
                 app_filter: None,
                 has_settings_ui: false,
+                commands: Vec::new(),
+                events: Vec::new(),
+                entitlements: Vec::new(),
             });
             false
         };
@@ -1235,11 +1317,11 @@ impl AppBackend for MockBackend {
         &self,
         _ext_id: &str,
         session_id: u64,
-    ) -> async_channel::Receiver<mioclip_app::backend::CardStreamEvent> {
+    ) -> async_channel::Receiver<mioclip_app::backend::UiStreamEvent> {
         let (tx, rx) = async_channel::bounded(4);
         let doc_opt = self.state.lock().unwrap().settings_ui_doc.clone();
         if let Some(doc) = doc_opt {
-            let _ = tx.try_send(mioclip_app::backend::CardStreamEvent::Envelope(Box::new(
+            let _ = tx.try_send(mioclip_app::backend::UiStreamEvent::Envelope(Box::new(
                 mioclip_exec::ui::UiEnvelope {
                     window_id: mioclip_exec::ui::WindowId(session_id),
                     view_id: mioclip_exec::ui::ViewId(1),
@@ -1251,7 +1333,7 @@ impl AppBackend for MockBackend {
                 },
             )));
         }
-        let _ = tx.try_send(mioclip_app::backend::CardStreamEvent::Done);
+        let _ = tx.try_send(mioclip_app::backend::UiStreamEvent::Done);
         rx
     }
 
@@ -1261,15 +1343,15 @@ impl AppBackend for MockBackend {
         session_id: u64,
         view_id: mioclip_exec::ui::ViewId,
         generation: u64,
-        event: mioclip_exec::ui::CardEventPayload,
-    ) -> async_channel::Receiver<mioclip_app::backend::CardStreamEvent> {
+        event: mioclip_exec::ui::UiEventPayload,
+    ) -> async_channel::Receiver<mioclip_app::backend::UiStreamEvent> {
         self.state
             .lock()
             .unwrap()
             .settings_ui_events
             .push(event.action.unwrap_or_default());
         let (tx, rx) = async_channel::bounded(4);
-        let _ = tx.try_send(mioclip_app::backend::CardStreamEvent::Envelope(Box::new(
+        let _ = tx.try_send(mioclip_app::backend::UiStreamEvent::Envelope(Box::new(
             mioclip_exec::ui::UiEnvelope {
                 window_id: mioclip_exec::ui::WindowId(session_id),
                 view_id,
@@ -1284,7 +1366,7 @@ impl AppBackend for MockBackend {
                 single_entry_ignore_missing: false,
             },
         )));
-        let _ = tx.try_send(mioclip_app::backend::CardStreamEvent::Done);
+        let _ = tx.try_send(mioclip_app::backend::UiStreamEvent::Done);
         rx
     }
 
@@ -1575,6 +1657,15 @@ impl AppBackend for MockBackend {
             mioclip_core::diag_log::clear_log_file(&path);
         }
         Ok(())
+    }
+
+    fn run_extension_command(&self, ext_id: &str, command_id: &str, target_hwnd: isize) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .opened_standalone_exts
+            .push((format!("{ext_id}#{command_id}"), target_hwnd));
+        true
     }
 }
 

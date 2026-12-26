@@ -296,6 +296,7 @@ pub struct ExtensionListParams<F> {
     pub get_store_sources: Rc<dyn Fn() -> Vec<mioclip_runtime::settings::StoreSourceConfig>>,
     pub open_settings_id: Signal<Option<String>>,
     pub ext_update_count: Rc<dyn Fn() -> usize>,
+    pub on_run_command: Rc<dyn Fn(String, String, String)>,
 }
 
 pub fn extensions_page<F>(params: ExtensionListParams<F>) -> impl IntoElement
@@ -811,6 +812,7 @@ where
         option_error,
         delete_target,
         on_change_modal,
+        params.on_run_command.clone(),
     );
 
     let searching: Memo<bool> = computed(move || debounced_search.with(|s| !s.trim().is_empty()));

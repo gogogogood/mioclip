@@ -17,21 +17,19 @@ pub mod schema;
 mod tests;
 
 pub use model::{ApplyResult, NodeKey, ParentSlot, UiModel, UiModelEffect, UiTxError, ViewMeta};
-pub use normalize::{normalize_batch_json, normalize_single_patch_json, parse_card_doc_json};
-pub use ops::{
-    BatchMode, CardNodePatch, LiveCardUpdate, NodePropsPatch, PatchField, UiOp, UiUpdate,
-};
+pub use normalize::{normalize_batch_json, normalize_single_patch_json, parse_ui_doc_json};
+pub use ops::{BatchMode, NodePropsPatch, PatchField, UiNodePatch, UiOp, UiUpdate};
 pub use runtime::{
     EnvelopeOutcome, ExecutionId, ExecutionRegistry, UiEnvelope, UiSession, ViewId, ViewInstance,
     WindowId,
 };
 pub use sanitize::{
     MAX_BATCH_OPS, MAX_DEPTH, MAX_NODES, MAX_STATE_BYTES, MAX_TEXT_CHARS, MAX_UPDATE_JSON_BYTES,
-    MAX_VIEW_STACK, MAX_VIEW_TEXT_BYTES, interpolate_card_values, interpolate_template,
+    MAX_VIEW_STACK, MAX_VIEW_TEXT_BYTES, interpolate_template, interpolate_ui_values,
     sanitize_input_value, sanitize_input_value_with_multiline,
 };
 pub use schema::{
-    BubbleWindowOpts, CardActionRef, CardActionSpec, CardColor, CardEventPayload, CardMenuItem,
-    CardNode, CardPadding, CardRect, CardSelectOption, CardTabItem, ConfirmSpec, NodeCommon,
-    NodeStyle, NodeVisibility, ResultCardDoc, ScrollToSpec, StyleRef, ToastSpec,
+    BubbleWindowOpts, ConfirmSpec, NodeCommon, NodeStyle, NodeVisibility, ScrollToSpec, StyleRef,
+    ToastSpec, UiActionRef, UiActionSpec, UiColor, UiDoc, UiEventPayload, UiMenuItem, UiNode,
+    UiPadding, UiRect, UiSelectOption, UiTabItem,
 };

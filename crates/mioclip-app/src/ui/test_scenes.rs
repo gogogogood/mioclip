@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use mioclip_exec::ui::{
-    BatchMode, CardNode, ExecutionId, NodePropsPatch, NodeStyle, NodeVisibility, PatchField,
-    ResultCardDoc, StyleRef, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
+    BatchMode, ExecutionId, NodePropsPatch, NodeStyle, NodeVisibility, PatchField, StyleRef, UiDoc,
+    UiEnvelope, UiNode, UiOp, UiUpdate, ViewId, WindowId,
 };
 use nsh_base::{button, theme};
 use nsh_core::{
@@ -18,7 +18,7 @@ use nsh_core::{
 };
 use serde_json::json;
 
-use crate::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
+use crate::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
 
 const TEST_WINDOW_ID: WindowId = WindowId(77);
 const TEST_VIEW_ID: ViewId = ViewId(1);
@@ -54,10 +54,10 @@ fn test_ctrl_btn(
         )
 }
 
-/// Builds the standalone normal window hosting a full interactive `CardSessionHandle`
+/// Builds the standalone normal window hosting a full interactive `UiSessionHandle`
 /// fixture for real Windows native-host verification.
 pub fn ui_engine_test_window() -> impl IntoElement {
-    let doc: ResultCardDoc = serde_json::from_value(json!({
+    let doc: UiDoc = serde_json::from_value(json!({
         "title": "UI Engine Real Test",
         "shortcuts": {
             "mod+enter": { "action": "quick_send" }
@@ -153,7 +153,7 @@ pub fn ui_engine_test_window() -> impl IntoElement {
     }))
     .expect("valid ui_engine real test card doc");
 
-    let sess = CardSessionHandle::new(TEST_WINDOW_ID, doc);
+    let sess = UiSessionHandle::new(TEST_WINDOW_ID, doc);
     let last_event = signal("none".to_owned());
     let event_count = signal(0_usize);
     let close_count = signal(0_usize);
@@ -180,7 +180,7 @@ pub fn ui_engine_test_window() -> impl IntoElement {
         })
     };
 
-    let cbs = CardCallbacks {
+    let cbs = UiCallbacks {
         on_event: Rc::new(move |ev| {
             let act = ev.action.unwrap_or_else(|| "none".to_owned());
             let pay = ev
@@ -247,7 +247,7 @@ pub fn ui_engine_test_window() -> impl IntoElement {
                     .bg(move || theme().card)
                     .border_1()
                     .border_color(move || theme().border)
-                    .child(render_card_session(
+                    .child(render_ui_session(
                         sess.clone(),
                         String::new(),
                         false,
@@ -327,7 +327,7 @@ pub fn ui_engine_test_window() -> impl IntoElement {
                         }));
                     }))
                     .child(test_ctrl_btn("test-append-child", "AppendRow", move || {
-                        let node: CardNode = serde_json::from_value(json!({
+                        let node: UiNode = serde_json::from_value(json!({
                             "type": "text",
                             "id": "dyn_1",
                             "text": "Row 1"
@@ -363,7 +363,7 @@ pub fn ui_engine_test_window() -> impl IntoElement {
                         },
                     ))
                     .child(test_ctrl_btn("test-push-sub", "PushSub", move || {
-                        let sub: ResultCardDoc = serde_json::from_value(json!({
+                        let sub: UiDoc = serde_json::from_value(json!({
                             "title": "Detail Subview",
                             "blocks": [{ "type": "text", "text": "Sub Detail View" }]
                         }))
@@ -610,7 +610,7 @@ pub fn ui_engine_showcase_window() -> impl IntoElement {
         ]
     });
 
-    let doc: ResultCardDoc = serde_json::from_value(json!({
+    let doc: UiDoc = serde_json::from_value(json!({
         "title": "UI 引擎 · 全组件演练",
         "header": {
             "type": "row",
@@ -678,15 +678,15 @@ pub fn ui_engine_showcase_window() -> impl IntoElement {
     }))
     .expect("valid ui_engine showcase card doc");
 
-    let sess = CardSessionHandle::new(TEST_WINDOW_ID, doc);
+    let sess = UiSessionHandle::new(TEST_WINDOW_ID, doc);
     let seq = stored(0_u64);
 
     let cbs = {
         let sess_ev = sess.clone();
-        CardCallbacks {
+        UiCallbacks {
             on_event_for_view: Rc::new(move |vid, vgen, _src, ev| {
                 if ev.action.as_deref() == Some("open_detail") {
-                    let sub: ResultCardDoc = serde_json::from_value(json!({
+                    let sub: UiDoc = serde_json::from_value(json!({
                         "title": "详情子页面 · ViewStack",
                         "blocks": [
                             {
@@ -864,7 +864,7 @@ pub fn ui_engine_showcase_window() -> impl IntoElement {
                     .border_color(move || theme().border)
                     .shadow_md()
                     .child(
-                        render_card_session(
+                        render_ui_session(
                             sess.clone(),
                             String::new(),
                             false,
@@ -909,7 +909,7 @@ pub fn multi_translate_showcase_window() -> impl IntoElement {
     let _ = std::fs::remove_dir_all(&tmp_root);
     let ext_id = "com.mioclip.extension.multi-translate".to_owned();
 
-    let build_card_doc = || -> ResultCardDoc {
+    let build_card_doc = || -> UiDoc {
         serde_json::from_value(json!({
             "frameless": true,
             "width": 440,
@@ -1027,7 +1027,7 @@ pub fn multi_translate_showcase_window() -> impl IntoElement {
         .expect("valid mt card doc")
     };
 
-    let sess = CardSessionHandle::new(TEST_WINDOW_ID, build_card_doc());
+    let sess = UiSessionHandle::new(TEST_WINDOW_ID, build_card_doc());
     let seq = stored(0_u64);
     let exec_seq = stored(1_u64);
     let card_doc_snapshot = build_card_doc();
@@ -1039,7 +1039,7 @@ pub fn multi_translate_showcase_window() -> impl IntoElement {
         let s_dir = sync_dir.clone();
         let d_dir = data_dir.clone();
         let eid = ext_id.clone();
-        CardCallbacks {
+        UiCallbacks {
             on_event_for_view: Rc::new(move |vid, vgen, _src, ev| {
                 let next_seq = |s: &Stored<u64>| {
                     s.try_with(|n| {
@@ -1070,7 +1070,7 @@ pub fn multi_translate_showcase_window() -> impl IntoElement {
                         paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
                         paste_settle_ms: None,
                     };
-                    if let Ok(mioclip_exec::Effect::ShowCard(doc)) =
+                    if let Ok(mioclip_exec::Effect::ShowUi(doc)) =
                         mioclip_exec::with_extension_scope(
                             Some(l_dir.clone()),
                             Some(s_dir.clone()),
@@ -1136,7 +1136,7 @@ pub fn multi_translate_showcase_window() -> impl IntoElement {
                     Some(d_dir.clone()),
                     eid.clone(),
                     || {
-                        mioclip_exec::with_live_card(
+                        mioclip_exec::with_live_ui(
                             std::sync::Arc::new(move |upd, ign| {
                                 u_cb.lock().unwrap().push((upd, ign));
                             }),
@@ -1259,7 +1259,7 @@ pub fn multi_translate_showcase_window() -> impl IntoElement {
                         },
                     ))
                     .child(
-                        render_card_session(
+                        render_ui_session(
                             sess_render,
                             "start".to_owned(),
                             false,
@@ -1354,7 +1354,7 @@ pub fn english_notebook_showcase_window() -> impl IntoElement {
         ext_id.clone(),
         || mioclip_exec::module_rt::execute_module_settings_ui(&script_src, None, None, None, &inv),
     ) {
-        Ok(mioclip_exec::Effect::ShowCard(doc)) => *doc,
+        Ok(mioclip_exec::Effect::ShowUi(doc)) => *doc,
         _ => serde_json::from_value(json!({
             "title": "英语学习本设置",
             "blocks": [{ "type": "text", "text": "未能加载 english-notebook/main.js", "tone": "danger" }]
@@ -1362,7 +1362,7 @@ pub fn english_notebook_showcase_window() -> impl IntoElement {
         .expect("fallback doc"),
     };
 
-    let sess = CardSessionHandle::new(TEST_WINDOW_ID, init_doc);
+    let sess = UiSessionHandle::new(TEST_WINDOW_ID, init_doc);
     let seq = stored(0_u64);
     let exec_seq = stored(1_u64);
 
@@ -1374,7 +1374,7 @@ pub fn english_notebook_showcase_window() -> impl IntoElement {
         let sec_dir = secret_dir.clone();
         let d_dir = data_dir.clone();
         let eid = ext_id.clone();
-        CardCallbacks {
+        UiCallbacks {
             on_event_for_view: Rc::new(move |vid, vgen, _src, ev| {
                 let next_seq = |s: &Stored<u64>| {
                     s.try_with(|n| {
@@ -1413,7 +1413,7 @@ pub fn english_notebook_showcase_window() -> impl IntoElement {
                     Some(d_dir.clone()),
                     eid.clone(),
                     || {
-                        mioclip_exec::with_live_card(
+                        mioclip_exec::with_live_ui(
                             std::sync::Arc::new(move |upd, ign| {
                                 u_cb.lock().unwrap().push((upd, ign));
                             }),
@@ -1536,7 +1536,7 @@ pub fn english_notebook_showcase_window() -> impl IntoElement {
                         },
                     ))
                     .child(
-                        render_card_session(
+                        render_ui_session(
                             sess_render,
                             "ephemeral".to_owned(),
                             false,
@@ -1561,7 +1561,7 @@ pub fn english_notebook_showcase_window() -> impl IntoElement {
 /// Real-host visual/interaction showcase for `ui.menu` dropdown, drop-up, and
 /// viewport-edge auto-flipping action menus.
 pub fn ui_menu_showcase_window() -> impl IntoElement {
-    let init_doc: ResultCardDoc = serde_json::from_value(json!({
+    let init_doc: UiDoc = serde_json::from_value(json!({
         "title": "ui.menu 实机测试",
         "blocks": [
             {
@@ -1641,13 +1641,13 @@ pub fn ui_menu_showcase_window() -> impl IntoElement {
     }))
     .expect("valid ui_menu showcase doc");
 
-    let sess = CardSessionHandle::new(TEST_WINDOW_ID, init_doc);
+    let sess = UiSessionHandle::new(TEST_WINDOW_ID, init_doc);
     let seq = stored(0_u64);
     let exec_seq = stored(1_u64);
 
     let cbs = {
         let sess_ev = sess.clone();
-        CardCallbacks {
+        UiCallbacks {
             on_event_for_view: Rc::new(move |vid, vgen, _src, ev| {
                 let next_seq = |s: &Stored<u64>| {
                     s.try_with(|n| {
@@ -1699,7 +1699,7 @@ pub fn ui_menu_showcase_window() -> impl IntoElement {
                     .border_1()
                     .border_color(move || theme().border)
                     .shadow_md()
-                    .child(render_card_session(
+                    .child(render_ui_session(
                         sess.clone(),
                         String::new(),
                         false,

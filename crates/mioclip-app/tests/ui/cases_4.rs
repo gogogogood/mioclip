@@ -64,7 +64,7 @@ fn detached_short_text_bubble_header_never_overlaps_buttons() -> Result<(), Stri
                 always_on_top: Some(true),
                 ..Default::default()
             },
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         view()
@@ -228,7 +228,7 @@ fn loading_pill_replaces_bar_blocks_submenu_and_cancels_cleanly() -> Result<(), 
                                     image_data_uri: None,
                                     image_file_path: None,
                                     image_size: None,
-                                    card: None,
+                                    ui_doc: None,
                                     bubble_id: 1,
                                     window: Default::default(),
                                     work_area: Some([0.0, 0.0, 1280.0, 720.0]),
@@ -1353,16 +1353,16 @@ fn accessibility_permission_banner_opens_settings_and_hides_once_granted() -> Re
 
 #[test]
 fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
     use mioclip_app::ui::theme::apply_appearance;
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::{CardNodePatch, ResultCardDoc};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::{UiDoc, UiNodePatch};
     use nsh_base::button;
     use nsh_core::prelude::*;
 
     let badge_svg = r##"<svg viewBox="0 0 24 24" width="18" height="18"><rect width="24" height="24" rx="6" fill="#007AFF"/><path d="M15.2 8.2c-.8-.6-1.9-.9-3.1-.9-2 0-3.4 1-3.4 2.5 0 1.3.9 2 2.8 2.4l1.1.2c1.1.2 1.6.6 1.6 1.3 0 .8-.9 1.4-2.2 1.4-1.2 0-2.3-.4-3.1-1.1l-1.1 1.5c1 .8 2.4 1.3 4.1 1.3 2.3 0 3.9-1.1 3.9-2.8 0-1.4-.9-2.2-2.9-2.6l-1.1-.2c-1-.2-1.5-.5-1.5-1.1 0-.7.7-1.2 1.8-1.2.9 0 1.8.3 2.4.7l.7-1.4z" fill="#FFFFFF"/></svg>"##;
 
-    let doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "frameless": true,
         "width": 440,
         "maxHeight": 580,
@@ -1527,12 +1527,12 @@ fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> 
             image_size: None,
             bubble_id: 777,
             window: doc.window.clone(),
-            card: Some(doc.clone()),
+            ui_doc: Some(doc.clone()),
             work_area: Some([0.0, 0.0, 1280.0, 900.0]),
         };
         let sc = Arc::clone(&sc_ui);
         let je = Arc::clone(&je_ui);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_open_settings: Rc::new(move || {
                 *sc.lock().unwrap() += 1;
             }),
@@ -1546,7 +1546,7 @@ fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> 
             .h_full()
             .p(px(20.0))
             .bg(rgb(0x141416))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
                 Some(cbs),
@@ -1563,7 +1563,7 @@ fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> 
                         if let Some(mut d) = doc_sig.try_get() {
                             d.apply_patch(
                                 "bilibili_text",
-                                CardNodePatch {
+                                UiNodePatch {
                                     append_text: Some("（已更新）".into()),
                                     ..Default::default()
                                 },
@@ -1582,14 +1582,14 @@ fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> 
                             if let Some(mut d) = doc_sig.try_get() {
                                 d.apply_patch(
                                     "deeplx",
-                                    CardNodePatch {
+                                    UiNodePatch {
                                         collapsed: Some(true),
                                         ..Default::default()
                                     },
                                 );
                                 let folded = matches!(
                                     &d.blocks[1],
-                                    mioclip_exec::card::CardNode::Group {
+                                    mioclip_exec::ui::UiNode::Group {
                                         collapsed: true,
                                         ..
                                     }
@@ -1608,7 +1608,7 @@ fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> 
                         if let Some(mut d) = doc_sig.try_get() {
                             d.apply_patch(
                                 "to",
-                                CardNodePatch {
+                                UiNodePatch {
                                     value: Some("en".into()),
                                     ..Default::default()
                                 },

@@ -49,7 +49,7 @@ fn result_bubble_size_fits_long_wrapped_cjk_and_caps_cleanly() {
         image_size: None,
         bubble_id: 0,
         window: Default::default(),
-        card: None,
+        ui_doc: None,
         work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
     };
     let (w, h) = result_bubble_size(&state);

@@ -33,7 +33,7 @@ use crate::{
             ExitVariant, ResultBubbleState, SelectionBarController, aabb_distance_dip,
             collapse_overflow_actions, compute_overlay_layout_scaled, confirm_label_for,
             find_menu_action, loading_label_for, loading_pill_window_bounds, overlay_visual_aabb,
-            pinned_card_session, pinned_result_bubble, result_bubble_size_for,
+            pinned_result_bubble, pinned_ui_session, result_bubble_size_for,
             selection_bar_overlay_with_session, work_area_max_bar_width,
         },
         diagnostic_log_modal::{DiagnosticLogController, diagnostic_log_modal},
@@ -231,11 +231,11 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
 
     let bar_state = signal(ActionBarState::default());
     let result_state = signal(None::<ResultBubbleState>);
-    let active_card_session = crate::ui::ui_engine::CardSessionHandle::new(
+    let active_card_session = crate::ui::ui_engine::UiSessionHandle::new(
         mioclip_exec::ui::WindowId(0),
-        mioclip_exec::card::ResultCardDoc::default(),
+        mioclip_exec::ui::UiDoc::default(),
     );
-    let active_card_bubble_id: Stored<u64> = stored(0);
+    let active_ui_bubble_id: Stored<u64> = stored(0);
     let last_result = signal(None::<ResultBubbleState>);
     let pinned_seq: Stored<u64> = stored(0);
     let pinned_windows: Stored<Vec<DetachedBubbleEntry>> = stored(Vec::new());
@@ -399,9 +399,9 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 wr.close();
             }
             b_clear.set_overlay_visual_rect(None);
-            let old_bid = active_card_bubble_id.try_with(std::mem::take).unwrap_or(0);
+            let old_bid = active_ui_bubble_id.try_with(std::mem::take).unwrap_or(0);
             if old_bid != 0 {
-                b_clear.cancel_card_stream(old_bid);
+                b_clear.cancel_ui_stream(old_bid);
             }
             let _ = result_state.try_set(None);
             let _ = bar_open.try_set(false);
@@ -607,6 +607,170 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 }
             }
         }),
+    };
+
+    let tools_shortcut_ctrl = {
+        let backend_t_save = backend.clone();
+        let backend_t_reg = backend.clone();
+        let backend_t_res = backend.clone();
+        let close_t = close_selection_bar_immediate.clone();
+        let refresh_t = refresh_snapshot.clone();
+        let thk_registered = signal(None::<String>);
+        let thk_pending = signal(false);
+        let thk_error = signal(None::<String>);
+        let thk_paused = signal(false);
+        ShortcutController {
+            registered: thk_registered,
+            pending: thk_pending,
+            error: thk_error,
+            bind_fn: Rc::new(
+                move |spec: String,
+                      enable: bool,
+                      save: bool,
+                      on_done: Option<Box<dyn FnOnce(bool)>>| {
+                    if thk_pending.get_untracked() {
+                        if let Some(cb) = on_done {
+                            cb(false);
+                        }
+                        return;
+                    }
+                    thk_error.set(None);
+                    let trimmed = spec.trim().to_owned();
+                    let key = trimmed.to_ascii_lowercase();
+                    let persist = {
+                        let b_save = backend_t_save.clone();
+                        let close = close_t.clone();
+                        let refresh = refresh_t.clone();
+                        move |val: &str, en: bool| -> Result<(), String> {
+                            close();
+                            let err = b_save.change("toolsShortcut", val, en);
+                            if !err.is_empty() {
+                                Err(err)
+                            } else {
+                                refresh();
+                                Ok(())
+                            }
+                        }
+                    };
+                    if headless {
+                        if enable
+                            && (trimmed.is_empty()
+                                || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err())
+                        {
+                            thk_error.set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                            if let Some(cb) = on_done {
+                                cb(false);
+                            }
+                            return;
+                        }
+                        if save && let Err(err) = persist(&trimmed, enable) {
+                            thk_error.set(Some(err));
+                            if let Some(cb) = on_done {
+                                cb(false);
+                            }
+                            return;
+                        }
+                        thk_registered.set(if enable && !key.is_empty() {
+                            Some(key)
+                        } else {
+                            None
+                        });
+                        if let Some(cb) = on_done {
+                            cb(true);
+                        }
+                        return;
+                    }
+                    let b = backend_t_reg.clone();
+                    thk_pending.set(true);
+                    owner.run(|| {
+                        spawn(async move {
+                            let old = thk_registered.get_untracked();
+                            let was_paused = thk_paused.get_untracked();
+                            if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
+                                if trimmed.is_empty()
+                                    || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
+                                {
+                                    let _ = thk_error
+                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                                    let _ = thk_pending.try_set(false);
+                                    if let Some(cb) = on_done {
+                                        cb(false);
+                                    }
+                                    return;
+                                }
+                                let key_log = key.clone();
+                                let ans = owner.run(|| {
+                                    register_global_shortcut(&key, move || {
+                                        tracing::debug!(shortcut = %key_log, "tools bar hotkey pressed");
+                                        let _ = b.trigger_tools_bar();
+                                    })
+                                });
+                                if !ans.await {
+                                    let _ = thk_error
+                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                                    let _ = thk_pending.try_set(false);
+                                    if let Some(cb) = on_done {
+                                        cb(false);
+                                    }
+                                    return;
+                                }
+                            }
+                            if save && let Err(err) = persist(&trimmed, enable) {
+                                if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
+                                    unregister_global_shortcut(&key);
+                                }
+                                let _ = thk_error.try_set(Some(err));
+                                let _ = thk_pending.try_set(false);
+                                if let Some(cb) = on_done {
+                                    cb(false);
+                                }
+                                return;
+                            }
+                            if !was_paused
+                                && let Some(prev) = old
+                                && (!enable || prev != key)
+                            {
+                                unregister_global_shortcut(&prev);
+                            }
+                            let _ = thk_paused.try_set(false);
+                            let _ = thk_registered.try_set(if enable && !key.is_empty() {
+                                Some(key)
+                            } else {
+                                None
+                            });
+                            let _ = thk_pending.try_set(false);
+                            if let Some(cb) = on_done {
+                                cb(true);
+                            }
+                        });
+                    });
+                },
+            ),
+            pause_fn: Rc::new(move || {
+                if !headless && let Some(prev) = thk_registered.get_untracked() {
+                    unregister_global_shortcut(&prev);
+                    thk_paused.set(true);
+                }
+            }),
+            resume_fn: Rc::new(move || {
+                if !headless && thk_paused.get_untracked() {
+                    thk_paused.set(false);
+                    if let Some(prev) = thk_registered.get_untracked() {
+                        let b = backend_t_res.clone();
+                        let prev_log = prev.clone();
+                        owner.run(|| {
+                            spawn(async move {
+                                let _ = register_global_shortcut(&prev, move || {
+                                    tracing::debug!(shortcut = %prev_log, "tools bar hotkey pressed");
+                                    let _ = b.trigger_tools_bar();
+                                })
+                                .await;
+                            });
+                        });
+                    }
+                }
+            }),
+        }
     };
 
     let backend_change = backend.clone();
@@ -850,10 +1014,22 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             ]);
         });
 
-        let (shortcut_enabled, hotkey, auto_on, hold_on) =
-            snapshot.with_untracked(|s| (s.shortcut_enabled, s.hotkey.clone(), s.auto, s.hold));
+        let (shortcut_enabled, hotkey, tools_enabled, tools_hk, auto_on, hold_on) = snapshot
+            .with_untracked(|s| {
+                (
+                    s.shortcut_enabled,
+                    s.hotkey.clone(),
+                    s.tools_shortcut_enabled,
+                    s.tools_hotkey.clone(),
+                    s.auto,
+                    s.hold,
+                )
+            });
         if shortcut_enabled && !hotkey.trim().is_empty() {
             shortcut_ctrl.bind(hotkey.clone(), true, false);
+        }
+        if tools_enabled && !tools_hk.trim().is_empty() {
+            tools_shortcut_ctrl.bind(tools_hk.clone(), true, false);
         }
         if silent_launch {
             let sub_text = if shortcut_enabled && !hotkey.is_empty() {
@@ -952,7 +1128,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             open_ext_settings,
             pinned_seq,
             pinned_windows,
-            active_card_bubble_id,
+            active_ui_bubble_id,
             owner,
             schedule_idle_trim: schedule_idle_trim.clone(),
             show_main: Rc::clone(&show_main),
@@ -976,7 +1152,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             bar_state,
             result_state,
             active_card_session: active_card_session.clone(),
-            active_card_bubble_id,
+            active_ui_bubble_id,
             last_result,
             pinned_windows,
             open_path,
@@ -1013,6 +1189,63 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let b_pump = backend.clone();
         let handle_pump = handle_toolbar_event.clone();
         let apply_env_pump = Rc::clone(&apply_toolbar_event);
+        let b_notify_dispatch = backend.clone();
+        let owner_notify = owner;
+        let dispatch_host_notifies = move |b: &Rc<dyn AppBackend>| {
+            while let Some((ext_id, payload)) = b.take_next_host_notify() {
+                let targets: Vec<(u64, crate::ui::ui_engine::UiSessionHandle, Signal<bool>)> =
+                    pinned_windows
+                        .try_with(|wins| {
+                            wins.iter()
+                                .filter(|e| e.extension_id.as_deref() == Some(ext_id.as_str()))
+                                .filter_map(|e| {
+                                    e.ui_session
+                                        .clone()
+                                        .map(|sess| (e.bubble_id, sess, e.always_on_top))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                for (bid, sess, top_sig) in targets {
+                    let vid = sess.top_view_id();
+                    let view_gen = sess.view_generation(vid);
+                    let ev = mioclip_exec::ui::UiEventPayload {
+                        event: "hostNotify".to_owned(),
+                        component: "host".to_owned(),
+                        id: "host".to_owned(),
+                        action: Some("hostNotify".to_owned()),
+                        payload: Some(payload.clone()),
+                        value: None,
+                        values: sess.form_values_snapshot(vid),
+                        state: sess.view_state_snapshot(vid),
+                        text: String::new(),
+                        window_pinned: untracked(|| top_sig.try_get()).unwrap_or(false),
+                    };
+                    let rx = b_notify_dispatch.dispatch_ui_event(
+                        bid,
+                        vid,
+                        view_gen,
+                        Some("host:notify".to_owned()),
+                        ev,
+                    );
+                    let s_rx = sess.clone();
+                    owner_notify.run(|| {
+                        spawn(async move {
+                            while let Ok(msg) = rx.recv().await {
+                                match msg {
+                                    crate::backend::UiStreamEvent::Envelope(env) => {
+                                        s_rx.apply_envelope(*env);
+                                    }
+                                    crate::backend::UiStreamEvent::Error(_) => {}
+                                    crate::backend::UiStreamEvent::Done => break,
+                                }
+                            }
+                        });
+                    });
+                }
+            }
+        };
+        let b_notify_loop = backend.clone();
         spawn(async move {
             let initial = b_pump.poll();
             if !initial.is_empty() {
@@ -1021,6 +1254,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             while let Some(env) = b_pump.take_next_ui_envelope() {
                 apply_env_pump(ToolbarEvent::UiEnvelope(Box::new(env)));
             }
+            dispatch_host_notifies(&b_notify_loop);
             while let Ok(raw) = b_pump.wait_event().await {
                 if !raw.is_empty() {
                     handle_pump(raw);
@@ -1028,6 +1262,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 while let Some(env) = b_pump.take_next_ui_envelope() {
                     apply_env_pump(ToolbarEvent::UiEnvelope(Box::new(env)));
                 }
+                dispatch_host_notifies(&b_notify_loop);
             }
             drop(handle_pump);
         });
@@ -1089,14 +1324,138 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
 
     let inst_drop = installer.clone();
     let sub_drop = sub_ctrl.clone();
+    let trigger_extension_command: Rc<dyn Fn(String, String, String)> = {
+        let b_st = backend.clone();
+        let trim_st = schedule_idle_trim.clone();
+        Rc::new(move |ext_id: String, cmd_id: String, mode: String| {
+            if mode != "silent" {
+                let existing = pinned_windows
+                    .try_with(|wins| {
+                        if let Some(pos) = wins.iter().position(|e| {
+                            e.extension_id.as_deref() == Some(ext_id.as_str())
+                                && e.command_id.as_deref() == Some(cmd_id.as_str())
+                        }) {
+                            let entry = wins.remove(pos);
+                            Some((entry.win, wins.is_empty()))
+                        } else {
+                            None
+                        }
+                    })
+                    .flatten();
+                if let Some((wr, became_empty)) = existing {
+                    wr.close();
+                    if became_empty {
+                        trim_st();
+                    }
+                    return;
+                }
+            }
+            let hwnd = b_st.foreground_hwnd();
+            let _ = b_st.run_extension_command(&ext_id, &cmd_id, hwnd);
+        })
+    };
+    if !headless {
+        let reg_ext_hotkeys: Stored<std::collections::HashMap<String, String>> =
+            stored(std::collections::HashMap::new());
+        let trigger_hk_src = trigger_extension_command.clone();
+        effect(move || {
+            let (raw_hotkeys, extensions) =
+                snapshot.with(|s| (s.extension_hotkeys.clone(), s.extensions.clone()));
+            let mut desired: std::collections::HashMap<String, (String, String, String, String)> =
+                std::collections::HashMap::new();
+            for (raw_key, spec) in raw_hotkeys {
+                let trimmed = spec.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let (ext_id, cmd_id) =
+                    mioclip_runtime::settings::parse_command_hotkey_key(&raw_key);
+                let Some(ext) = extensions.iter().find(|e| e.enabled && e.id == ext_id) else {
+                    continue;
+                };
+                let Some(cmd) = ext.commands.iter().find(|c| c.id == cmd_id && c.enabled) else {
+                    continue;
+                };
+                let canon_key = mioclip_runtime::settings::command_hotkey_key(ext_id, cmd_id);
+                desired.insert(
+                    canon_key,
+                    (
+                        ext_id.to_owned(),
+                        cmd_id.to_owned(),
+                        cmd.mode.clone(),
+                        trimmed.to_owned(),
+                    ),
+                );
+            }
+            let (to_unreg, to_reg) = reg_ext_hotkeys
+                .try_with(|cur| {
+                    let mut rem = Vec::new();
+                    let mut add = Vec::new();
+                    for (k, spec) in cur.iter() {
+                        if desired.get(k).map(|d| d.3.as_str()) != Some(spec.as_str()) {
+                            rem.push((k.clone(), spec.clone()));
+                        }
+                    }
+                    for (k, (ext_id, cmd_id, mode, spec)) in desired.iter() {
+                        if cur.get(k).map(String::as_str) != Some(spec.as_str()) {
+                            add.push((
+                                k.clone(),
+                                ext_id.clone(),
+                                cmd_id.clone(),
+                                mode.clone(),
+                                spec.clone(),
+                            ));
+                        }
+                    }
+                    (rem, add)
+                })
+                .unwrap_or_default();
+            for (k, spec) in to_unreg {
+                unregister_global_shortcut(&spec.to_ascii_lowercase());
+                let _ = reg_ext_hotkeys.try_with(|cur| {
+                    cur.remove(&k);
+                });
+            }
+            for (k, ext_id, cmd_id, mode, spec) in to_reg {
+                let key = spec.to_ascii_lowercase();
+                if Shortcut::parse(&spec, cfg!(target_os = "macos")).is_err() {
+                    continue;
+                }
+                let trigger_cb = trigger_hk_src.clone();
+                let ext_press = ext_id.clone();
+                let cmd_press = cmd_id.clone();
+                let mode_press = mode.clone();
+                let k_ok = k.clone();
+                let spec_ok = spec.clone();
+                let owner_hk = owner;
+                owner_hk.run(|| {
+                    spawn(async move {
+                        let ok = register_global_shortcut(&key, move || {
+                            trigger_cb(ext_press.clone(), cmd_press.clone(), mode_press.clone());
+                        })
+                        .await;
+                        if ok {
+                            let _ = reg_ext_hotkeys.try_with(|cur| {
+                                cur.insert(k_ok, spec_ok);
+                            });
+                        } else {
+                            tracing::warn!(command = %k_ok, shortcut = %spec_ok, "failed to register extension command hotkey");
+                        }
+                    });
+                });
+            }
+        });
+    }
     let build_main_content = {
         let backend_c = backend.clone();
         let on_change_c = on_change.clone();
         let refresh_c = refresh_snapshot.clone();
         let apply_hk_c = shortcut_ctrl.clone();
+        let apply_tools_hk_c = tools_shortcut_ctrl.clone();
         let inst_c = installer.clone();
         let sub_c = sub_ctrl.clone();
         let ext_upd_c = ext_update_count.clone();
+        let run_command_c = trigger_extension_command.clone();
 
         move || {
             if !headless {
@@ -1241,6 +1600,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                     let rfc = refresh_c.clone();
                                     let ic = inst_c.clone();
                                     let ext_upd_ext = ext_upd_c.clone();
+                                    let run_command_ext = run_command_c.clone();
                                     move || {
                                         extensions_page(ExtensionListParams {
                                             backend: bc.clone(),
@@ -1255,6 +1615,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                             }),
                                             open_settings_id: open_ext_settings,
                                             ext_update_count: ext_upd_ext.clone(),
+                                            on_run_command: run_command_ext.clone(),
                                         })
                                     }
                                 }))
@@ -1290,6 +1651,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                     let rfc = refresh_c.clone();
                                     let chc = on_change_c.clone();
                                     let hkc = apply_hk_c.clone();
+                                    let thkc = apply_tools_hk_c.clone();
                                     let hu_prefs = has_update.clone();
                                     move || {
                                         preferences_page(PreferencesParams {
@@ -1298,6 +1660,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                             get_snapshot: move || snapshot.get(),
                                             on_change: chc.clone(),
                                             shortcut: hkc.clone(),
+                                            tools_shortcut: thkc.clone(),
                                             allow_login_item: !headless,
                                             active_tab: prefs_tab,
                                             updater,

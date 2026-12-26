@@ -735,3 +735,82 @@ fn settings_ui_manifest_flag_defaults_false_and_parses_true() {
     .extension;
     assert!(spaced_ext.settings_ui);
 }
+
+#[test]
+fn parses_extension_commands_and_skips_invalid_or_duplicate_ids() {
+    let built = Extension::from_value(&json!({
+        "name": "MultiCmd",
+        "commands": [
+            { "id": "open", "title": { "en": "Open Board", "zh-CN": "打开面板" }, "mode": "panel" },
+            { "id": "paste-prev", "title": "Paste Previous", "mode": "SILENT" },
+            { "id": "default_mode" },
+            { "id": "open", "title": "Dup" },
+            { "id": "bad id!", "title": "Bad" },
+            { "id": "" }
+        ],
+        "actions": [
+            { "title": "Run", "javascript": "return '';" }
+        ]
+    }))
+    .unwrap();
+    let cmds = &built.extension.commands;
+    assert_eq!(cmds.len(), 3);
+    assert_eq!(cmds[0].id, "open");
+    assert_eq!(cmds[0].mode, CommandMode::Panel);
+    assert_eq!(cmds[1].id, "paste-prev");
+    assert_eq!(cmds[1].title, "Paste Previous");
+    assert_eq!(cmds[1].mode, CommandMode::Silent);
+    assert_eq!(cmds[2].id, "default_mode");
+    assert_eq!(cmds[2].title, "default_mode");
+    assert_eq!(cmds[2].mode, CommandMode::Panel);
+    assert!(built.warnings.iter().any(|w| w.contains("duplicate")));
+    assert!(built.warnings.iter().any(|w| w.contains("invalid id")));
+}
+
+#[test]
+fn parses_commands_after_yaml_key_normalization() {
+    let loaded = crate::config::parse_str(
+        r#"name: Clipboard History
+identifier: com.mioclip.extension.clipboard-history
+commands:
+  - id: open
+    title:
+      zh-CN: 打开剪贴板历史
+      en: Open Clipboard History
+    mode: panel
+module: main.js
+"#,
+        crate::config::Format::Yaml,
+        "Config.yaml",
+    )
+    .unwrap();
+    let built = Extension::from_value(&loaded.value).unwrap();
+    assert!(built.warnings.is_empty(), "warnings: {:?}", built.warnings);
+    assert_eq!(built.extension.commands.len(), 1);
+    assert_eq!(built.extension.commands[0].id, "open");
+    assert_eq!(built.extension.commands[0].mode, CommandMode::Panel);
+}
+
+#[test]
+fn parses_position_mode_and_lock_after_yaml_key_normalization() {
+    let loaded = crate::config::parse_str(
+        r#"name: Tool
+positionMode: perScreen
+lockPositionMode: true
+commands:
+  - id: open
+    title: Open
+module: main.js
+"#,
+        crate::config::Format::Yaml,
+        "Config.yaml",
+    )
+    .unwrap();
+    let built = Extension::from_value(&loaded.value).unwrap();
+    assert!(built.warnings.is_empty(), "warnings: {:?}", built.warnings);
+    assert_eq!(
+        built.extension.position_mode,
+        Some(WindowPositionMode::PerScreen)
+    );
+    assert!(built.extension.lock_position_mode);
+}

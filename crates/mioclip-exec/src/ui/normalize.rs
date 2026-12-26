@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::ui::ops::{BatchMode, NodePropsPatch, UiOp, UiUpdate};
 use crate::ui::sanitize::{MAX_BATCH_OPS, MAX_UPDATE_JSON_BYTES};
-use crate::ui::schema::{CardNode, ResultCardDoc};
+use crate::ui::schema::{UiDoc, UiNode};
 
 const STRUCTURAL_KEYS: &[&str] = &[
     "children",
@@ -65,10 +65,10 @@ fn check_raw_json_budget(raw: &str) -> Result<(), String> {
     check_raw_json_depth(raw)
 }
 
-/// Parses and sanitizes a `ResultCardDoc` JSON payload with pre-parse byte budget enforcement.
-pub fn parse_card_doc_json(raw_json: &str) -> Result<ResultCardDoc, String> {
+/// Parses and sanitizes a `UiDoc` JSON payload with pre-parse byte budget enforcement.
+pub fn parse_ui_doc_json(raw_json: &str) -> Result<UiDoc, String> {
     check_raw_json_budget(raw_json)?;
-    let doc: ResultCardDoc = serde_json::from_str(raw_json).map_err(|e| e.to_string())?;
+    let doc: UiDoc = serde_json::from_str(raw_json).map_err(|e| e.to_string())?;
     doc.sanitize()
 }
 
@@ -120,7 +120,7 @@ pub fn normalize_single_patch_json(id: &str, raw_json: &str) -> Result<Vec<UiOp>
     }
 
     if let Some(rep_val) = obj.get("replace") {
-        let node: CardNode = serde_json::from_value(rep_val.clone())
+        let node: UiNode = serde_json::from_value(rep_val.clone())
             .map_err(|e| format!("invalid replace node: {e}"))?;
         return Ok(vec![UiOp::ReplaceNode {
             id: trimmed_id.to_owned(),
@@ -148,21 +148,21 @@ pub fn normalize_single_patch_json(id: &str, raw_json: &str) -> Result<Vec<UiOp>
     }
 
     if let Some(children_val) = obj.get("children") {
-        let children: Vec<CardNode> = serde_json::from_value(children_val.clone())
+        let children: Vec<UiNode> = serde_json::from_value(children_val.clone())
             .map_err(|e| format!("invalid children array: {e}"))?;
         ops.push(UiOp::ReplaceChildren {
             id: trimmed_id.to_owned(),
             children,
         });
     } else if let Some(children_val) = obj.get("appendChildren") {
-        let children: Vec<CardNode> = serde_json::from_value(children_val.clone())
+        let children: Vec<UiNode> = serde_json::from_value(children_val.clone())
             .map_err(|e| format!("invalid appendChildren array: {e}"))?;
         ops.push(UiOp::AppendChildren {
             id: trimmed_id.to_owned(),
             children,
         });
     } else if let Some(children_val) = obj.get("prependChildren") {
-        let children: Vec<CardNode> = serde_json::from_value(children_val.clone())
+        let children: Vec<UiNode> = serde_json::from_value(children_val.clone())
             .map_err(|e| format!("invalid prependChildren array: {e}"))?;
         ops.push(UiOp::PrependChildren {
             id: trimmed_id.to_owned(),
@@ -180,7 +180,7 @@ pub fn normalize_single_patch_json(id: &str, raw_json: &str) -> Result<Vec<UiOp>
         let children_val = insert_obj
             .get("children")
             .ok_or_else(|| "insertAt.children is required".to_owned())?;
-        let children: Vec<CardNode> = serde_json::from_value(children_val.clone())
+        let children: Vec<UiNode> = serde_json::from_value(children_val.clone())
             .map_err(|e| format!("invalid insertAt.children array: {e}"))?;
         ops.push(UiOp::InsertChildren {
             id: trimmed_id.to_owned(),

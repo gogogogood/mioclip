@@ -591,6 +591,7 @@ pub(super) fn deliver(event: Message) {
     })
     .to_string();
     m.revision = rev;
+    m.is_tools_bar = false;
     m.buttons = top_buttons;
     m.button_roots = button_roots;
     m.source = s.hwnd;

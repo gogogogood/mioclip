@@ -670,8 +670,8 @@ if (typeof __target.keyCombo === "string" && __target.keyCombo.trim()) {{
     if outcome.failure_status {
         return Ok(Effect::ShowStatus { ok: false });
     }
-    if let Some(doc) = outcome.show_card {
-        return Ok(Effect::ShowCard(Box::new(doc)));
+    if let Some(doc) = outcome.show_ui {
+        return Ok(Effect::ShowUi(Box::new(doc)));
     }
     if let Some(img) = outcome.show_image {
         return Ok(Effect::ShowImage {
@@ -706,7 +706,7 @@ if (typeof __target.keyCombo === "string" && __target.keyCombo.trim()) {{
 pub fn execute_module_card_event(
     source: &ScriptSource,
     base: Option<&Path>,
-    event: &crate::card::CardEventPayload,
+    event: &crate::ui::UiEventPayload,
     secret_options: Option<&std::collections::HashSet<String>>,
     inv: &Invocation<'_>,
 ) -> Result<Effect, ExecError> {
@@ -755,8 +755,8 @@ if (__first && typeof __first.code === "function") {{
     if outcome.failure_status {
         return Ok(Effect::ShowStatus { ok: false });
     }
-    if let Some(doc) = outcome.show_card {
-        return Ok(Effect::ShowCard(Box::new(doc)));
+    if let Some(doc) = outcome.show_ui {
+        return Ok(Effect::ShowUi(Box::new(doc)));
     }
     if let Some(img) = outcome.show_image {
         return Ok(Effect::ShowImage {
@@ -783,12 +783,86 @@ if (__first && typeof __first.code === "function") {{
     Ok(Effect::None)
 }
 
+/// Statelessly executes a declared extension command (`exports.commands[id]`,
+/// `exports.onCommand(id, ...)`, or legacy `exports.open(...)` when `command_id == "open"`).
+pub fn execute_module_command(
+    source: &ScriptSource,
+    base: Option<&Path>,
+    command_id: &str,
+    secret_options: Option<&std::collections::HashSet<String>>,
+    inv: &Invocation<'_>,
+) -> Result<Effect, ExecError> {
+    let transformed = prepare_module_source(source, base)?;
+    let module_json = serde_json::to_string(&transformed).unwrap_or_else(|_| "\"\"".into());
+    let cmd_json = serde_json::to_string(command_id).unwrap_or_else(|_| "\"open\"".into());
+    let secret_keys: Vec<&str> = secret_options
+        .map(|s| s.iter().map(String::as_str).collect())
+        .unwrap_or_default();
+    let secret_keys_json = serde_json::to_string(&secret_keys).unwrap_or_else(|_| "[]".into());
+
+    let wrapper = format!(
+        r#"
+var module = {{ exports: {{}} }};
+var exports = module.exports;
+globalThis.defineExtension = function(def) {{ module.exports = def; return def; }};
+{MODULE_HELPERS_JS}
+eval({module_json});
+var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
+var __cmdId = {cmd_json};
+var __secretKeys = {secret_keys_json};
+var __mioclip_pop_options = Object.assign({{}}, mioclip.options);
+for (var __sk = 0; __sk < __secretKeys.length; __sk++) {{
+    delete __mioclip_pop_options[__secretKeys[__sk]];
+}}
+var __shown = false;
+var __origShow = mioclip.showUI;
+mioclip.showUI = function(d) {{
+    __shown = true;
+    return __origShow(d);
+}};
+var __ret = null;
+if (__def && __def.commands && typeof __def.commands[__cmdId] === "function") {{
+    __ret = await __def.commands[__cmdId](mioclip.options, mioclip.context);
+}} else if (__def && typeof __def.onCommand === "function") {{
+    __ret = await __def.onCommand(__cmdId, mioclip.options, mioclip.context);
+}} else if (__cmdId === "open" && __def && typeof __def.open === "function") {{
+    __ret = await __def.open(mioclip.options, mioclip.context);
+}} else {{
+    return null;
+}}
+if (!__shown && __ret && typeof __ret === "object" && (__ret.blocks || __ret.header || __ret.footer)) {{
+    __origShow(__ret);
+}}
+"#
+    );
+
+    let outcome = javascript::run_outcome(&ScriptSource::Inline(wrapper), base, None, inv)?;
+    if outcome.failure_status {
+        return Ok(Effect::ShowStatus { ok: false });
+    }
+    if let Some(doc) = outcome.show_ui {
+        return Ok(Effect::ShowUi(Box::new(doc)));
+    }
+    if outcome.explicit_show {
+        return Ok(outcome
+            .text
+            .map_or(Effect::None, |text| Effect::ShowResult {
+                text,
+                pastable: outcome.show_preview && inv.can_paste,
+                large: outcome.show_large,
+                preview: outcome.show_preview,
+                window: outcome.show_window,
+            }));
+    }
+    Ok(Effect::None)
+}
+
 /// Statelessly opens an extension's custom settings UI (`exports.settingsUI`)
 /// or dispatches a settings UI event (`exports.onSettingsAction` / `exports.onUIAction`).
 pub fn execute_module_settings_ui(
     source: &ScriptSource,
     base: Option<&Path>,
-    event: Option<&crate::card::CardEventPayload>,
+    event: Option<&crate::ui::UiEventPayload>,
     secret_options: Option<&std::collections::HashSet<String>>,
     inv: &Invocation<'_>,
 ) -> Result<Effect, ExecError> {
@@ -857,8 +931,8 @@ if (__ev === null) {{
     if outcome.failure_status {
         return Ok(Effect::ShowStatus { ok: false });
     }
-    if let Some(doc) = outcome.show_card {
-        return Ok(Effect::ShowCard(Box::new(doc)));
+    if let Some(doc) = outcome.show_ui {
+        return Ok(Effect::ShowUi(Box::new(doc)));
     }
     Ok(Effect::None)
 }
@@ -1033,7 +1107,7 @@ exports.onUIAction = (ev, opts) => {
         let inv = test_inv("hello", &opts);
         let mut values = HashMap::new();
         values.insert("to".into(), serde_json::json!("en"));
-        let ev = crate::card::CardEventPayload {
+        let ev = crate::ui::UiEventPayload {
             event: "press".into(),
             component: "button".into(),
             id: "retry".into(),
@@ -1043,10 +1117,11 @@ exports.onUIAction = (ev, opts) => {
             values,
             state: serde_json::json!({ "seed": 7 }),
             text: "hello".into(),
+            window_pinned: false,
         };
         let updates = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let u_cb = std::sync::Arc::clone(&updates);
-        let eff = crate::with_live_card(
+        let eff = crate::with_live_ui(
             std::sync::Arc::new(move |u, _ign| u_cb.lock().unwrap().push(u)),
             || execute_module_card_event(&src, None, &ev, None, &inv).unwrap(),
         );
@@ -1123,14 +1198,14 @@ exports.onSettingsAction = function(ev) {
             || execute_module_settings_ui(&src, None, None, None, &inv).unwrap(),
         );
         match eff {
-            Effect::ShowCard(doc) => {
+            Effect::ShowUi(doc) => {
                 assert_eq!(doc.title.as_deref(), Some("Custom Settings"));
                 assert_eq!(doc.blocks.len(), 1);
             }
-            other => panic!("expected ShowCard, got {other:?}"),
+            other => panic!("expected ShowUi, got {other:?}"),
         }
 
-        let ev = crate::card::CardEventPayload {
+        let ev = crate::ui::UiEventPayload {
             event: "toggle".to_owned(),
             component: "toggle".to_owned(),
             id: "t1".to_owned(),
@@ -1140,6 +1215,7 @@ exports.onSettingsAction = function(ev) {
             values: HashMap::new(),
             state: serde_json::json!({}),
             text: String::new(),
+            window_pinned: false,
         };
         let updates = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let u_cb = std::sync::Arc::clone(&updates);
@@ -1149,7 +1225,7 @@ exports.onSettingsAction = function(ev) {
             Some(data_dir),
             ext_id.clone(),
             || {
-                crate::with_live_card(
+                crate::with_live_ui(
                     std::sync::Arc::new(move |u, _ign| u_cb.lock().unwrap().push(u)),
                     || execute_module_settings_ui(&src, None, Some(&ev), None, &inv).unwrap(),
                 )
@@ -1196,14 +1272,14 @@ exports.onSettingsAction = function(ev) {
             || execute_module_settings_ui(&src, None, None, None, &inv).unwrap(),
         );
         let doc = match eff {
-            Effect::ShowCard(doc) => doc,
-            other => panic!("expected ShowCard, got {other:?}"),
+            Effect::ShowUi(doc) => doc,
+            other => panic!("expected ShowUi, got {other:?}"),
         };
         assert_eq!(doc.title.as_deref(), Some("多引擎翻译设置"));
         assert!(
             doc.blocks.iter().any(|b| matches!(
                 b,
-                crate::ui::CardNode::Col {
+                crate::ui::UiNode::Col {
                     common,
                     reorderable: true,
                     ..
@@ -1214,12 +1290,12 @@ exports.onSettingsAction = function(ev) {
         assert!(
             !doc.blocks
                 .iter()
-                .any(|b| matches!(b, crate::ui::CardNode::Tabs { .. })),
+                .any(|b| matches!(b, crate::ui::UiNode::Tabs { .. })),
             "expected no top-level tabs"
         );
 
         // 2. Toggle DeepL on, reorder engines via drag event, push DeepL config subpage, save & pop.
-        let ev_toggle = crate::card::CardEventPayload {
+        let ev_toggle = crate::ui::UiEventPayload {
             event: "toggle".to_owned(),
             component: "toggle".to_owned(),
             id: "tg_deepl".to_owned(),
@@ -1229,8 +1305,9 @@ exports.onSettingsAction = function(ev) {
             values: HashMap::new(),
             state: serde_json::json!({ "mode": "modal" }),
             text: String::new(),
+            window_pinned: false,
         };
-        let ev_reorder = crate::card::CardEventPayload {
+        let ev_reorder = crate::ui::UiEventPayload {
             event: "reorder".to_owned(),
             component: "col".to_owned(),
             id: "engine_list".to_owned(),
@@ -1245,8 +1322,9 @@ exports.onSettingsAction = function(ev) {
             values: HashMap::new(),
             state: serde_json::json!({ "mode": "modal" }),
             text: String::new(),
+            window_pinned: false,
         };
-        let ev_open_cfg = crate::card::CardEventPayload {
+        let ev_open_cfg = crate::ui::UiEventPayload {
             event: "press".to_owned(),
             component: "button".to_owned(),
             id: "cfg_btn_deepl".to_owned(),
@@ -1256,6 +1334,7 @@ exports.onSettingsAction = function(ev) {
             values: HashMap::new(),
             state: serde_json::json!({ "mode": "modal" }),
             text: String::new(),
+            window_pinned: false,
         };
         let mut save_vals = HashMap::new();
         save_vals.insert(
@@ -1266,7 +1345,7 @@ exports.onSettingsAction = function(ev) {
             "inp_deepl_url".to_owned(),
             serde_json::json!("https://api-free.deepl.com/v2/translate"),
         );
-        let ev_save = crate::card::CardEventPayload {
+        let ev_save = crate::ui::UiEventPayload {
             event: "press".to_owned(),
             component: "button".to_owned(),
             id: "btn_save_engine_cfg".to_owned(),
@@ -1276,9 +1355,10 @@ exports.onSettingsAction = function(ev) {
             values: save_vals,
             state: serde_json::json!({ "mode": "modal", "engineId": "deepl" }),
             text: String::new(),
+            window_pinned: false,
         };
 
-        let run_ev = |ev: &crate::card::CardEventPayload| {
+        let run_ev = |ev: &crate::ui::UiEventPayload| {
             let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let cap_cb = std::sync::Arc::clone(&captured);
             crate::with_extension_scope(
@@ -1287,7 +1367,7 @@ exports.onSettingsAction = function(ev) {
                 Some(data_dir.clone()),
                 ext_id.clone(),
                 || {
-                    crate::with_live_card(
+                    crate::with_live_ui(
                         std::sync::Arc::new(move |upd, _| {
                             cap_cb.lock().unwrap().push(upd);
                         }),
@@ -1496,7 +1576,7 @@ exports.onSettingsAction = function(ev) {
         let make_ev = |action: &str,
                        payload: serde_json::Value,
                        values: HashMap<String, serde_json::Value>| {
-            crate::card::CardEventPayload {
+            crate::ui::UiEventPayload {
                 event: "press".to_owned(),
                 component: "button".to_owned(),
                 id: "btn".to_owned(),
@@ -1506,6 +1586,7 @@ exports.onSettingsAction = function(ev) {
                 values,
                 state: serde_json::json!({ "mode": "modal" }),
                 text: "hello".to_owned(),
+                window_pinned: false,
             }
         };
 
@@ -1607,7 +1688,7 @@ exports.onSettingsAction = function(ev) {
         }
         crate::storage::set(&sync_dir, &ext_id, "mt_prefs", only_ai_prefs, None).unwrap();
 
-        let reorder_ev = crate::card::CardEventPayload {
+        let reorder_ev = crate::ui::UiEventPayload {
             event: "reorder".to_owned(),
             component: "col".to_owned(),
             id: "engine_list".to_owned(),
@@ -1619,6 +1700,7 @@ exports.onSettingsAction = function(ev) {
             values: HashMap::new(),
             state: serde_json::json!({ "mode": "modal" }),
             text: "".to_owned(),
+            window_pinned: false,
         };
         crate::with_extension_scope_full(
             Some(local_dir.clone()),
@@ -1642,7 +1724,7 @@ exports.onSettingsAction = function(ev) {
             Some(data_dir.clone()),
             ext_id.clone(),
             || {
-                crate::with_live_card(
+                crate::with_live_ui(
                     std::sync::Arc::new(move |upd, _| u_cb.lock().unwrap().push(upd)),
                     || execute_module_action(&src, None, &[0], None, false, None, &inv).unwrap(),
                 )
@@ -1811,7 +1893,7 @@ exports.onSettingsAction = function(ev) {
                        payload: Option<serde_json::Value>,
                        value: Option<serde_json::Value>,
                        values: HashMap<String, serde_json::Value>| {
-            crate::card::CardEventPayload {
+            crate::ui::UiEventPayload {
                 event: "press".to_owned(),
                 component: "button".to_owned(),
                 id: "btn".to_owned(),
@@ -1821,6 +1903,7 @@ exports.onSettingsAction = function(ev) {
                 values,
                 state: serde_json::json!({ "mode": "modal" }),
                 text: "ephemeral".to_owned(),
+                window_pinned: false,
             }
         };
 
@@ -1911,7 +1994,7 @@ exports.onSettingsAction = function(ev) {
         // 3. Execute direct action [0] (translate) then switch mode tab to cmd_word (词解).
         let ai_updates = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let ai_cb = std::sync::Arc::clone(&ai_updates);
-        let switch_ev = crate::card::CardEventPayload {
+        let switch_ev = crate::ui::UiEventPayload {
             event: "change".to_owned(),
             component: "tabs".to_owned(),
             id: "mode_tabs".to_owned(),
@@ -1921,6 +2004,7 @@ exports.onSettingsAction = function(ev) {
             values: HashMap::new(),
             state: serde_json::json!({ "view": "result", "query": "ephemeral", "modeKey": "translate" }),
             text: "ephemeral".to_owned(),
+            window_pinned: false,
         };
         crate::with_extension_scope_full(
             Some(local_dir.clone()),
@@ -1929,7 +2013,7 @@ exports.onSettingsAction = function(ev) {
             Some(data_dir.clone()),
             ext_id.clone(),
             || {
-                crate::with_live_card(
+                crate::with_live_ui(
                     std::sync::Arc::new(move |upd, _| ai_cb.lock().unwrap().push(upd)),
                     || {
                         execute_module_action(&src, None, &[0], None, false, None, &inv).unwrap();
@@ -2005,7 +2089,7 @@ exports.onSettingsAction = function(ev) {
                     &inv,
                 )
                 .unwrap();
-                crate::with_live_card(
+                crate::with_live_ui(
                     std::sync::Arc::new(move |upd, _| fail_cb.lock().unwrap().push(upd)),
                     || execute_module_action(&src, None, &[0], None, false, None, &inv).unwrap(),
                 )

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::ui::model::{ApplyResult, UiModel, UiModelEffect, UiTxError};
 use crate::ui::ops::UiUpdate;
 use crate::ui::sanitize::MAX_VIEW_STACK;
-use crate::ui::schema::ResultCardDoc;
+use crate::ui::schema::UiDoc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WindowId(pub u64);
@@ -247,7 +247,7 @@ impl UiSession {
     pub fn next_view_id(&self) -> u64 {
         self.next_view_id
     }
-    pub fn new(window_id: WindowId, initial_doc: ResultCardDoc) -> Result<Self, UiTxError> {
+    pub fn new(window_id: WindowId, initial_doc: UiDoc) -> Result<Self, UiTxError> {
         let model = UiModel::from_doc(initial_doc)?;
         Ok(Self {
             window_id,
@@ -267,7 +267,7 @@ impl UiSession {
         window_id: WindowId,
         view_id: ViewId,
         generation: u64,
-        initial_doc: ResultCardDoc,
+        initial_doc: UiDoc,
     ) -> Result<Self, UiTxError> {
         let model = UiModel::from_doc(initial_doc)?;
         Ok(Self {
@@ -481,10 +481,7 @@ impl UiSession {
 
     /// Replaces the top view document directly on behalf of the host without allocating
     /// an `ExecutionId` from `self.executions` (preventing collisions with `MODEL.next_exec_id`).
-    pub fn replace_top_local(
-        &mut self,
-        doc: ResultCardDoc,
-    ) -> Result<(ViewId, ApplyResult), UiTxError> {
+    pub fn replace_top_local(&mut self, doc: UiDoc) -> Result<(ViewId, ApplyResult), UiTxError> {
         if self.closed {
             return Err(UiTxError::InvalidPatch("window closed".to_owned()));
         }

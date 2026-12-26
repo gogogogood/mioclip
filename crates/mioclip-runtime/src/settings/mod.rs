@@ -43,6 +43,14 @@ pub struct ExtensionFolder {
     pub items: Vec<String>,
 }
 
+pub fn command_hotkey_key(ext_id: &str, cmd_id: &str) -> String {
+    format!("{ext_id}#{cmd_id}")
+}
+
+pub fn parse_command_hotkey_key(key: &str) -> (&str, &str) {
+    key.split_once('#').unwrap_or((key, "open"))
+}
+
 /// Normalizes a folder's persisted icon value. Default `"folder"` and empty strings
 /// collapse to `None` so `settings.json` stays clean and omits redundant defaults.
 fn normalize_folder_icon(raw: Option<&str>) -> Option<String> {
@@ -353,6 +361,19 @@ pub struct Settings {
     /// When `true`, records `INFO`/`DEBUG` diagnostic logs (console.log, script stderr, timings).
     /// Stored strictly in `local/locals.json`; default `false` (only `WARN`/`ERROR` recorded).
     pub verbose_diagnostic_log: bool,
+    /// Machine-local global hotkeys bound to standalone extensions (`ext_id -> shortcut_spec`).
+    /// Stored strictly in `local/locals.json`.
+    pub extension_hotkeys: std::collections::HashMap<String, String>,
+    /// Machine-local popup position mode overrides for panel extensions (`ext_id -> mode`).
+    /// Stored strictly in `local/locals.json` (never cloud-synced).
+    pub extension_position_modes: std::collections::HashMap<String, String>,
+    /// Synced list of disabled extension commands (`"ext_id#cmd_id"`).
+    pub disabled_commands: Vec<String>,
+    /// Machine-local global hotkey that summons the horizontal Tools Bar at the cursor.
+    /// Stored strictly in `local/locals.json`.
+    pub tools_hotkey: String,
+    /// Whether `tools_hotkey` is currently enabled (stored strictly in `local/locals.json`).
+    pub tools_shortcut_enabled: bool,
     /// Machine-local/per-OS extension app filters (empty when unused; pruned from `settings.json`).
     pub extension_app_filters: std::collections::HashMap<String, ExtensionAppFilter>,
     /// User-configured third-party extension store sources (synced in `settings.json`).
@@ -408,6 +429,11 @@ impl Default for Settings {
             ui_scale: UiScale::default(),
             cloud_provider: CloudProvider::default(),
             verbose_diagnostic_log: false,
+            extension_hotkeys: std::collections::HashMap::new(),
+            extension_position_modes: std::collections::HashMap::new(),
+            disabled_commands: Vec::new(),
+            tools_hotkey: "Ctrl+Shift+Space".into(),
+            tools_shortcut_enabled: false,
             extension_app_filters: std::collections::HashMap::new(),
             store_sources: Vec::new(),
             other_platform_extension_app_filters: std::collections::HashMap::new(),
@@ -446,6 +472,11 @@ const KNOWN: &[&str] = &[
     "ui scale",
     "cloud provider",
     "verbose diagnostic log",
+    "extension hotkeys",
+    "extension position modes",
+    "disabled commands",
+    "tools hotkey",
+    "tools shortcut enabled",
     "extension app filters",
     "store sources",
 ];
@@ -520,6 +551,10 @@ impl Settings {
         self.local_extension_options.remove(id);
         self.extension_sources.remove(id);
         self.extension_icons.remove(id);
+        self.extension_position_modes.remove(id);
+        let cmd_prefix = format!("{id}#");
+        self.disabled_commands
+            .retain(|k| k != id && !k.starts_with(&cmd_prefix));
         self.extension_app_filters.remove(id);
         for map in self.other_platform_extension_app_filters.values_mut() {
             map.remove(id);
@@ -527,6 +562,12 @@ impl Settings {
         for folder in &mut self.extension_folders {
             folder.items.retain(|x| x != id);
         }
+    }
+
+    /// Returns `true` when the given extension command is disabled by the user.
+    pub fn is_command_disabled(&self, ext_id: &str, cmd_id: &str) -> bool {
+        let key = command_hotkey_key(ext_id, cmd_id);
+        self.disabled_commands.iter().any(|k| k == &key)
     }
 
     /// Returns syncable extension options overlaid with secret and machine-local (`Path`) options.
@@ -615,6 +656,36 @@ impl Settings {
             "verbose diagnostic log",
             &mut settings.verbose_diagnostic_log,
         );
+        boolean(
+            "tools shortcut enabled",
+            &mut settings.tools_shortcut_enabled,
+        );
+        if let Some(raw) = map.get("tools hotkey").and_then(Value::as_str) {
+            settings.tools_hotkey = raw.trim().to_owned();
+        }
+        if let Some(Value::Object(obj)) = map.get("extension hotkeys") {
+            for (k, v) in obj {
+                if let Some(spec) = v.as_str() {
+                    let trimmed = spec.trim();
+                    if !trimmed.is_empty() {
+                        settings
+                            .extension_hotkeys
+                            .insert(k.clone(), trimmed.to_owned());
+                    }
+                }
+            }
+        }
+        if let Some(Value::Object(obj)) = map.get("extension position modes") {
+            for (k, v) in obj {
+                if let Some(raw) = v.as_str()
+                    && let Some(mode) = mioclip_ext::WindowPositionMode::parse(raw)
+                {
+                    settings
+                        .extension_position_modes
+                        .insert(k.clone(), mode.as_str().to_owned());
+                }
+            }
+        }
 
         let mut string_list = |key: &str, target: &mut Vec<String>| match map.get(key) {
             None => {}
@@ -638,8 +709,10 @@ impl Settings {
         };
         string_list("extension order", &mut settings.extension_order);
         string_list("disabled extensions", &mut settings.disabled_extensions);
+        string_list("disabled commands", &mut settings.disabled_commands);
         dedup_preserve_order(&mut settings.extension_order);
         dedup_preserve_order(&mut settings.disabled_extensions);
+        dedup_preserve_order(&mut settings.disabled_commands);
 
         match map.get("app rules") {
             Some(Value::Object(by_os)) => {
@@ -1093,6 +1166,7 @@ impl Settings {
             "hold trigger ms": self.hold_trigger_ms,
             "extension order": self.extension_order,
             "disabled extensions": self.disabled_extensions,
+            "disabled commands": self.disabled_commands,
             "extension options": prune_empty_nested_maps(&self.extension_options),
             "local extension options": prune_empty_nested_maps(&self.local_extension_options),
             "extension sources": self.extension_sources,
@@ -1109,6 +1183,10 @@ impl Settings {
             "ui scale": self.ui_scale.as_u8(),
             "cloud provider": self.cloud_provider.as_u8(),
             "verbose diagnostic log": self.verbose_diagnostic_log,
+            "extension hotkeys": self.extension_hotkeys,
+            "extension position modes": self.extension_position_modes,
+            "tools hotkey": self.tools_hotkey,
+            "tools shortcut enabled": self.tools_shortcut_enabled,
         }) {
             Value::Object(map) => map,
             _ => unreachable!("json! of an object literal"),
@@ -1167,6 +1245,7 @@ impl Settings {
                 | "hold trigger ms"
                 | "extension order"
                 | "disabled extensions"
+                | "disabled commands"
                 | "extension options"
                 | "extension sources"
                 | "extension icons"

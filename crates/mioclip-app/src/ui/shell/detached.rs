@@ -7,11 +7,42 @@ pub(super) const MAX_DETACHED_WINDOWS: usize = 8;
 pub(super) struct DetachedBubbleEntry {
     pub pin_id: u64,
     pub bubble_id: u64,
+    pub extension_id: Option<String>,
+    pub command_id: Option<String>,
     pub win: WindowRef,
     pub state_sig: Signal<ResultBubbleState>,
-    pub card_session: Option<crate::ui::ui_engine::CardSessionHandle>,
+    pub ui_session: Option<crate::ui::ui_engine::UiSessionHandle>,
     pub always_on_top: Signal<bool>,
     pub auto_dismiss: bool,
+}
+
+fn screen_slot_suffix(wa: [f32; 4]) -> String {
+    format!(
+        "@s:{},{},{},{}",
+        wa[0].round() as i32,
+        wa[1].round() as i32,
+        wa[2].round() as i32,
+        wa[3].round() as i32
+    )
+}
+
+fn work_area_for_logical_pt(pt: (f32, f32), fallback: Option<[f32; 4]>) -> Option<[f32; 4]> {
+    #[cfg(windows)]
+    {
+        crate::backend::screens::ScreenLayout::current()
+            .work_area_for_logical_point(pt)
+            .or(fallback)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mioclip_core::win::monitor_work_area((pt.0.round() as i32, pt.1.round() as i32), 1.0)
+            .or(fallback)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = pt;
+        fallback
+    }
 }
 
 pub(super) struct DetachedBubbleCtx {
@@ -21,7 +52,7 @@ pub(super) struct DetachedBubbleCtx {
     pub open_ext_settings: Signal<Option<String>>,
     pub pinned_seq: Stored<u64>,
     pub pinned_windows: Stored<Vec<DetachedBubbleEntry>>,
-    pub active_card_bubble_id: Stored<u64>,
+    pub active_ui_bubble_id: Stored<u64>,
     pub owner: Owner,
     pub schedule_idle_trim: Rc<dyn Fn()>,
     pub show_main: Rc<dyn Fn()>,
@@ -38,7 +69,7 @@ pub(super) fn build_open_detached_bubble(
         open_ext_settings,
         pinned_seq,
         pinned_windows,
-        active_card_bubble_id,
+        active_ui_bubble_id,
         owner,
         schedule_idle_trim,
         show_main,
@@ -58,7 +89,7 @@ pub(super) fn build_open_detached_bubble(
                             wins.iter().find(|e| e.bubble_id == res.bubble_id).map(|e| {
                                 (
                                     e.state_sig,
-                                    e.card_session.clone(),
+                                    e.ui_session.clone(),
                                     e.always_on_top,
                                     e.win.clone(),
                                 )
@@ -66,7 +97,7 @@ pub(super) fn build_open_detached_bubble(
                         })
                         .flatten();
                     if let Some((st_sig, sess_opt, top_sig, wr)) = existing {
-                        if let (Some(sess), Some(new_card)) = (sess_opt, res.card.clone()) {
+                        if let (Some(sess), Some(new_card)) = (sess_opt, res.ui_doc.clone()) {
                             sess.replace_top_doc(new_card);
                         }
                         let _ = st_sig.try_set(res);
@@ -119,6 +150,8 @@ pub(super) fn build_open_detached_bubble(
                     })
                     .unwrap_or(1);
                 let bubble_id_for_entry = res.bubble_id;
+                let entry_ext_id = b_pin.ui_extension_id(bubble_id_for_entry);
+                let entry_cmd_id = b_pin.ui_command_id(bubble_id_for_entry);
                 let (cur_bar_size, cur_ui_scale) = snapshot.with_untracked(|s| {
                     (
                         s.bar_size,
@@ -128,52 +161,97 @@ pub(super) fn build_open_detached_bubble(
                 let is_resizable = res.window.is_resizable();
                 let (mut wx, mut wy, mut tw, mut th) =
                     result_bubble_frame_scaled_for(&res, cur_bar_size, cur_ui_scale, true);
-                let remember_pos_key = res.window.remember_position_key().map(str::to_owned);
-                if let Some(pos_key) = remember_pos_key.as_deref()
-                    && let Some(saved) =
-                        b_pin.remembered_window_bounds(bubble_id_for_entry, pos_key)
-                {
-                    if is_resizable {
-                        let min_w = (res.window.min_width.unwrap_or(300) as f32 * cur_ui_scale)
-                            .round()
-                            + BAR_PAD_X * 2.0;
-                        let min_h = (res.window.min_height.unwrap_or(200) as f32 * cur_ui_scale)
-                            .round()
-                            + BAR_PAD_TOP
-                            + BAR_PAD_BOTTOM;
-                        if let Some(sw) = saved.w {
-                            tw = sw.max(min_w).clamp(min_w, 1280.0);
+                let pos_mode =
+                    b_pin.effective_window_position_mode(bubble_id_for_entry, &res.window);
+                let base_slot_key = (bubble_id_for_entry != 0).then(|| {
+                    res.window
+                        .remember_position_key()
+                        .map(str::to_owned)
+                        .or_else(|| entry_cmd_id.clone())
+                        .unwrap_or_else(|| "default".to_owned())
+                });
+                let size_slot_key = base_slot_key.as_deref().map(|k| format!("{k}::size"));
+                let min_w = (res.window.min_width.unwrap_or(300) as f32 * cur_ui_scale).round()
+                    + BAR_PAD_X * 2.0;
+                let min_h = (res.window.min_height.unwrap_or(200) as f32 * cur_ui_scale).round()
+                    + BAR_PAD_TOP
+                    + BAR_PAD_BOTTOM;
+                let apply_saved_size =
+                    |w: &mut f32, h: &mut f32, saved: crate::backend::RememberedWindowBounds| {
+                        if is_resizable {
+                            if let Some(sw) = saved.w {
+                                *w = sw.max(min_w).clamp(min_w, 1280.0);
+                            }
+                            if let Some(sh) = saved.h {
+                                *h = sh.max(min_h).clamp(min_h, 1080.0);
+                            }
                         }
-                        if let Some(sh) = saved.h {
-                            th = sh.max(min_h).clamp(min_h, 1080.0);
+                    };
+                if let Some(base_key) = base_slot_key.as_deref() {
+                    match pos_mode {
+                        mioclip_ext::WindowPositionMode::Cursor => {
+                            if is_resizable
+                                && let Some(size_saved) = size_slot_key
+                                    .as_deref()
+                                    .and_then(|k| {
+                                        b_pin.remembered_window_bounds(bubble_id_for_entry, k)
+                                    })
+                                    .or_else(|| {
+                                        b_pin
+                                            .remembered_window_bounds(bubble_id_for_entry, base_key)
+                                    })
+                            {
+                                apply_saved_size(&mut tw, &mut th, size_saved);
+                                (wx, wy) = clamp_bubble_origin(wx, wy, tw, th, res.work_area);
+                            }
+                        }
+                        mioclip_ext::WindowPositionMode::Remember => {
+                            if let Some(saved) =
+                                b_pin.remembered_window_bounds(bubble_id_for_entry, base_key)
+                            {
+                                apply_saved_size(&mut tw, &mut th, saved);
+                                let target_work_area =
+                                    work_area_for_logical_pt((saved.x, saved.y), res.work_area);
+                                (wx, wy) = clamp_bubble_origin(
+                                    (saved.x - BAR_PAD_X).round(),
+                                    (saved.y - BAR_PAD_TOP).round(),
+                                    tw,
+                                    th,
+                                    target_work_area,
+                                );
+                            }
+                        }
+                        mioclip_ext::WindowPositionMode::PerScreen => {
+                            let screen_saved = res.work_area.and_then(|wa| {
+                                let sk = format!("{base_key}{}", screen_slot_suffix(wa));
+                                b_pin.remembered_window_bounds(bubble_id_for_entry, &sk)
+                            });
+                            if let Some(saved) = screen_saved {
+                                apply_saved_size(&mut tw, &mut th, saved);
+                                (wx, wy) = clamp_bubble_origin(
+                                    (saved.x - BAR_PAD_X).round(),
+                                    (saved.y - BAR_PAD_TOP).round(),
+                                    tw,
+                                    th,
+                                    res.work_area,
+                                );
+                            } else if is_resizable
+                                && let Some(size_saved) = size_slot_key.as_deref().and_then(|k| {
+                                    b_pin.remembered_window_bounds(bubble_id_for_entry, k)
+                                })
+                            {
+                                apply_saved_size(&mut tw, &mut th, size_saved);
+                                (wx, wy) = clamp_bubble_origin(wx, wy, tw, th, res.work_area);
+                            }
                         }
                     }
-                    #[cfg(windows)]
-                    let target_work_area = crate::backend::screens::ScreenLayout::current()
-                        .work_area_for_logical_point((saved.x, saved.y))
-                        .or(res.work_area);
-                    #[cfg(target_os = "macos")]
-                    let target_work_area = mioclip_core::win::monitor_work_area(
-                        (saved.x.round() as i32, saved.y.round() as i32),
-                        1.0,
-                    )
-                    .or(res.work_area);
-                    #[cfg(not(any(windows, target_os = "macos")))]
-                    let target_work_area = res.work_area;
-                    (wx, wy) = clamp_bubble_origin(
-                        (saved.x - BAR_PAD_X).round(),
-                        (saved.y - BAR_PAD_TOP).round(),
-                        tw,
-                        th,
-                        target_work_area,
-                    );
                 }
                 let (cw, ch) = result_bubble_size_for(&res, true);
 
                 // Detach ownership before closing the transient selection bar so
                 // `close_selection_bar_immediate` does not cancel the stream being detached.
                 if bubble_id_for_entry != 0 {
-                    let _ = active_card_bubble_id.try_with(|v| {
+                    let _ = active_ui_bubble_id.try_with(|v| {
                         if *v == bubble_id_for_entry {
                             *v = 0;
                         }
@@ -196,7 +274,7 @@ pub(super) fn build_open_detached_bubble(
                 pin_attrs.activate = Some(!initial_on_top);
                 pin_attrs.close_on_blur = Some(auto_dismiss);
                 // Card sessions handle Escape via the 7-level priority chain (Confirm -> ViewStack pop -> close).
-                pin_attrs.close_on_escape = Some(auto_dismiss && res.card.is_none());
+                pin_attrs.close_on_escape = Some(auto_dismiss && res.ui_doc.is_none());
                 pin_attrs.focusable = Some(true);
                 pin_attrs.movable = Some(res.window.movable.unwrap_or(true));
                 pin_attrs.resizable = Some(is_resizable);
@@ -215,9 +293,9 @@ pub(super) fn build_open_detached_bubble(
                 }
 
                 let state_sig_entry = owner_pin.run(|| signal(res.clone()));
-                let card_session_entry = res.card.clone().map(|card_init| {
+                let card_session_entry = res.ui_doc.clone().map(|card_init| {
                     owner_pin.run(|| {
-                        crate::ui::ui_engine::CardSessionHandle::new(
+                        crate::ui::ui_engine::UiSessionHandle::new(
                             mioclip_exec::ui::WindowId(bubble_id_for_entry),
                             card_init,
                         )
@@ -231,7 +309,9 @@ pub(super) fn build_open_detached_bubble(
                 let b_paste = b_pin.clone();
                 let b_close_stream = b_pin.clone();
                 let b_save_pos = b_pin.clone();
-                let remember_pos_key_c = remember_pos_key.clone();
+                let base_slot_key_c = base_slot_key.clone();
+                let size_slot_key_c = size_slot_key.clone();
+                let initial_work_area = res.work_area;
                 let show_pin_st = Rc::clone(&show_pin_settings);
                 let trim_pin_close = schedule_idle_trim.clone();
                 let opened = owner_pin.run(|| {
@@ -246,9 +326,9 @@ pub(super) fn build_open_detached_bubble(
                             .on_open_change(move |ev| {
                                 if !ev.open {
                                     if bubble_id_for_entry != 0 {
-                                        b_close_stream.cancel_card_stream(bubble_id_for_entry);
+                                        b_close_stream.cancel_ui_stream(bubble_id_for_entry);
                                         b_close_stream
-                                            .set_card_pinned_alive(bubble_id_for_entry, false);
+                                            .set_ui_pinned_alive(bubble_id_for_entry, false);
                                     }
                                     let became_empty = pinned_windows
                                         .try_with(|wins| {
@@ -262,19 +342,58 @@ pub(super) fn build_open_detached_bubble(
                                 }
                             })
                             .content(move || {
-                                if let Some(pos_key) = remember_pos_key_c.clone() {
+                                if let Some(base_key) = base_slot_key_c.clone() {
                                     let b_sp_bounds = b_save_pos.clone();
+                                    let size_key_c = size_slot_key_c.clone();
                                     current_window().on_bounds_change(move |bounds| {
-                                        b_sp_bounds.save_remembered_window_bounds(
-                                            bubble_id_for_entry,
-                                            &pos_key,
-                                            crate::backend::RememberedWindowBounds {
-                                                x: bounds.origin.x.0 + BAR_PAD_X,
-                                                y: bounds.origin.y.0 + BAR_PAD_TOP,
-                                                w: is_resizable.then_some(bounds.size.width.0),
-                                                h: is_resizable.then_some(bounds.size.height.0),
-                                            },
-                                        );
+                                        if is_resizable && let Some(sk) = size_key_c.as_deref() {
+                                            b_sp_bounds.save_remembered_window_bounds(
+                                                bubble_id_for_entry,
+                                                sk,
+                                                crate::backend::RememberedWindowBounds {
+                                                    x: 0.0,
+                                                    y: 0.0,
+                                                    w: Some(bounds.size.width.0),
+                                                    h: Some(bounds.size.height.0),
+                                                },
+                                            );
+                                        }
+                                        let saved_bounds = crate::backend::RememberedWindowBounds {
+                                            x: bounds.origin.x.0 + BAR_PAD_X,
+                                            y: bounds.origin.y.0 + BAR_PAD_TOP,
+                                            w: is_resizable.then_some(bounds.size.width.0),
+                                            h: is_resizable.then_some(bounds.size.height.0),
+                                        };
+                                        match pos_mode {
+                                            mioclip_ext::WindowPositionMode::Cursor => {}
+                                            mioclip_ext::WindowPositionMode::Remember => {
+                                                b_sp_bounds.save_remembered_window_bounds(
+                                                    bubble_id_for_entry,
+                                                    &base_key,
+                                                    saved_bounds,
+                                                );
+                                            }
+                                            mioclip_ext::WindowPositionMode::PerScreen => {
+                                                let center = (
+                                                    bounds.origin.x.0 + bounds.size.width.0 * 0.5,
+                                                    bounds.origin.y.0 + bounds.size.height.0 * 0.5,
+                                                );
+                                                if let Some(wa) = work_area_for_logical_pt(
+                                                    center,
+                                                    initial_work_area,
+                                                ) {
+                                                    let sk = format!(
+                                                        "{base_key}{}",
+                                                        screen_slot_suffix(wa)
+                                                    );
+                                                    b_sp_bounds.save_remembered_window_bounds(
+                                                        bubble_id_for_entry,
+                                                        &sk,
+                                                        saved_bounds,
+                                                    );
+                                                }
+                                            }
+                                        }
                                     });
                                 }
                                 let feedback = signal(None::<SharedString>);
@@ -354,7 +473,7 @@ pub(super) fn build_open_detached_bubble(
                                     let sess_for_ev = pinned_session.clone();
                                     let sess_for_ev_v = pinned_session.clone();
                                     let b_ev_v = b_ev.clone();
-                                    let card_cbs = crate::ui::ui_engine::CardCallbacks {
+                                    let card_cbs = crate::ui::ui_engine::UiCallbacks {
                                         on_copy: Rc::new(move |txt| {
                                             if b_card_cp.copy_text(&txt) {
                                                 flash(t_owned("已复制"));
@@ -375,7 +494,7 @@ pub(super) fn build_open_detached_bubble(
                                             let _ = b_ur.open_external_url(&url);
                                         }),
                                         on_open_settings: Rc::new(move || {
-                                            if let Some(ext_id) = b_st.card_extension_id(bubble_id_pin) {
+                                            if let Some(ext_id) = b_st.ui_extension_id(bubble_id_pin) {
                                                 tab.set(1);
                                                 show_st();
                                                 open_ext_settings.set(Some(ext_id));
@@ -388,8 +507,9 @@ pub(super) fn build_open_detached_bubble(
                                             let _ = &sess_for_ev;
                                             let _ = &b_ev;
                                         }),
-                                        on_event_for_view: Rc::new(move |vid, view_gen, source_key, ev| {
-                                            let rx = b_ev_v.dispatch_card_event(
+                                        on_event_for_view: Rc::new(move |vid, view_gen, source_key, mut ev| {
+                                            ev.window_pinned = always_on_top_sig.get_untracked();
+                                            let rx = b_ev_v.dispatch_ui_event(
                                                 bubble_id_pin,
                                                 vid,
                                                 view_gen,
@@ -401,20 +521,20 @@ pub(super) fn build_open_detached_bubble(
                                                 spawn(async move {
                                                     while let Ok(msg) = rx.recv().await {
                                                         match msg {
-                                                            crate::backend::CardStreamEvent::Envelope(env) => {
+                                                            crate::backend::UiStreamEvent::Envelope(env) => {
                                                                 s_rx.apply_envelope(*env);
                                                             }
-                                                            crate::backend::CardStreamEvent::Error(err) => {
+                                                            crate::backend::UiStreamEvent::Error(err) => {
                                                                 flash(SharedString::from(err));
                                                             }
-                                                            crate::backend::CardStreamEvent::Done => break,
+                                                            crate::backend::UiStreamEvent::Done => break,
                                                         }
                                                     }
                                                 });
                                             });
                                         }),
                                     };
-                                    pinned_card_session(
+                                    pinned_ui_session(
                                         state_sig_entry.get_untracked(),
                                         feedback,
                                         always_on_top_sig,
@@ -567,15 +687,17 @@ pub(super) fn build_open_detached_bubble(
                         }
                     }
                     if bubble_id_for_entry != 0 && card_session_entry.is_some() {
-                        b_pin.set_card_pinned_alive(bubble_id_for_entry, true);
+                        b_pin.set_ui_pinned_alive(bubble_id_for_entry, true);
                     }
                     let _ = pinned_windows.try_with(|wins| {
                         wins.push(DetachedBubbleEntry {
                             pin_id,
                             bubble_id: bubble_id_for_entry,
+                            extension_id: entry_ext_id,
+                            command_id: entry_cmd_id,
                             win: wr,
                             state_sig: state_sig_entry,
-                            card_session: card_session_entry,
+                            ui_session: card_session_entry,
                             always_on_top: always_on_top_sig,
                             auto_dismiss,
                         });

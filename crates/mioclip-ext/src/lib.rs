@@ -18,8 +18,9 @@ pub use config::{Format, LoadedConfig};
 pub use keycombo::{Chord, Key, KeyStep, Modifiers};
 pub use matching::{Match, Matcher};
 pub use model::{
-    Action, ActionKind, Extension, KeyCombo, ListFieldDef, ListFieldKind, OptionDef, OptionType,
-    PathDetect, ScriptSource, Step, set_preferred_language, user_language,
+    Action, ActionKind, CommandMode, Extension, ExtensionCommand, KeyCombo, ListFieldDef,
+    ListFieldKind, OptionDef, OptionType, PathDetect, ScriptSource, Step, WindowPositionMode,
+    set_preferred_language, user_language,
 };
 pub use registry::{ExtensionEntry, ExtensionState};
 pub use requirement::{Requirement, Requirements};

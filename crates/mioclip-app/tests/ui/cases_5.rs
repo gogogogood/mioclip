@@ -36,9 +36,9 @@ use nsh_testing::{Headless, windowed_root, windowed_root_with};
 
 #[test]
 fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::ResultCardDoc;
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::UiDoc;
     use nsh_core::prelude::*;
 
     // Case 1: Tall card with fixed header + fixed footer + 18 blocks inside maxHeight: 420.
@@ -55,7 +55,7 @@ fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Resu
             })
         })
         .collect();
-    let tall_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let tall_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "frameless": true,
         "width": 420,
         "maxHeight": 420,
@@ -100,17 +100,17 @@ fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Resu
             image_size: None,
             bubble_id: 901,
             window: tall_doc.window.clone(),
-            card: Some(tall_doc.clone()),
+            ui_doc: Some(tall_doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         view()
             .p(px(16.0))
             .w(px(560.0))
             .h(px(720.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
-                Some(CardCallbacks::default()),
+                Some(UiCallbacks::default()),
                 |_| {},
                 |_| {},
                 |_| {},
@@ -171,7 +171,7 @@ fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Resu
     );
 
     // Case 2: Short card in maxHeight: 500 should shrink-wrap cleanly.
-    let short_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let short_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "frameless": true,
         "width": 360,
         "maxHeight": 500,
@@ -202,17 +202,17 @@ fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Resu
             image_size: None,
             bubble_id: 902,
             window: short_doc.window.clone(),
-            card: Some(short_doc.clone()),
+            ui_doc: Some(short_doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         view()
             .p(px(16.0))
             .w(px(560.0))
             .h(px(720.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
-                Some(CardCallbacks::default()),
+                Some(UiCallbacks::default()),
                 |_| {},
                 |_| {},
                 |_| {},
@@ -239,14 +239,14 @@ fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Resu
         "short card stretched unexpectedly: {short_bubble:?}"
     );
 
-    // Case 3: Explicit CardNode::Scroll (vertical maxHeight: 120 + horizontal).
+    // Case 3: Explicit UiNode::Scroll (vertical maxHeight: 120 + horizontal).
     let inner_rows: Vec<serde_json::Value> = (0..12)
         .map(|i| serde_json::json!({ "type": "text", "text": format!("Inner item {i}") }))
         .collect();
     let h_items: Vec<serde_json::Value> = (0..8)
         .map(|i| serde_json::json!({ "type": "text", "text": format!("Chip-{i}") }))
         .collect();
-    let scroll_node_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let scroll_node_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "title": "Scroll Primitive",
         "width": 360,
         "maxHeight": 500,
@@ -289,17 +289,17 @@ fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Resu
             image_size: None,
             bubble_id: 903,
             window: scroll_node_doc.window.clone(),
-            card: Some(scroll_node_doc.clone()),
+            ui_doc: Some(scroll_node_doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         view()
             .p(px(16.0))
             .w(px(560.0))
             .h(px(720.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
-                Some(CardCallbacks::default()),
+                Some(UiCallbacks::default()),
                 |_| {},
                 |_| {},
                 |_| {},
@@ -324,22 +324,22 @@ fn card_scroll_viewport_never_clips_below_bubble_and_scroll_node_works() -> Resu
         .ok_or("missing inner_scroll")?;
     assert!(
         inner_layout.bounds.size.height.0 <= 122.0,
-        "vertical CardNode::Scroll did not clamp maxHeight: {inner_layout:?}"
+        "vertical UiNode::Scroll did not clamp maxHeight: {inner_layout:?}"
     );
     Ok(())
 }
 
 #[test]
 fn card_multiline_input_renders_tall_and_preserves_newlines() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::ResultCardDoc;
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::UiDoc;
     use nsh_core::prelude::*;
 
     let captured = Arc::new(Mutex::new(None::<String>));
     let cap_ui = Arc::clone(&captured);
 
-    let doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "title": "Multiline Input",
         "width": 400,
         "maxHeight": 420,
@@ -382,11 +382,11 @@ fn card_multiline_input_renders_tall_and_preserves_newlines() -> Result<(), Stri
             image_size: None,
             bubble_id: 950,
             window: doc.window.clone(),
-            card: Some(doc.clone()),
+            ui_doc: Some(doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         let cap = Arc::clone(&cap_ui);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_event: Rc::new(move |ev| {
                 if ev.action.as_deref() == Some("submit_note") {
                     *cap.lock().unwrap() = ev
@@ -402,7 +402,7 @@ fn card_multiline_input_renders_tall_and_preserves_newlines() -> Result<(), Stri
             .p(px(16.0))
             .w(px(520.0))
             .h(px(520.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
                 Some(cbs),
@@ -439,16 +439,16 @@ fn card_multiline_input_renders_tall_and_preserves_newlines() -> Result<(), Stri
 
 #[test]
 fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::{CardNodePatch, ResultCardDoc};
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::{UiDoc, UiNodePatch};
     use nsh_base::button;
     use nsh_core::prelude::*;
 
     let last_events = Arc::new(Mutex::new(Vec::<(String, String, Option<String>)>::new()));
     let ev_ui = Arc::clone(&last_events);
 
-    let doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "title": "V1 Primitives",
         "width": 440,
         "maxHeight": 540,
@@ -534,11 +534,11 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
             image_size: None,
             bubble_id: 960,
             window: doc.window.clone(),
-            card: Some(doc.clone()),
+            ui_doc: Some(doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         let ev_cb = Arc::clone(&ev_ui);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_event: Rc::new(move |ev| {
                 ev_cb.lock().unwrap().push((
                     ev.component,
@@ -552,7 +552,7 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
             .p(px(16.0))
             .w(px(560.0))
             .h(px(640.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
                 Some(cbs),
@@ -569,7 +569,7 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
                         if let Some(mut d) = doc_sig.try_get() {
                             d.apply_patch(
                                 "mode",
-                                CardNodePatch {
+                                UiNodePatch {
                                     value: Some("dict".into()),
                                     ..Default::default()
                                 },
@@ -586,7 +586,7 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
                         if let Some(mut d) = doc_sig.try_get() {
                             d.apply_patch(
                                 "item_1",
-                                CardNodePatch {
+                                UiNodePatch {
                                     selected: Some(true),
                                     trailing: Some("已选中".into()),
                                     ..Default::default()
@@ -604,7 +604,7 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
                         if let Some(mut d) = doc_sig.try_get() {
                             d.apply_patch(
                                 "hide_me",
-                                CardNodePatch {
+                                UiNodePatch {
                                     hidden: Some(mioclip_exec::ui::NodeVisibility::Collapse),
                                     ..Default::default()
                                 },
@@ -621,7 +621,7 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
                         if let Some(mut d) = doc_sig.try_get() {
                             d.apply_patch(
                                 "hide_me",
-                                CardNodePatch {
+                                UiNodePatch {
                                     hidden: Some(mioclip_exec::ui::NodeVisibility::Visible),
                                     ..Default::default()
                                 },
@@ -638,13 +638,13 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
                         if let Some(mut d) = doc_sig.try_get() {
                             d.apply_patch(
                                 "lang_sel",
-                                CardNodePatch {
+                                UiNodePatch {
                                     options: Some(vec![
-                                        mioclip_exec::card::CardSelectOption {
+                                        mioclip_exec::ui::UiSelectOption {
                                             label: "English".into(),
                                             value: "en".into(),
                                         },
-                                        mioclip_exec::card::CardSelectOption {
+                                        mioclip_exec::ui::UiSelectOption {
                                             label: "日本語".into(),
                                             value: "ja".into(),
                                         },
@@ -720,15 +720,15 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
 
 #[test]
 fn ui_engine_keyed_preservation_and_tristate_visibility() -> Result<(), String> {
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
     use mioclip_exec::ui::{
-        BatchMode, ExecutionId, NodePropsPatch, NodeVisibility, ResultCardDoc, UiEnvelope, UiOp,
-        UiUpdate, ViewId, WindowId,
+        BatchMode, ExecutionId, NodePropsPatch, NodeVisibility, UiDoc, UiEnvelope, UiOp, UiUpdate,
+        ViewId, WindowId,
     };
     use nsh_base::button;
     use nsh_core::prelude::*;
 
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "blocks": [
             {
                 "type": "col",
@@ -753,7 +753,7 @@ fn ui_engine_keyed_preservation_and_tristate_visibility() -> Result<(), String> 
     .unwrap();
 
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(10), doc.clone());
+        let sess = UiSessionHandle::new(WindowId(10), doc.clone());
         let seq = stored(1_u64);
         let send = {
             let s = sess.clone();
@@ -787,12 +787,12 @@ fn ui_engine_keyed_preservation_and_tristate_visibility() -> Result<(), String> 
             .w(px(520.0))
             .h(px(480.0))
             .gap(px(8.0))
-            .child(render_card_session(
+            .child(render_ui_session(
                 sess,
                 "src".into(),
                 false,
                 None,
-                CardCallbacks::default(),
+                UiCallbacks::default(),
             ))
             .child(
                 view()
@@ -965,9 +965,9 @@ fn ui_engine_keyed_preservation_and_tristate_visibility() -> Result<(), String> 
 #[test]
 fn ui_engine_progress_toast_confirm_and_view_stack() -> Result<(), String> {
     use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_session};
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle};
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle};
     use mioclip_exec::ui::{
-        ExecutionId, PatchField, ResultCardDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
+        ExecutionId, PatchField, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
     };
     use nsh_base::button;
     use nsh_core::prelude::*;
@@ -977,7 +977,7 @@ fn ui_engine_progress_toast_confirm_and_view_stack() -> Result<(), String> {
     let f_ui = Arc::clone(&fired);
     let c_ui = Arc::clone(&closed_count);
 
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "title": "Root",
         "blocks": [
             { "type": "input", "id": "parent_note", "value": "keep-me" },
@@ -1002,7 +1002,7 @@ fn ui_engine_progress_toast_confirm_and_view_stack() -> Result<(), String> {
     .unwrap();
 
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(20), doc.clone());
+        let sess = UiSessionHandle::new(WindowId(20), doc.clone());
         let state = ResultBubbleState {
             x: 60.0,
             y: 60.0,
@@ -1019,12 +1019,12 @@ fn ui_engine_progress_toast_confirm_and_view_stack() -> Result<(), String> {
             image_size: None,
             bubble_id: 20,
             window: doc.window.clone(),
-            card: Some(doc.clone()),
+            ui_doc: Some(doc.clone()),
             work_area: Some([0.0, 0.0, 1280.0, 720.0]),
         };
         let f_cb = Arc::clone(&f_ui);
         let c_cb = Arc::clone(&c_ui);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_event: Rc::new(move |ev| {
                 if let Some(a) = ev.action {
                     f_cb.lock().unwrap().push(a);
@@ -1079,12 +1079,11 @@ fn ui_engine_progress_toast_confirm_and_view_stack() -> Result<(), String> {
                         button()
                             .test_id("btn-push")
                             .on_press(move || {
-                                let sub: ResultCardDoc =
-                                    serde_json::from_value(serde_json::json!({
-                                        "title": "Subpage",
-                                        "blocks": [{ "type": "text", "text": "Detail View" }]
-                                    }))
-                                    .unwrap();
+                                let sub: UiDoc = serde_json::from_value(serde_json::json!({
+                                    "title": "Subpage",
+                                    "blocks": [{ "type": "text", "text": "Detail View" }]
+                                }))
+                                .unwrap();
                                 s_push.apply_envelope(UiEnvelope {
                                     window_id: WindowId(20),
                                     view_id: ViewId(1),
@@ -1172,8 +1171,8 @@ fn ui_engine_progress_toast_confirm_and_view_stack() -> Result<(), String> {
 
 #[test]
 fn ui_engine_filter_by_200_items_and_keyboard_nav_zero_js() -> Result<(), String> {
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
-    use mioclip_exec::ui::{ResultCardDoc, WindowId};
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{UiDoc, WindowId};
     use nsh_core::prelude::*;
 
     let mut items = Vec::with_capacity(200);
@@ -1189,7 +1188,7 @@ fn ui_engine_filter_by_200_items_and_keyboard_nav_zero_js() -> Result<(), String
             "payload": i
         }));
     }
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "header": { "type": "input", "id": "search", "placeholder": "Filter..." },
         "blocks": [
             {
@@ -1207,9 +1206,9 @@ fn ui_engine_filter_by_200_items_and_keyboard_nav_zero_js() -> Result<(), String
     let events = Arc::new(Mutex::new(Vec::<(String, Option<i64>)>::new()));
     let ev_ui = Arc::clone(&events);
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(30), doc.clone());
+        let sess = UiSessionHandle::new(WindowId(30), doc.clone());
         let ev_cb = Arc::clone(&ev_ui);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_event: Rc::new(move |ev| {
                 ev_cb
                     .lock()
@@ -1222,7 +1221,7 @@ fn ui_engine_filter_by_200_items_and_keyboard_nav_zero_js() -> Result<(), String
             .p(px(16.0))
             .w(px(460.0))
             .h(px(420.0))
-            .child(render_card_session(
+            .child(render_ui_session(
                 sess,
                 String::new(),
                 false,
@@ -1254,15 +1253,15 @@ fn ui_engine_filter_by_200_items_and_keyboard_nav_zero_js() -> Result<(), String
 
 #[test]
 fn ui_engine_reactive_style_and_image_src_patch() -> Result<(), String> {
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
     use mioclip_exec::ui::{
-        ExecutionId, NodePropsPatch, PatchField, ResultCardDoc, StyleRef, UiEnvelope, UiOp,
-        UiUpdate, ViewId, WindowId,
+        ExecutionId, NodePropsPatch, PatchField, StyleRef, UiDoc, UiEnvelope, UiOp, UiUpdate,
+        ViewId, WindowId,
     };
     use nsh_base::button;
     use nsh_core::prelude::*;
 
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "blocks": [
             {
                 "type": "text",
@@ -1282,7 +1281,7 @@ fn ui_engine_reactive_style_and_image_src_patch() -> Result<(), String> {
     .unwrap();
 
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(40), doc.clone());
+        let sess = UiSessionHandle::new(WindowId(40), doc.clone());
         let seq = stored(1_u64);
         let send = {
             let s = sess.clone();
@@ -1314,12 +1313,12 @@ fn ui_engine_reactive_style_and_image_src_patch() -> Result<(), String> {
             .w(px(480.0))
             .h(px(320.0))
             .gap(px(8.0))
-            .child(render_card_session(
+            .child(render_ui_session(
                 sess,
                 String::new(),
                 false,
                 None,
-                CardCallbacks::default(),
+                UiCallbacks::default(),
             ))
             .child(
                 view()

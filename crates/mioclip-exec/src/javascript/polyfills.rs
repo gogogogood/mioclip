@@ -561,6 +561,15 @@ globalThis.mioclip = {{
         }}
         return !!__mioclip_native_pop_ui();
     }},
+    closeUI: function() {{
+        return !!__mioclip_native_close_ui();
+    }},
+    notifyUI: function(payload) {{
+        return !!__mioclip_native_notify_ui(JSON.stringify(payload === undefined ? null : payload));
+    }},
+    triggerActions: function(text) {{
+        return !!__mioclip_native_trigger_actions(String(text == null ? "" : text));
+    }},
     ui: {{
         row: function(children, opts) {{ return Object.assign({{ type: "row", children: children || [] }}, opts || {{}}); }},
         col: function(children, opts) {{ return Object.assign({{ type: "col", children: children || [] }}, opts || {{}}); }},
@@ -647,6 +656,9 @@ globalThis.mioclip = {{
         write: function(text) {{
             return __mioclip_native_clip_write(String(text));
         }},
+        writeImage: function(path) {{
+            return !!__mioclip_native_clip_write_image(String(path == null ? "" : path));
+        }},
         get text() {{
             return __mioclip_native_clip_read();
         }},
@@ -680,6 +692,11 @@ globalThis.mioclip = {{
             var res = JSON.parse(__mioclip_native_fs_append_text(String(path), String(content)));
             if (!res.ok) throw new Error(res.error || "fs.appendText failed");
             return true;
+        }},
+        remove: function(path) {{
+            var res = JSON.parse(__mioclip_native_fs_remove(String(path)));
+            if (!res.ok) throw new Error(res.error || "fs.remove failed");
+            return !!res.value;
         }}
     }},
     storage: Object.assign(__mioclip_make_storage("local", true), {{

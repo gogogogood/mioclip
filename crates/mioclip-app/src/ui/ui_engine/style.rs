@@ -1,9 +1,9 @@
-//! Theme tokens, typed `NodeStyle` application, absolute `CardRect` positioning,
+//! Theme tokens, typed `NodeStyle` application, absolute `UiRect` positioning,
 //! and reactive 3-state `NodeVisibility` (`Visible` / `KeepSpace` / `Collapse`).
 
 use mioclip_exec::{
-    card::{CardColor, CardRect, NodeStyle, NodeVisibility},
     ui::ViewMeta,
+    ui::{NodeStyle, NodeVisibility, UiColor, UiRect},
 };
 use nsh_core::{
     element::{ImageSrc, StyleRefinement},
@@ -54,10 +54,10 @@ pub(crate) fn resolve_single_color(token: &str) -> Option<AdaptiveColor> {
     }
 }
 
-pub(crate) fn resolve_card_color(color: &CardColor) -> Option<AdaptiveColor> {
+pub(crate) fn resolve_ui_color(color: &UiColor) -> Option<AdaptiveColor> {
     match color {
-        CardColor::Single(s) => resolve_single_color(s),
-        CardColor::Adaptive { light, dark } => {
+        UiColor::Single(s) => resolve_single_color(s),
+        UiColor::Adaptive { light, dark } => {
             let l = parse_hex_color(light)?;
             let d = parse_hex_color(dark)?;
             Some(AdaptiveColor::new(l, d))
@@ -107,11 +107,11 @@ pub(crate) fn text_size_px(size: Option<&str>) -> f32 {
 
 pub(crate) fn resolve_node_style(
     meta: &ViewMeta,
-    style: &Option<mioclip_exec::card::StyleRef>,
+    style: &Option<mioclip_exec::ui::StyleRef>,
 ) -> Option<NodeStyle> {
     match style.as_ref()? {
-        mioclip_exec::card::StyleRef::Inline(s) => Some((**s).clone()),
-        mioclip_exec::card::StyleRef::Named(name) => meta.styles.get(name).cloned(),
+        mioclip_exec::ui::StyleRef::Inline(s) => Some((**s).clone()),
+        mioclip_exec::ui::StyleRef::Named(name) => meta.styles.get(name).cloned(),
     }
 }
 
@@ -122,10 +122,10 @@ pub(crate) fn apply_box_style_refinement(
     let Some(st) = st else {
         return s;
     };
-    if let Some(bg) = st.bg.as_ref().and_then(resolve_card_color) {
+    if let Some(bg) = st.bg.as_ref().and_then(resolve_ui_color) {
         s = s.bg(bg);
     }
-    if let Some(bc) = st.border_color.as_ref().and_then(resolve_card_color) {
+    if let Some(bc) = st.border_color.as_ref().and_then(resolve_ui_color) {
         s = s.border_color(bc);
     }
     if let Some(bw) = st.border_width
@@ -185,7 +185,7 @@ pub(crate) fn apply_box_style_refinement(
 pub(crate) fn apply_reactive_style_and_visibility(
     el: View,
     meta_sig: Option<Signal<ViewMeta>>,
-    node_sig: Option<Signal<mioclip_exec::card::CardNode>>,
+    node_sig: Option<Signal<mioclip_exec::ui::UiNode>>,
     fallback_style: Option<NodeStyle>,
     fallback_vis: NodeVisibility,
 ) -> View {
@@ -200,7 +200,7 @@ pub(crate) fn apply_reactive_style_and_visibility(
                 resolve_node_style(&meta, &common_style)
             } else {
                 match common_style {
-                    Some(mioclip_exec::card::StyleRef::Inline(st)) => Some(*st),
+                    Some(mioclip_exec::ui::StyleRef::Inline(st)) => Some(*st),
                     _ => fallback_style.clone(),
                 }
             };
@@ -217,7 +217,7 @@ pub(crate) fn apply_reactive_style_and_visibility(
     })
 }
 
-pub(crate) fn wrap_rect(el: View, rect: Option<CardRect>) -> View {
+pub(crate) fn wrap_rect(el: View, rect: Option<UiRect>) -> View {
     let Some(r) = rect else {
         return el;
     };

@@ -4,9 +4,10 @@ use std::{future::Future, pin::Pin};
 
 use super::{
     AppSnapshot, BackupPreview, BackupRestoreReport, BackupSummary, BatchUpdatePreview,
-    BatchUpdateResult, CardStreamEvent, CloudSyncPublicConfig, CloudTestReport, CloudUploadReport,
+    BatchUpdateResult, CloudSyncPublicConfig, CloudTestReport, CloudUploadReport,
     ExtensionSourceView, InstallPreview, RememberedWindowBounds, SaveCloudSyncInput, StoreCatalog,
-    StoreInstallResult, StoreSourceProbeResult, SubProbePreview, SyncResult, UsageReport, types::*,
+    StoreInstallResult, StoreSourceProbeResult, SubProbePreview, SyncResult, UiStreamEvent,
+    UsageReport, types::*,
 };
 
 pub type LocalBoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -16,6 +17,10 @@ pub trait AppBackend: Send + Sync + 'static {
     fn snapshot(&self) -> AppSnapshot;
     fn change(&self, key: &str, value: &str, enabled: bool) -> String;
     fn trigger(&self) -> bool;
+    /// Toggles the global-hotkey horizontal Tools Bar at the cursor position.
+    fn trigger_tools_bar(&self) -> bool {
+        false
+    }
     fn poll(&self) -> String;
     fn dismiss(&self);
     /// Close the transient selection bar without cancelling an active streaming result/card.
@@ -24,7 +29,7 @@ pub trait AppBackend: Send + Sync + 'static {
         self.dismiss();
     }
     /// Cancel an active card/panel stream and discard its queued patches.
-    fn cancel_card_stream(&self, _bubble_id: u64) {}
+    fn cancel_ui_stream(&self, _bubble_id: u64) {}
     /// Abort the currently running async action, if any.
     fn cancel_running(&self) {}
     /// Current mouse cursor position in the active toolbar's logical DIP space.
@@ -92,14 +97,14 @@ pub trait AppBackend: Send + Sync + 'static {
         Ok(())
     }
     /// Statelessly dispatches a declarative card UI event back into its owning extension.
-    fn dispatch_card_event(
+    fn dispatch_ui_event(
         &self,
         _bubble_id: u64,
         _view_id: mioclip_exec::ui::ViewId,
         _generation: u64,
         _source_key: Option<String>,
-        _event: mioclip_exec::card::CardEventPayload,
-    ) -> async_channel::Receiver<CardStreamEvent> {
+        _event: mioclip_exec::ui::UiEventPayload,
+    ) -> async_channel::Receiver<UiStreamEvent> {
         let (_tx, rx) = async_channel::bounded(1);
         rx
     }
@@ -108,7 +113,7 @@ pub trait AppBackend: Send + Sync + 'static {
         &self,
         _ext_id: &str,
         _session_id: u64,
-    ) -> async_channel::Receiver<CardStreamEvent> {
+    ) -> async_channel::Receiver<UiStreamEvent> {
         let (_tx, rx) = async_channel::bounded(1);
         rx
     }
@@ -119,8 +124,8 @@ pub trait AppBackend: Send + Sync + 'static {
         _session_id: u64,
         _view_id: mioclip_exec::ui::ViewId,
         _generation: u64,
-        _event: mioclip_exec::card::CardEventPayload,
-    ) -> async_channel::Receiver<CardStreamEvent> {
+        _event: mioclip_exec::ui::UiEventPayload,
+    ) -> async_channel::Receiver<UiStreamEvent> {
         let (_tx, rx) = async_channel::bounded(1);
         rx
     }
@@ -141,10 +146,18 @@ pub trait AppBackend: Send + Sync + 'static {
         true
     }
     /// Marks a detached/pinned card bubble as alive or closed so live windows are never LRU-evicted.
-    fn set_card_pinned_alive(&self, _bubble_id: u64, _alive: bool) {}
+    fn set_ui_pinned_alive(&self, _bubble_id: u64, _alive: bool) {}
     /// Returns the owning extension ID for an active declarative card bubble.
-    fn card_extension_id(&self, _bubble_id: u64) -> Option<String> {
+    fn ui_extension_id(&self, _bubble_id: u64) -> Option<String> {
         None
+    }
+    /// Resolves the effective popup window position mode for a detached/panel window.
+    fn effective_window_position_mode(
+        &self,
+        _bubble_id: u64,
+        window: &mioclip_exec::BubbleWindowOpts,
+    ) -> mioclip_ext::WindowPositionMode {
+        window.resolve_position_mode(None, false, None)
     }
     /// Returns the last saved visual `(x, y, w?, h?)` DIP bounds for a remembered panel window.
     fn remembered_window_bounds(
@@ -383,5 +396,25 @@ pub trait AppBackend: Send + Sync + 'static {
     fn clear_extension_data(&self, id: &str) -> Result<u64, String> {
         let _ = id;
         Ok(0)
+    }
+    fn extension_local_data_bytes(&self, id: &str) -> u64 {
+        let _ = id;
+        0
+    }
+    fn clear_extension_local_data(&self, id: &str) -> Result<u64, String> {
+        let _ = id;
+        Ok(0)
+    }
+    fn foreground_hwnd(&self) -> isize {
+        0
+    }
+    fn run_extension_command(&self, _ext_id: &str, _command_id: &str, _target_hwnd: isize) -> bool {
+        false
+    }
+    fn ui_command_id(&self, _bubble_id: u64) -> Option<String> {
+        None
+    }
+    fn take_next_host_notify(&self) -> Option<(String, serde_json::Value)> {
+        None
     }
 }

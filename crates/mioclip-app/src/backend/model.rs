@@ -49,6 +49,11 @@ pub(crate) enum PreparedAction {
         parent_index: usize,
     },
     InstallSnippet,
+    RunExtensionCommand {
+        extension_id: String,
+        command_id: String,
+        target_hwnd: isize,
+    },
 }
 
 #[derive(Clone)]
@@ -93,15 +98,16 @@ pub(crate) struct Model {
     pub(crate) current_labels: Vec<serde_json::Value>,
     pub(crate) source: isize,
     pub(crate) last_source: isize,
+    pub(crate) is_tools_bar: bool,
     pub(crate) last_anchor: Option<PopupAnchor>,
     pub(crate) last_scale: f64,
     pub(crate) active_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) next_bubble_id: u64,
     pub(crate) next_exec_id: u64,
-    pub(crate) card_contexts: Vec<(u64, action_runner::CardExecContext)>,
-    pub(crate) card_cancels: HashMap<u64, Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) ui_contexts: Vec<(u64, action_runner::UiExecContext)>,
+    pub(crate) ui_cancels: HashMap<u64, Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) settings_sessions: HashMap<u64, String>,
-    pub(crate) pinned_card_ids: std::collections::HashSet<u64>,
+    pub(crate) pinned_ui_ids: std::collections::HashSet<u64>,
     pub(crate) detached_bubble_ids: std::collections::HashSet<u64>,
     pub(crate) window_positions: HashMap<String, RememberedWindowBounds>,
     pub(crate) undo_stack: Vec<LayoutSnapshot>,
@@ -110,6 +116,7 @@ pub(crate) struct Model {
     pub(crate) pending_ui_envelopes:
         std::collections::VecDeque<(u64, usize, mioclip_exec::ui::UiEnvelope)>,
     pub(crate) pending_ui_bytes: usize,
+    pub(crate) pending_host_notifies: std::collections::VecDeque<(String, serde_json::Value)>,
     pub(crate) revision: u32,
     pub(crate) started: bool,
 }
@@ -309,15 +316,16 @@ pub(crate) static MODEL: LazyLock<Mutex<Model>> = LazyLock::new(|| {
         current_labels: vec![],
         source: 0,
         last_source: 0,
+        is_tools_bar: false,
         last_anchor: None,
         last_scale: 1.0,
         active_cancel: None,
         next_bubble_id: 0,
         next_exec_id: 1,
-        card_contexts: Vec::new(),
-        card_cancels: HashMap::new(),
+        ui_contexts: Vec::new(),
+        ui_cancels: HashMap::new(),
         settings_sessions: HashMap::new(),
-        pinned_card_ids: std::collections::HashSet::new(),
+        pinned_ui_ids: std::collections::HashSet::new(),
         detached_bubble_ids: std::collections::HashSet::new(),
         window_positions,
         undo_stack: Vec::new(),
@@ -325,6 +333,7 @@ pub(crate) static MODEL: LazyLock<Mutex<Model>> = LazyLock::new(|| {
         event: String::new(),
         pending_ui_envelopes: std::collections::VecDeque::new(),
         pending_ui_bytes: 0,
+        pending_host_notifies: std::collections::VecDeque::new(),
         revision: 0,
         started,
     })
@@ -335,6 +344,13 @@ pub(super) fn clear_and_cancel(slot: &mut Option<Arc<std::sync::atomic::AtomicBo
         flag.store(true, Ordering::Release);
     }
 }
+
+pub(crate) type ToolsBarPayload = (
+    Vec<LiveButton>,
+    Vec<usize>,
+    Vec<serde_json::Value>,
+    &'static str,
+);
 
 impl Model {
     pub(crate) fn is_english(&self) -> bool {
@@ -380,6 +396,8 @@ impl Model {
         self.actions = Arc::new(actions);
         self.entries = entries;
         self.prefs = prefs;
+        #[cfg(not(test))]
+        event_bus::sync_extensions(&self.entries, &self.prefs);
         self.refresh_rules();
         self.dismiss();
         mioclip_core::hook::MouseHook::wake();
@@ -392,10 +410,11 @@ impl Model {
         self.button_roots.clear();
         self.current_labels.clear();
         self.source = 0;
+        self.is_tools_bar = false;
         clear_and_cancel(&mut self.active_cancel);
         self.pending_ui_envelopes.retain(|(bid, _, _)| {
             *bid != 0
-                && (self.pinned_card_ids.contains(bid) || self.detached_bubble_ids.contains(bid))
+                && (self.pinned_ui_ids.contains(bid) || self.detached_bubble_ids.contains(bid))
         });
         self.pending_ui_bytes = self.pending_ui_envelopes.iter().map(|(_, b, _)| *b).sum();
         UI_QUEUE_CV.notify_all();
@@ -420,11 +439,11 @@ impl Model {
             self.detached_bubble_ids.insert(bubble_id);
             if let Some(flag) = self.active_cancel.take() {
                 if let std::collections::hash_map::Entry::Vacant(e) =
-                    self.card_cancels.entry(bubble_id)
+                    self.ui_cancels.entry(bubble_id)
                 {
                     e.insert(flag);
                 } else {
-                    // An interactive event already owns `card_cancels[bubble_id]`; cancel
+                    // An interactive event already owns `ui_cancels[bubble_id]`; cancel
                     // the displaced initial worker explicitly so it cannot run uncancelled.
                     flag.store(true, Ordering::Release);
                 }
@@ -436,13 +455,13 @@ impl Model {
         mioclip_core::hook::MouseHook::set_bar_active(false);
     }
 
-    pub(super) fn cancel_card_stream(&mut self, bubble_id: u64) {
+    pub(super) fn cancel_ui_stream(&mut self, bubble_id: u64) {
         if bubble_id == 0 {
             return;
         }
         self.settings_sessions.remove(&bubble_id);
         self.detached_bubble_ids.remove(&bubble_id);
-        if let Some(flag) = self.card_cancels.remove(&bubble_id) {
+        if let Some(flag) = self.ui_cancels.remove(&bubble_id) {
             flag.store(true, Ordering::Release);
         }
         self.pending_ui_envelopes
@@ -464,6 +483,10 @@ impl Model {
         self.pending_ui_bytes = self.pending_ui_bytes.saturating_sub(bytes);
         UI_QUEUE_CV.notify_all();
         Some(env)
+    }
+
+    pub(super) fn pop_next_host_notify(&mut self) -> Option<(String, serde_json::Value)> {
+        self.pending_host_notifies.pop_front()
     }
 
     pub(super) fn snapshot(&mut self) -> AppSnapshot {
@@ -566,6 +589,7 @@ impl Model {
             ui_scale: self.prefs.ui_scale.as_u8(),
             cloud_provider: self.prefs.cloud_provider.as_u8(),
             verbose_diag_log: self.prefs.verbose_diagnostic_log,
+            extension_hotkeys: self.prefs.extension_hotkeys.clone(),
             offset: self.prefs.bar_offset,
             offset_x: self.prefs.bar_offset_x,
             hotkey: self.prefs.hotkey.clone(),
@@ -583,6 +607,8 @@ impl Model {
                 .get("shortcut enabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            tools_hotkey: self.prefs.tools_hotkey.clone(),
+            tools_shortcut_enabled: self.prefs.tools_shortcut_enabled,
             accent: self
                 .prefs
                 .extra
@@ -670,6 +696,51 @@ impl Model {
             }
             "verboseDiagLog" => {
                 next.verbose_diagnostic_log = enabled;
+            }
+            "extHotkey" => {
+                let (ext_id, cmd_id, spec): (String, String, String) =
+                    if let Ok(triple) = serde_json::from_str::<(String, String, String)>(value) {
+                        triple
+                    } else if let Ok((id, spec)) = serde_json::from_str::<(String, String)>(value) {
+                        (id, "open".to_owned(), spec)
+                    } else {
+                        return Err("Invalid extension hotkey".into());
+                    };
+                let key = settings::command_hotkey_key(&ext_id, &cmd_id);
+                if cmd_id == "open" {
+                    next.extension_hotkeys.remove(&ext_id);
+                }
+                let trimmed = spec.trim();
+                if !enabled || trimmed.is_empty() {
+                    next.extension_hotkeys.remove(&key);
+                } else {
+                    next.extension_hotkeys.insert(key, trimmed.to_owned());
+                }
+            }
+            "extPositionMode" => {
+                let Ok((ext_id, raw_mode)) = serde_json::from_str::<(String, String)>(value) else {
+                    return Err("Invalid extension position mode".into());
+                };
+                let trimmed = raw_mode.trim();
+                if !enabled || trimmed.is_empty() {
+                    next.extension_position_modes.remove(&ext_id);
+                } else if let Some(mode) = mioclip_ext::WindowPositionMode::parse(trimmed) {
+                    next.extension_position_modes
+                        .insert(ext_id, mode.as_str().to_owned());
+                } else {
+                    return Err("Unknown window position mode".into());
+                }
+            }
+            "extCommandEnabled" => {
+                let Ok((ext_id, cmd_id)) = serde_json::from_str::<(String, String)>(value) else {
+                    return Err("Invalid extension command toggle".into());
+                };
+                let cmd_key = settings::command_hotkey_key(&ext_id, &cmd_id);
+                if enabled {
+                    next.disabled_commands.retain(|k| k != &cmd_key);
+                } else if !next.disabled_commands.iter().any(|k| k == &cmd_key) {
+                    next.disabled_commands.push(cmd_key);
+                }
             }
             "separator" => {
                 if enabled {
@@ -840,6 +911,10 @@ impl Model {
                     json!(enabled && !next.hotkey.is_empty()),
                 );
             }
+            "toolsShortcut" if !value.is_empty() || !enabled => {
+                next.tools_hotkey = value.trim().to_string();
+                next.tools_shortcut_enabled = enabled && !next.tools_hotkey.is_empty();
+            }
             "hold" => {
                 if enabled && !self.started {
                     capture::spawn(self.shared.clone(), deliver).map_err(|e| e.to_string())?;
@@ -864,7 +939,7 @@ impl Model {
                 next.disabled_extensions.retain(|id| id != value);
                 if !enabled {
                     next.disabled_extensions.push(value.into());
-                    revoke_extension_cards(self, value);
+                    revoke_extension_uis(self, value);
                 }
             }
             "site" if !value.is_empty() => {
@@ -942,6 +1017,10 @@ impl Model {
             self.entries = entries;
         }
         self.prefs = next;
+        #[cfg(not(test))]
+        if matches!(key, "extension" | "options" | "refresh" | "language") {
+            event_bus::sync_extensions(&self.entries, &self.prefs);
+        }
         if update_rules {
             self.refresh_rules();
         }
@@ -1126,9 +1205,172 @@ impl Model {
         entries
     }
 
+    /// Builds the horizontal Tools Bar items from all enabled extensions declaring
+    /// at least one enabled command (`commands:`), ordered by `extension_order`.
+    /// Single enabled command renders as a direct button; ≥2 enabled commands fold into a submenu.
+    pub(crate) fn build_tools_bar_payload(
+        &self,
+        _x: f64,
+        y: f64,
+        work_area: Option<[f32; 4]>,
+    ) -> Option<ToolsBarPayload> {
+        struct ToolGroup {
+            ext_id: String,
+            name: String,
+            icon: Option<String>,
+            cmds: Vec<(String, String)>,
+        }
+        let mut ordered_ids: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for id in &self.prefs.extension_order {
+            if seen.insert(id.clone()) {
+                ordered_ids.push(id.clone());
+            }
+        }
+        for entry in &self.entries {
+            let id = entry_id(entry);
+            if seen.insert(id.clone()) {
+                ordered_ids.push(id);
+            }
+        }
+
+        let mut groups: Vec<ToolGroup> = Vec::new();
+        for ext_id in ordered_ids {
+            let Some(entry) = self
+                .entries
+                .iter()
+                .find(|e| e.is_enabled() && entry_id(e) == ext_id)
+            else {
+                continue;
+            };
+            let Some(ext) = entry.extension.as_ref() else {
+                continue;
+            };
+            if ext.commands.is_empty() {
+                continue;
+            }
+            let enabled_cmds: Vec<(String, String)> = ext
+                .commands
+                .iter()
+                .filter(|c| !self.prefs.is_command_disabled(&ext_id, &c.id))
+                .map(|c| (c.id.clone(), c.title.clone()))
+                .collect();
+            if enabled_cmds.is_empty() {
+                continue;
+            }
+            let icon = self
+                .prefs
+                .extension_icons
+                .get(&ext_id)
+                .cloned()
+                .or_else(|| ext.icon.clone())
+                .or_else(|| Some("zap".to_owned()));
+            groups.push(ToolGroup {
+                ext_id,
+                name: ext.name.clone(),
+                icon,
+                cmds: enabled_cmds,
+            });
+        }
+
+        if groups.is_empty() {
+            return None;
+        }
+
+        let top_count = groups.len();
+        let mut top_buttons = Vec::with_capacity(top_count);
+        let mut extra_buttons = Vec::new();
+        let mut extra_roots = Vec::new();
+        let mut labels = Vec::with_capacity(top_count);
+
+        let make_btn = |target: mioclip_runtime::types::LiveAction| LiveButton {
+            target,
+            text: String::new(),
+            full_text: String::new(),
+            html: None,
+            process: String::new(),
+            deferred: None,
+            can_paste: false,
+            can_cut: false,
+        };
+
+        for (root_idx, group) in groups.into_iter().enumerate() {
+            let ToolGroup {
+                ext_id,
+                name: ext_name,
+                icon,
+                cmds,
+            } = group;
+            if cmds.len() == 1 {
+                let (cmd_id, _cmd_title) = cmds.into_iter().next().expect("len == 1");
+                top_buttons.push(make_btn(
+                    mioclip_runtime::types::LiveAction::ExtensionCommand {
+                        extension_id: ext_id,
+                        command_id: cmd_id,
+                    },
+                ));
+                labels.push(json!({
+                    "title": ext_name,
+                    "icon": icon,
+                    "separator": false,
+                    "deferredWait": false,
+                    "hasSubmenu": false,
+                    "primaryAction": false,
+                    "submenu": [],
+                }));
+            } else {
+                top_buttons.push(make_btn(
+                    mioclip_runtime::types::LiveAction::ExtensionCommandGroup,
+                ));
+                let mut submenu = Vec::with_capacity(cmds.len());
+                for (cmd_id, cmd_title) in cmds {
+                    let id = (top_count + extra_buttons.len()) as u32;
+                    extra_buttons.push(make_btn(
+                        mioclip_runtime::types::LiveAction::ExtensionCommand {
+                            extension_id: ext_id.clone(),
+                            command_id: cmd_id,
+                        },
+                    ));
+                    extra_roots.push(root_idx);
+                    submenu.push(json!({
+                        "id": id,
+                        "title": cmd_title,
+                        "icon": icon,
+                        "separator": false,
+                        "deferredWait": false,
+                        "primaryAction": false,
+                        "children": [],
+                    }));
+                }
+                labels.push(json!({
+                    "title": ext_name,
+                    "icon": icon,
+                    "separator": false,
+                    "deferredWait": false,
+                    "hasSubmenu": true,
+                    "primaryAction": false,
+                    "submenu": submenu,
+                }));
+            }
+        }
+
+        let mut button_roots: Vec<usize> = (0..top_count).collect();
+        button_roots.extend(extra_roots);
+        top_buttons.extend(extra_buttons);
+
+        let place = if work_area.is_some_and(|[_, _, _, wb]| y + 80.0 > f64::from(wb)) {
+            "above"
+        } else {
+            "below"
+        };
+        Some((top_buttons, button_roots, labels, place))
+    }
+
     pub(super) fn prepare_action(&mut self, revision: u32, index: u32) -> Option<PreparedAction> {
         let fg = win::foreground_window();
-        if self.revision != revision || fg != Some(win::to_hwnd(self.source)) {
+        if self.revision != revision
+            || (!self.is_tools_bar && fg != Some(win::to_hwnd(self.source)))
+        {
             return None;
         }
         let idx = index as usize;
@@ -1141,6 +1383,33 @@ impl Model {
         let anchor = self.last_anchor;
 
         match &button.target {
+            mioclip_runtime::types::LiveAction::ExtensionCommandGroup => {
+                return None;
+            }
+            mioclip_runtime::types::LiveAction::ExtensionCommand {
+                extension_id,
+                command_id,
+            } => {
+                let ext_id = extension_id.clone();
+                let cmd_id = command_id.clone();
+                let target_hwnd = anchor.map_or(self.source, |a| a.3);
+                self.stats.record_extension(&ext_id, stats::LocalNow::now());
+                self.buttons.clear();
+                self.button_roots.clear();
+                self.current_labels.clear();
+                self.source = 0;
+                self.is_tools_bar = false;
+                self.shared.set_bar_hwnd(0);
+                mioclip_core::hook::MouseHook::set_bar_active(false);
+                if self.event == "hide" {
+                    self.event.clear();
+                }
+                return Some(PreparedAction::RunExtensionCommand {
+                    extension_id: ext_id,
+                    command_id: cmd_id,
+                    target_hwnd,
+                });
+            }
             mioclip_runtime::types::LiveAction::InstallSnippet { raw, .. } => {
                 let raw_clone = raw.clone();
                 self.buttons.clear();

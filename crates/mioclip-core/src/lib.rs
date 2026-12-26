@@ -1,3 +1,4 @@
+pub mod clipboard_monitor;
 pub mod detect;
 pub mod diag_log;
 pub mod hook;

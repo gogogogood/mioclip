@@ -73,6 +73,13 @@ pub enum LiveAction {
     ModuleAction(Box<ModuleLiveTarget>),
     /// On-screen `# popclip` / `// #popclip` snippet 1-click install button.
     InstallSnippet { raw: String, name: String },
+    /// Launches a declared extension command (`commands:`) directly from the Tools Bar.
+    ExtensionCommand {
+        extension_id: String,
+        command_id: String,
+    },
+    /// Parent submenu holder for an extension exposing ≥2 enabled commands on the Tools Bar.
+    ExtensionCommandGroup,
 }
 
 /// One button currently on the bar.
@@ -125,7 +132,10 @@ impl LiveButton {
         match &self.target {
             LiveAction::Top(idx) => actions.get(*idx),
             LiveAction::Inline(offer) => Some(offer.as_ref()),
-            LiveAction::ModuleAction(_) | LiveAction::InstallSnippet { .. } => None,
+            LiveAction::ModuleAction(_)
+            | LiveAction::InstallSnippet { .. }
+            | LiveAction::ExtensionCommand { .. }
+            | LiveAction::ExtensionCommandGroup => None,
         }
     }
 
@@ -165,7 +175,10 @@ impl LiveButton {
         let (index, inline_offer) = match &self.target {
             LiveAction::Top(idx) => (*idx, None),
             LiveAction::Inline(offer) => (0, Some(Arc::clone(offer))),
-            LiveAction::ModuleAction(_) | LiveAction::InstallSnippet { .. } => (usize::MAX, None),
+            LiveAction::ModuleAction(_)
+            | LiveAction::InstallSnippet { .. }
+            | LiveAction::ExtensionCommand { .. }
+            | LiveAction::ExtensionCommandGroup => (usize::MAX, None),
         };
         Job {
             actions: Arc::clone(actions),

@@ -1451,3 +1451,77 @@ exports.actions = (input) => {{
         .collect();
     assert_eq!(titles, vec!["One", "Two"]);
 }
+
+#[test]
+fn standalone_paste_module_matches_empty_editable_only() {
+    let root = std::env::temp_dir().join(format!(
+        "mioclip-standalone-paste-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(root.clone());
+    let pkg = root.join("ClipHist.mioclipext");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("Config.yaml"),
+        r#"name: Clipboard History
+identifier: ext.clip.history
+commands:
+  - id: open
+    title: Clipboard History
+    mode: panel
+requirements:
+  - paste
+module: main.js
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg.join("main.js"),
+        r#"
+module.exports = {
+  actions(_input, _options, context) {
+    if (!context || !context.canPaste) return [];
+    return [{ title: "Clipboard History", icon: "clipboard", code() {} }];
+  },
+  commands: {
+    open() {
+      return { title: "Clipboard History", blocks: [] };
+    }
+  }
+};
+"#,
+    )
+    .unwrap();
+
+    let scanned = mioclip_ext::registry::scan_directory(&root).unwrap();
+    assert_eq!(scanned.len(), 1);
+    let offers = compose(&scanned, &HashMap::new(), &HashMap::new());
+    assert_eq!(offers.len(), 1);
+
+    let mut sel = Selection::default();
+    sel.text = String::new();
+    sel.is_editable = true;
+    let editable_matches = match_actions(&sel, &offers, &HashMap::new());
+    let titles: Vec<String> = editable_matches
+        .into_iter()
+        .flatten()
+        .filter_map(|btn| match btn.target {
+            crate::types::LiveAction::ModuleAction(t) => Some(t.title),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(titles, vec!["Clipboard History"]);
+
+    sel.is_editable = false;
+    assert!(match_actions(&sel, &offers, &HashMap::new()).is_empty());
+}

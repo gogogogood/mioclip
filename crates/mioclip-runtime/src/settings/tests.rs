@@ -289,6 +289,11 @@ fn save_then_load_is_the_identity() {
         ui_scale: UiScale::Scale120,
         cloud_provider: CloudProvider::S3,
         verbose_diagnostic_log: true,
+        extension_hotkeys: std::collections::HashMap::new(),
+        extension_position_modes: std::collections::HashMap::new(),
+        disabled_commands: Vec::new(),
+        tools_hotkey: "Ctrl+Shift+Space".into(),
+        tools_shortcut_enabled: false,
         extra: Map::new(),
     };
     original.extra.insert("scratch".into(), json!(7));
@@ -784,4 +789,69 @@ fn from_value_deduplicates_order_and_disabled_lists() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(parsed.extension_order, vec!["a", "b", "c"]);
     assert_eq!(parsed.disabled_extensions, vec!["x", "y"]);
+}
+
+#[test]
+fn extension_position_modes_stay_local_and_canonicalize() {
+    let (parsed, warnings) = Settings::from_value(&json!({
+        "extension position modes": {
+            "ext.clip": "perscreen",
+            "ext.todo": "remember",
+            "ext.bad": "invalid"
+        }
+    }));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        parsed
+            .extension_position_modes
+            .get("ext.clip")
+            .map(String::as_str),
+        Some("perScreen")
+    );
+    assert_eq!(
+        parsed
+            .extension_position_modes
+            .get("ext.todo")
+            .map(String::as_str),
+        Some("remember")
+    );
+    assert!(!parsed.extension_position_modes.contains_key("ext.bad"));
+
+    let sync = parsed.sync_value();
+    assert!(sync.get("extension position modes").is_none());
+    let local = parsed.local_value();
+    assert_eq!(local["extension position modes"]["ext.clip"], "perScreen");
+}
+
+#[test]
+fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
+    let (mut parsed, warnings) = Settings::from_value(&json!({
+        "disabled commands": ["ext.a#cmd1", "ext.a#cmd1", "ext.b#cmd2"],
+        "tools hotkey": "Alt+Space",
+        "tools shortcut enabled": true
+    }));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        parsed.disabled_commands,
+        vec!["ext.a#cmd1".to_owned(), "ext.b#cmd2".to_owned()]
+    );
+    assert!(parsed.is_command_disabled("ext.a", "cmd1"));
+    assert!(!parsed.is_command_disabled("ext.a", "cmd2"));
+    assert_eq!(parsed.tools_hotkey, "Alt+Space");
+    assert!(parsed.tools_shortcut_enabled);
+
+    let sync = parsed.sync_value();
+    assert_eq!(
+        sync["disabled commands"],
+        json!(["ext.a#cmd1", "ext.b#cmd2"])
+    );
+    assert!(sync.get("tools hotkey").is_none());
+    assert!(sync.get("tools shortcut enabled").is_none());
+
+    let local = parsed.local_value();
+    assert_eq!(local["tools hotkey"], "Alt+Space");
+    assert_eq!(local["tools shortcut enabled"], true);
+
+    parsed.remove_extension("ext.a");
+    assert_eq!(parsed.disabled_commands, vec!["ext.b#cmd2".to_owned()]);
 }

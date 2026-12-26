@@ -263,6 +263,37 @@ pub fn describe_item(
             .to_owned(),
             apps: f.apps.clone(),
         });
+    let commands = ext
+        .map(|e| {
+            e.commands
+                .iter()
+                .map(|c| {
+                    let key = mioclip_runtime::settings::command_hotkey_key(&id, &c.id);
+                    let hotkey = settings
+                        .extension_hotkeys
+                        .get(&key)
+                        .or_else(|| {
+                            (c.id == "open")
+                                .then(|| settings.extension_hotkeys.get(&id))
+                                .flatten()
+                        })
+                        .cloned();
+                    crate::backend::types::ExtensionCommandItem {
+                        id: c.id.clone(),
+                        title: c.title.clone(),
+                        mode: match c.mode {
+                            mioclip_ext::CommandMode::Silent => "silent",
+                            mioclip_ext::CommandMode::Panel => "panel",
+                        }
+                        .to_owned(),
+                        hotkey,
+                        enabled: !settings.is_command_disabled(&id, &c.id),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let position_mode = settings.extension_position_modes.get(&id).cloned();
     ExtensionItem {
         version: ext.and_then(|e| e.version.clone()),
         online: settings.extension_sources.contains_key(&id),
@@ -281,6 +312,12 @@ pub fn describe_item(
         description: ext.and_then(|e| e.description.clone()),
         fields,
         has_settings_ui: ext.is_some_and(|e| e.settings_ui),
+        commands,
+        events: ext.map(|e| e.events.clone()).unwrap_or_default(),
+        entitlements: ext.map(|e| e.entitlements.clone()).unwrap_or_default(),
+        position_mode,
+        default_position_mode: ext.and_then(|e| e.position_mode.map(|m| m.as_str().to_owned())),
+        lock_position_mode: ext.is_some_and(|e| e.lock_position_mode),
         app_filter,
     }
 }

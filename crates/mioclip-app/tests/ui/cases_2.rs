@@ -264,7 +264,7 @@ fn show_image_e2e_local_file_data_uri_svg_4096_limit_and_async_copy() -> Result<
             image_size: Some((320.0, 240.0)),
             bubble_id: 0,
             window: Default::default(),
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         },
         ResultBubbleState {
@@ -283,7 +283,7 @@ fn show_image_e2e_local_file_data_uri_svg_4096_limit_and_async_copy() -> Result<
             image_size: Some((160.0, 160.0)),
             bubble_id: 0,
             window: Default::default(),
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         },
         ResultBubbleState {
@@ -302,7 +302,7 @@ fn show_image_e2e_local_file_data_uri_svg_4096_limit_and_async_copy() -> Result<
             image_size: Some((200.0, 150.0)),
             bubble_id: 0,
             window: Default::default(),
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         },
         ResultBubbleState {
@@ -321,7 +321,7 @@ fn show_image_e2e_local_file_data_uri_svg_4096_limit_and_async_copy() -> Result<
             image_size: Some((220.0, 220.0)),
             bubble_id: 0,
             window: Default::default(),
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         },
     ];
@@ -673,8 +673,14 @@ fn push_installed_ext(state: &Arc<Mutex<MockState>>, id: &str, name: &str, versi
             default_icon: Some("code".into()),
             description: None,
             fields: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
             has_settings_ui: false,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
         });
 }
 
@@ -1312,9 +1318,9 @@ fn result_bubble_markdown_scroll_top_bar_and_pin_callback() -> Result<(), String
 
 #[test]
 fn result_card_multi_event_select_toggle_canvas_svg_and_patch() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::{CardEventPayload, CardNodePatch, ResultCardDoc};
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::{UiDoc, UiEventPayload, UiNodePatch};
     use nsh_core::prelude::*;
 
     let raw_doc = serde_json::json!({
@@ -1387,12 +1393,12 @@ fn result_card_multi_event_select_toggle_canvas_svg_and_patch() -> Result<(), St
             }
         ]
     });
-    let doc = serde_json::from_value::<ResultCardDoc>(raw_doc)
+    let doc = serde_json::from_value::<UiDoc>(raw_doc)
         .unwrap()
         .sanitize()
         .expect("sanitize demo card");
     let copied = Arc::new(Mutex::new(Vec::<String>::new()));
-    let events = Arc::new(Mutex::new(Vec::<CardEventPayload>::new()));
+    let events = Arc::new(Mutex::new(Vec::<UiEventPayload>::new()));
     let copied_cb = Arc::clone(&copied);
     let events_cb = Arc::clone(&events);
 
@@ -1415,13 +1421,13 @@ fn result_card_multi_event_select_toggle_canvas_svg_and_patch() -> Result<(), St
             image_size: None,
             bubble_id: 42,
             window: Default::default(),
-            card: Some(doc.clone()),
+            ui_doc: Some(doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         let cp = Arc::clone(&copied_cb);
         let ev = Arc::clone(&events_cb);
         let doc_for_patch = doc_sig;
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_copy: Rc::new(move |t| cp.lock().unwrap().push(t)),
             on_paste: Rc::new(|_| {}),
             on_speak: Rc::new(|_, _| {}),
@@ -1431,7 +1437,7 @@ fn result_card_multi_event_select_toggle_canvas_svg_and_patch() -> Result<(), St
                 let is_retry = payload.action.as_deref() == Some("retry");
                 ev.lock().unwrap().push(payload);
                 if is_retry {
-                    let patch: CardNodePatch = serde_json::from_value(serde_json::json!({
+                    let patch: UiNodePatch = serde_json::from_value(serde_json::json!({
                         "status": "ok",
                         "children": [{ "type": "markdown", "text": "**DeepL OK**" }]
                     }))
@@ -1448,7 +1454,7 @@ fn result_card_multi_event_select_toggle_canvas_svg_and_patch() -> Result<(), St
             .p(px(16.0))
             .w(px(640.0))
             .h(px(600.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
                 Some(cbs),

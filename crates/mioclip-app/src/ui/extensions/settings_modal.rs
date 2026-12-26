@@ -16,6 +16,8 @@ use crate::{
         icon_picker::{IconPickerState, IconPickerTarget},
         icons::{IconName, icon},
         installer::InstallerController,
+        preferences::ShortcutController,
+        shortcut_dialog::{keycap_badges, shortcut_recorder_dialog},
         surface::{text_muted, text_primary},
     },
 };
@@ -29,11 +31,11 @@ enum ModalSubView {
     AppFilter,
 }
 
-type ActiveCustomSession = Rc<RefCell<Option<(u64, crate::ui::ui_engine::CardSessionHandle)>>>;
+type ActiveCustomSession = Rc<RefCell<Option<(u64, crate::ui::ui_engine::UiSessionHandle)>>>;
 
 fn clear_custom_session(slot: &ActiveCustomSession, backend: &Rc<dyn AppBackend>) {
     if let Some((sid, _)) = slot.borrow_mut().take() {
-        backend.cancel_card_stream(sid);
+        backend.cancel_ui_stream(sid);
     }
 }
 
@@ -49,11 +51,20 @@ pub(super) fn extension_settings_modal(
     option_error: Signal<Option<String>>,
     delete_target: Signal<Option<(String, String)>>,
     on_change: crate::ui::ChangeCallback,
+    on_run_command: Rc<dyn Fn(String, String, String)>,
 ) -> impl IntoElement {
     let subview = signal(ModalSubView::Main);
     let active_source_file = signal(None::<String>);
     let active_custom_session: ActiveCustomSession = Rc::new(RefCell::new(None));
     let last_modal_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let ext_hk_rec_open = signal(false);
+    let ext_hk_rec_draft = signal(String::new());
+    let ext_hk_rec_hint = signal(None::<String>);
+    let ext_hk_rec_cmd = signal(String::new());
+    let ext_hk_reg = signal(None::<String>);
+    let ext_hk_pending = signal(false);
+    let ext_hk_err = signal(None::<String>);
+    let confirm_clear_local = signal(None::<(String, String, u64)>);
 
     {
         let sess_unmount = active_custom_session.clone();
@@ -70,6 +81,7 @@ pub(super) fn extension_settings_modal(
             active_source_file.set(None);
             drafts.set(HashMap::new());
             option_error.set(None);
+            confirm_clear_local.set(None);
             clear_custom_session(&sess_slot, &b_clear);
         }
     };
@@ -113,6 +125,10 @@ pub(super) fn extension_settings_modal(
         let sess_cancel = active_custom_session.clone();
         let close_c = close_modal.clone();
         move || {
+            if confirm_clear_local.get_untracked().is_some() {
+                confirm_clear_local.set(None);
+                return;
+            }
             if subview.get_untracked() == ModalSubView::Main {
                 let maybe_sess = sess_cancel.borrow().clone();
                 if let Some((_, sess)) = maybe_sess {
@@ -137,6 +153,7 @@ pub(super) fn extension_settings_modal(
             let installer = installer.clone();
             let on_refresh = on_refresh.clone();
             let on_change = on_change.clone();
+            let on_run_command = on_run_command.clone();
             let sess_slot = active_custom_session.clone();
             let close_inner = close_modal.clone();
             dynamic(move || match subview.get() {
@@ -211,6 +228,15 @@ pub(super) fn extension_settings_modal(
                             sess_slot.clone(),
                             Rc::new(close_inner.clone()),
                             on_change.clone(),
+                            on_run_command.clone(),
+                            ext_hk_rec_open,
+                            ext_hk_rec_draft,
+                            ext_hk_rec_hint,
+                            ext_hk_rec_cmd,
+                            ext_hk_reg,
+                            ext_hk_pending,
+                            ext_hk_err,
+                            confirm_clear_local,
                         )
                         .into_element()
                     }
@@ -237,6 +263,15 @@ fn render_extension_modal_card(
     active_custom_session: ActiveCustomSession,
     close_modal_cb: Rc<dyn Fn()>,
     on_change: crate::ui::ChangeCallback,
+    on_run_command: Rc<dyn Fn(String, String, String)>,
+    ext_hk_rec_open: Signal<bool>,
+    ext_hk_rec_draft: Signal<String>,
+    ext_hk_rec_hint: Signal<Option<String>>,
+    ext_hk_rec_cmd: Signal<String>,
+    ext_hk_reg: Signal<Option<String>>,
+    ext_hk_pending: Signal<bool>,
+    ext_hk_err: Signal<Option<String>>,
+    confirm_clear_local: Signal<Option<(String, String, u64)>>,
 ) -> View {
     let live_id_icon = ext.id.clone();
     let live_id_pick = ext.id.clone();
@@ -293,6 +328,7 @@ fn render_extension_modal_card(
         on_refresh,
         subview,
         settings_modal_id,
+        confirm_clear_local,
     );
 
     let id_toggle = ext.id.clone();
@@ -425,6 +461,42 @@ fn render_extension_modal_card(
         );
 
     let mut body_col = view().p_4().gap_3();
+    if ext.entitlements.iter().any(|e| e == "clipboard") {
+        body_col = body_col.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.04),
+                    rgb(0xFFFFFF).opacity(0.06),
+                ))
+                .child(icon(IconName::Clipboard, 13.0, 1.8, text_muted))
+                .child(
+                    text(|| t_owned("权限：剪贴板监听"))
+                        .text_size(px(11.5))
+                        .text_color(text_muted),
+                ),
+        );
+    }
+    if !ext.commands.is_empty() {
+        body_col = body_col.child(render_host_settings_section(
+            &ext,
+            close_modal_cb.clone(),
+            on_change.clone(),
+            on_run_command,
+            ext_hk_rec_open,
+            ext_hk_rec_draft,
+            ext_hk_rec_hint,
+            ext_hk_rec_cmd,
+            ext_hk_reg,
+            ext_hk_pending,
+            ext_hk_err,
+        ));
+    }
     if ext.has_settings_ui {
         body_col = body_col.child(render_custom_settings_ui(
             ext.id.clone(),
@@ -437,6 +509,8 @@ fn render_extension_modal_card(
     } else {
         clear_custom_session(&active_custom_session, &backend);
     }
+    let backend_confirm_clear = backend.clone();
+    let inst_confirm_clear = installer.clone();
     if !ext.has_settings_ui || !ext.fields.is_empty() {
         body_col = body_col.child(super::options::render_options_panel(
             ext,
@@ -451,14 +525,110 @@ fn render_extension_modal_card(
         ));
     }
     let body = scroll()
-        .max_h(move || px((window().height.0 - 110.0).clamp(320.0, 560.0)))
+        .max_h(move || px((window().height.0 - 96.0).clamp(360.0, 640.0)))
         .child(body_col);
+
+    let clear_local_dialog = modal_dialog(
+        move || confirm_clear_local.get().is_some(),
+        move || confirm_clear_local.set(None),
+        move || {
+            let Some((cid, cname, cbytes)) = confirm_clear_local.get() else {
+                return view().into_element();
+            };
+            let b_do = backend_confirm_clear.clone();
+            let inst_do = inst_confirm_clear.clone();
+            view()
+                .w(px(400.0))
+                .max_w(relative(0.92))
+                .rounded(px(16.0))
+                .border_1()
+                .border_color(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.10),
+                    rgb(0xFFFFFF).opacity(0.14),
+                ))
+                .bg(move || theme().popover)
+                .shadow_2xl()
+                .p_5()
+                .gap(px(14.0))
+                .child(
+                    view()
+                        .gap_1()
+                        .child(
+                            text(|| t_owned("确认清除本地数据"))
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(text_primary),
+                        )
+                        .child(
+                            text(format!("{} · {}", t_owned(&cname), format_cache_bytes(cbytes)))
+                                .text_size(px(11.5))
+                                .text_color(text_muted)
+                                .number_of_lines(1),
+                        ),
+                )
+                .child(
+                    text(|| {
+                        t_owned("将永久删除该扩展保存在本机的所有数据与文件（如历史记录、收藏和图片），不会影响云同步数据与密钥。")
+                    })
+                    .text_size(px(13.0))
+                    .text_color(text_muted),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(choice(
+                            None,
+                            || t_owned("取消"),
+                            false,
+                            false,
+                            move || confirm_clear_local.set(None),
+                        ))
+                        .child(
+                            button()
+                                .test_id("confirm-clear-local-data")
+                                .accessibility_label(move || Some(t_owned("确认清除")))
+                                .h(px(30.0))
+                                .px_3()
+                                .rounded(px(8.0))
+                                .items_center()
+                                .justify_center()
+                                .bg(AdaptiveColor::rgb(0xFF3B30, 0xFF453A))
+                                .hover(|s| s.opacity(0.90))
+                                .active(|s| s.opacity(0.75))
+                                .on_press(move || {
+                                    confirm_clear_local.set(None);
+                                    match b_do.clear_extension_local_data(&cid) {
+                                        Ok(0) => inst_do
+                                            .set_info(t_owned("暂无本地数据").to_string()),
+                                        Ok(freed) => inst_do.set_info(format!(
+                                            "{} ({})",
+                                            t_owned("已清除本地数据"),
+                                            format_cache_bytes(freed)
+                                        )),
+                                        Err(err) => inst_do.set_error(err),
+                                    }
+                                })
+                                .child(
+                                    text(|| t_owned("确认清除"))
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(0xFFFFFF)),
+                                ),
+                        ),
+                )
+                .into_element()
+        },
+    );
 
     view()
         .test_id("ext-settings-modal")
-        .w(px(560.0))
-        .max_w(relative(0.92))
-        .max_h(relative(0.90))
+        .child(clear_local_dialog)
+        .w(px(600.0))
+        .max_w(relative(0.94))
+        .max_h(relative(0.92))
         .rounded(px(12.0))
         .border_1()
         .border_color(AdaptiveColor::new(
@@ -483,6 +653,274 @@ fn format_cache_bytes(bytes: u64) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn render_host_settings_section(
+    ext: &ExtensionItem,
+    close_modal_cb: Rc<dyn Fn()>,
+    on_change: crate::ui::ChangeCallback,
+    on_run_command: Rc<dyn Fn(String, String, String)>,
+    ext_hk_rec_open: Signal<bool>,
+    ext_hk_rec_draft: Signal<String>,
+    ext_hk_rec_hint: Signal<Option<String>>,
+    ext_hk_rec_cmd: Signal<String>,
+    ext_hk_reg: Signal<Option<String>>,
+    ext_hk_pending: Signal<bool>,
+    ext_hk_err: Signal<Option<String>>,
+) -> View {
+    let ext_id_hk = ext.id.clone();
+    let ch_hk = on_change.clone();
+    let ext_hk_ctrl = ShortcutController {
+        registered: ext_hk_reg,
+        pending: ext_hk_pending,
+        error: ext_hk_err,
+        bind_fn: Rc::new(
+            move |spec: String,
+                  enable: bool,
+                  save: bool,
+                  on_done: Option<Box<dyn FnOnce(bool)>>| {
+                let trimmed = spec.trim().to_owned();
+                let next_val = if enable { trimmed.as_str() } else { "" };
+                let cmd_id = ext_hk_rec_cmd.get_untracked();
+                if save && !cmd_id.is_empty() {
+                    let payload = serde_json::json!([ext_id_hk, cmd_id, next_val]).to_string();
+                    ch_hk("extHotkey", &payload, enable && !trimmed.is_empty());
+                }
+                let _ = ext_hk_reg.try_set(if enable && !trimmed.is_empty() {
+                    Some(trimmed)
+                } else {
+                    None
+                });
+                if let Some(cb) = on_done {
+                    cb(true);
+                }
+            },
+        ),
+        pause_fn: Rc::new(|| {}),
+        resume_fn: Rc::new(|| {}),
+    };
+
+    let mut section = view().gap(px(6.0));
+    for (idx, cmd) in ext.commands.iter().enumerate() {
+        let ext_id_run = ext.id.clone();
+        let cmd_id_rec = cmd.id.clone();
+        let cmd_id_run = cmd.id.clone();
+        let cmd_mode_run = cmd.mode.clone();
+        let is_silent = cmd.mode == "silent";
+        let cur_hk = cmd.hotkey.clone().unwrap_or_default();
+        let cur_hk_open = cur_hk.clone();
+        let cmd_title = cmd.title.clone();
+        let cmd_id_toggle = cmd.id.clone();
+        let ext_id_toggle = ext.id.clone();
+        let ch_toggle = on_change.clone();
+        let cmd_enabled_sig = signal(cmd.enabled);
+        let toggle_tid = format!("ext-command-toggle-{}", cmd.id);
+        let run_cb = on_run_command.clone();
+        let close_for_run = close_modal_cb.clone();
+        let trigger_tid = if idx == 0 {
+            "ext-hotkey-recorder-trigger".to_owned()
+        } else {
+            format!("ext-hotkey-recorder-trigger-{}", cmd.id)
+        };
+        let run_tid = if idx == 0 {
+            "ext-command-run".to_owned()
+        } else {
+            format!("ext-command-run-{}", cmd.id)
+        };
+        section = section.child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px(px(12.0))
+                .py(px(9.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.08),
+                    rgb(0xFFFFFF).opacity(0.10),
+                ))
+                .bg(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.025),
+                    rgb(0xFFFFFF).opacity(0.04),
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            text(move || SharedString::from(cmd_title.clone()))
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(text_primary),
+                        )
+                        .child(
+                            button()
+                                .test_id(&trigger_tid)
+                                .h(px(26.0))
+                                .px(px(8.0))
+                                .rounded(px(7.0))
+                                .border_1()
+                                .border_color(AdaptiveColor::new(
+                                    rgb(0x000000).opacity(0.10),
+                                    rgb(0xFFFFFF).opacity(0.12),
+                                ))
+                                .bg(AdaptiveColor::new(
+                                    rgb(0xFFFFFF).opacity(0.80),
+                                    rgb(0xFFFFFF).opacity(0.08),
+                                ))
+                                .items_center()
+                                .justify_center()
+                                .on_press(move || {
+                                    ext_hk_rec_hint.set(None);
+                                    ext_hk_rec_cmd.set(cmd_id_rec.clone());
+                                    ext_hk_rec_draft.set(cur_hk_open.clone());
+                                    let _ = ext_hk_reg.try_set(
+                                        (!cur_hk_open.trim().is_empty())
+                                            .then(|| cur_hk_open.clone()),
+                                    );
+                                    ext_hk_rec_open.set(true);
+                                })
+                                .child(if cur_hk.trim().is_empty() {
+                                    text(|| {
+                                        SharedString::from(tr("点击设置快捷键", "Click to record"))
+                                    })
+                                    .text_size(px(11.5))
+                                    .text_color(text_muted)
+                                    .into_element()
+                                } else {
+                                    keycap_badges(&cur_hk, false).into_element()
+                                }),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            choice(
+                                Some(if is_silent {
+                                    IconName::Zap
+                                } else {
+                                    IconName::ExternalLink
+                                }),
+                                move || t_owned(if is_silent { "运行" } else { "打开" }),
+                                false,
+                                !cmd.enabled,
+                                move || {
+                                    if !cmd_enabled_sig.get_untracked() {
+                                        return;
+                                    }
+                                    close_for_run();
+                                    run_cb(
+                                        ext_id_run.clone(),
+                                        cmd_id_run.clone(),
+                                        cmd_mode_run.clone(),
+                                    );
+                                },
+                            )
+                            .test_id(&run_tid),
+                        )
+                        .child(view().test_id(&toggle_tid).child(apple_switch(
+                            true,
+                            move || t_owned("启用命令"),
+                            move || cmd_enabled_sig.get(),
+                            false,
+                            move |next| {
+                                cmd_enabled_sig.set(next);
+                                let payload =
+                                    serde_json::json!([ext_id_toggle, cmd_id_toggle]).to_string();
+                                ch_toggle("extCommandEnabled", &payload, next);
+                            },
+                        ))),
+                ),
+        );
+    }
+
+    let has_panel_cmd = ext.commands.iter().any(|c| c.mode != "silent");
+    if has_panel_cmd && !ext.lock_position_mode {
+        let cur_mode_sig = signal(ext.position_mode.clone().unwrap_or_default());
+        let default_label = match ext.default_position_mode.as_deref() {
+            Some("remember") => "默认: 记住位置",
+            Some("perScreen") => "默认: 按屏幕记住",
+            _ => "默认: 跟随鼠标",
+        };
+        let choices: [(&str, &str, &str); 4] = [
+            ("", "跟随默认", "ext-pos-mode-default"),
+            ("cursor", "跟随鼠标", "ext-pos-mode-cursor"),
+            ("remember", "记住位置", "ext-pos-mode-remember"),
+            ("perScreen", "按屏幕记住", "ext-pos-mode-perscreen"),
+        ];
+        let mut pills = view().flex_row().items_center().gap(px(4.0)).flex_wrap();
+        for (val, label_zh, tid) in choices {
+            let val_owned = val.to_owned();
+            let ext_id_pm = ext.id.clone();
+            let ch_pm = on_change.clone();
+            pills = pills.child(
+                choice(
+                    None,
+                    move || t_owned(label_zh),
+                    move || cur_mode_sig.get() == val_owned,
+                    false,
+                    {
+                        let val_click = val.to_owned();
+                        move || {
+                            cur_mode_sig.set(val_click.clone());
+                            let payload = serde_json::json!([ext_id_pm, val_click]).to_string();
+                            ch_pm("extPositionMode", &payload, !val_click.is_empty());
+                        }
+                    },
+                )
+                .test_id(tid),
+            );
+        }
+        section = section.child(
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px(px(12.0))
+                .py(px(9.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.08),
+                    rgb(0xFFFFFF).opacity(0.10),
+                ))
+                .bg(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.025),
+                    rgb(0xFFFFFF).opacity(0.04),
+                ))
+                .child(
+                    view()
+                        .gap(px(2.0))
+                        .child(
+                            text(|| t_owned("弹窗位置"))
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(text_primary),
+                        )
+                        .child(
+                            text(move || t_owned(default_label))
+                                .text_size(px(11.0))
+                                .text_color(text_muted),
+                        ),
+                )
+                .child(pills),
+        );
+    }
+
+    section.child(shortcut_recorder_dialog(
+        ext_hk_rec_open,
+        ext_hk_rec_draft,
+        ext_hk_rec_hint,
+        ext_hk_ctrl,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_more_menu_popover(
     ext_id: String,
     ext_name: String,
@@ -494,15 +932,18 @@ fn render_more_menu_popover(
     on_refresh: Rc<dyn Fn()>,
     subview: Signal<ModalSubView>,
     settings_modal_id: Signal<Option<String>>,
+    confirm_clear_local: Signal<Option<(String, String, u64)>>,
 ) -> impl IntoElement {
     let more_open = signal(false);
     let id_badge = ext_id.clone();
     let id_summary = ext_id.clone();
     let id_upd = ext_id.clone();
-    let name_upd = ext_name;
+    let name_upd = ext_name.clone();
+    let name_clear_local = ext_name;
     let id_src = ext_id.clone();
     let id_dup = ext_id.clone();
     let id_data = ext_id.clone();
+    let id_clear_local = ext_id.clone();
     let id_clear = ext_id;
     let inst_upd = installer.clone();
     let backend_src = backend.clone();
@@ -510,14 +951,17 @@ fn render_more_menu_popover(
     let backend_dup = backend.clone();
     let inst_dup = installer.clone();
     let backend_data = backend.clone();
+    let backend_local_check = backend.clone();
     let backend_clear = backend;
     let inst_clear = installer;
+    let inst_clear_local = inst_clear.clone();
     let refresh_dup = on_refresh;
     let refresh_data_on_open = if builtin {
         None
     } else {
         Some((
             signal(backend_data.extension_data_bytes(&id_data)),
+            signal(backend_data.extension_local_data_bytes(&id_data)),
             backend_data,
             id_data,
         ))
@@ -576,64 +1020,61 @@ fn render_more_menu_popover(
             }
         }));
 
-    let mut menu = view()
-        .test_id("modal-more-menu")
-        .w_full()
-        .gap(px(2.0))
-        .child(
-            button()
-                .test_id("modal-app-filter")
-                .w_full()
-                .h(px(30.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .hover(|s| s.bg(move || theme().muted))
-                .active(|s| s.opacity(0.8))
-                .on_press(move || {
-                    more_open.set(false);
-                    subview.set(ModalSubView::AppFilter);
-                })
-                .child(icon(IconName::AppWindow, 14.0, 1.8, move || {
-                    if has_app_filter.get() {
-                        theme().primary
-                    } else {
-                        theme().muted_foreground
-                    }
-                }))
-                .child(
-                    text(|| t_owned("生效应用"))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(12.5))
-                        .text_color(text_primary)
-                        .number_of_lines(1),
-                )
-                .child(when(
-                    move || app_filter_summary.get().is_some(),
-                    move || {
-                        view()
-                            .px(px(6.0))
-                            .h(px(18.0))
-                            .rounded_full()
-                            .items_center()
-                            .justify_center()
-                            .bg(AdaptiveColor::new(
-                                rgb(0x000000).opacity(0.06),
-                                rgb(0xFFFFFF).opacity(0.10),
-                            ))
-                            .child(
-                                text(move || app_filter_summary.get().unwrap_or_default())
-                                    .text_size(px(10.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || theme().primary),
-                            )
-                    },
-                ))
-                .child(icon(IconName::ChevronRight, 12.0, 1.8, text_muted)),
-        );
+    let mut menu = view().test_id("modal-more-menu").w_full().gap(px(2.0));
+    menu = menu.child(
+        button()
+            .test_id("modal-app-filter")
+            .w_full()
+            .h(px(30.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .hover(|s| s.bg(move || theme().muted))
+            .active(|s| s.opacity(0.8))
+            .on_press(move || {
+                more_open.set(false);
+                subview.set(ModalSubView::AppFilter);
+            })
+            .child(icon(IconName::AppWindow, 14.0, 1.8, move || {
+                if has_app_filter.get() {
+                    theme().primary
+                } else {
+                    theme().muted_foreground
+                }
+            }))
+            .child(
+                text(|| t_owned("生效应用"))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(12.5))
+                    .text_color(text_primary)
+                    .number_of_lines(1),
+            )
+            .child(when(
+                move || app_filter_summary.get().is_some(),
+                move || {
+                    view()
+                        .px(px(6.0))
+                        .h(px(18.0))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .bg(AdaptiveColor::new(
+                            rgb(0x000000).opacity(0.06),
+                            rgb(0xFFFFFF).opacity(0.10),
+                        ))
+                        .child(
+                            text(move || app_filter_summary.get().unwrap_or_default())
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().primary),
+                        )
+                },
+            ))
+            .child(icon(IconName::ChevronRight, 12.0, 1.8, text_muted)),
+    );
 
     if online {
         menu = menu.child(
@@ -735,70 +1176,136 @@ fn render_more_menu_popover(
                             .number_of_lines(1),
                     ),
             );
-        if let Some((data_bytes, _, _)) = refresh_data_on_open.as_ref() {
+        if let Some((data_bytes, local_bytes, _, _)) = refresh_data_on_open.as_ref() {
             let data_bytes = *data_bytes;
-            menu = menu.child(
-                button()
-                    .test_id("modal-clear-data")
-                    .w_full()
-                    .h(px(30.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .hover(|s| s.bg(move || theme().muted))
-                    .active(|s| s.opacity(0.8))
-                    .on_press(move || {
-                        more_open.set(false);
-                        match backend_clear.clear_extension_data(&id_clear) {
-                            Ok(0) => inst_clear.set_info(t_owned("暂无缓存数据").to_string()),
-                            Ok(freed) => {
-                                data_bytes.set(0);
-                                inst_clear.set_info(format!(
-                                    "{} ({})",
-                                    t_owned("已清除缓存数据"),
-                                    format_cache_bytes(freed)
-                                ));
+            let local_bytes = *local_bytes;
+            menu = menu
+                .child(
+                    button()
+                        .test_id("modal-clear-data")
+                        .w_full()
+                        .h(px(30.0))
+                        .px(px(8.0))
+                        .rounded(px(6.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .hover(|s| s.bg(move || theme().muted))
+                        .active(|s| s.opacity(0.8))
+                        .on_press(move || {
+                            more_open.set(false);
+                            match backend_clear.clear_extension_data(&id_clear) {
+                                Ok(0) => inst_clear.set_info(t_owned("暂无缓存数据").to_string()),
+                                Ok(freed) => {
+                                    data_bytes.set(0);
+                                    inst_clear.set_info(format!(
+                                        "{} ({})",
+                                        t_owned("已清除缓存数据"),
+                                        format_cache_bytes(freed)
+                                    ));
+                                }
+                                Err(err) => inst_clear.set_error(err),
                             }
-                            Err(err) => inst_clear.set_error(err),
-                        }
-                    })
-                    .child(icon(IconName::Database, 14.0, 1.8, move || {
-                        theme().muted_foreground
-                    }))
-                    .child(
-                        text(|| t_owned("清除缓存数据"))
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(px(12.5))
-                            .text_color(text_primary)
-                            .number_of_lines(1),
-                    )
-                    .child(when(
-                        move || data_bytes.get() > 0,
-                        move || {
-                            view()
-                                .px(px(6.0))
-                                .h(px(18.0))
-                                .rounded_full()
-                                .items_center()
-                                .justify_center()
-                                .bg(AdaptiveColor::new(
-                                    rgb(0x000000).opacity(0.06),
-                                    rgb(0xFFFFFF).opacity(0.10),
-                                ))
-                                .child(
-                                    text(move || {
-                                        SharedString::from(format_cache_bytes(data_bytes.get()))
-                                    })
-                                    .text_size(px(10.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(text_muted),
-                                )
-                        },
-                    )),
-            );
+                        })
+                        .child(icon(IconName::Database, 14.0, 1.8, move || {
+                            theme().muted_foreground
+                        }))
+                        .child(
+                            text(|| t_owned("清除缓存数据"))
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(12.5))
+                                .text_color(text_primary)
+                                .number_of_lines(1),
+                        )
+                        .child(when(
+                            move || data_bytes.get() > 0,
+                            move || {
+                                view()
+                                    .px(px(6.0))
+                                    .h(px(18.0))
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(AdaptiveColor::new(
+                                        rgb(0x000000).opacity(0.06),
+                                        rgb(0xFFFFFF).opacity(0.10),
+                                    ))
+                                    .child(
+                                        text(move || {
+                                            SharedString::from(format_cache_bytes(data_bytes.get()))
+                                        })
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_muted),
+                                    )
+                            },
+                        )),
+                )
+                .child(
+                    button()
+                        .test_id("modal-clear-local-data")
+                        .w_full()
+                        .h(px(30.0))
+                        .px(px(8.0))
+                        .rounded(px(6.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .hover(|s| s.bg(move || theme().muted))
+                        .active(|s| s.opacity(0.8))
+                        .on_press(move || {
+                            more_open.set(false);
+                            let cur =
+                                backend_local_check.extension_local_data_bytes(&id_clear_local);
+                            local_bytes.set(cur);
+                            if cur == 0 {
+                                inst_clear_local.set_info(t_owned("暂无本地数据").to_string());
+                            } else {
+                                confirm_clear_local.set(Some((
+                                    id_clear_local.clone(),
+                                    name_clear_local.clone(),
+                                    cur,
+                                )));
+                            }
+                        })
+                        .child(icon(IconName::Trash, 14.0, 1.8, move || {
+                            theme().muted_foreground
+                        }))
+                        .child(
+                            text(|| t_owned("清除本地数据"))
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(12.5))
+                                .text_color(text_primary)
+                                .number_of_lines(1),
+                        )
+                        .child(when(
+                            move || local_bytes.get() > 0,
+                            move || {
+                                view()
+                                    .px(px(6.0))
+                                    .h(px(18.0))
+                                    .rounded_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(AdaptiveColor::new(
+                                        rgb(0x000000).opacity(0.06),
+                                        rgb(0xFFFFFF).opacity(0.10),
+                                    ))
+                                    .child(
+                                        text(move || {
+                                            SharedString::from(format_cache_bytes(
+                                                local_bytes.get(),
+                                            ))
+                                        })
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_muted),
+                                    )
+                            },
+                        )),
+                );
         }
     }
 
@@ -806,8 +1313,10 @@ fn render_more_menu_popover(
         .open(move || Some(more_open.get()))
         .on_open_change(move |ev: &PopoverEvent| {
             if let PopoverEvent::OpenChange(next, _) = ev {
-                if *next && let Some((sig, b, id)) = refresh_data_on_open.as_ref() {
-                    sig.set(b.extension_data_bytes(id));
+                if *next && let Some((cache_sig, local_sig, b, id)) = refresh_data_on_open.as_ref()
+                {
+                    cache_sig.set(b.extension_data_bytes(id));
+                    local_sig.set(b.extension_local_data_bytes(id));
                 }
                 more_open.set(*next);
             }
@@ -846,9 +1355,9 @@ fn render_app_filter_card(
 ) -> View {
     view()
         .test_id("ext-app-filter-view")
-        .w(px(560.0))
-        .max_w(relative(0.92))
-        .max_h(relative(0.90))
+        .w(px(600.0))
+        .max_w(relative(0.94))
+        .max_h(relative(0.92))
         .rounded(px(12.0))
         .border_1()
         .border_color(AdaptiveColor::new(
@@ -911,7 +1420,7 @@ fn render_app_filter_card(
         )
         .child(
             scroll()
-                .max_h(move || px((window().height.0 - 110.0).clamp(320.0, 560.0)))
+                .max_h(move || px((window().height.0 - 96.0).clamp(360.0, 640.0)))
                 .child(
                 view()
                     .p_4()
@@ -949,13 +1458,13 @@ fn render_custom_settings_ui(
     active_custom_session: ActiveCustomSession,
     close_modal_cb: Rc<dyn Fn()>,
 ) -> View {
-    use crate::backend::CardStreamEvent;
-    use crate::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
-    use mioclip_exec::ui::{CardNode, NodeCommon, ResultCardDoc, WindowId};
+    use crate::backend::UiStreamEvent;
+    use crate::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{NodeCommon, UiDoc, UiNode, WindowId};
 
     let session_id = next_settings_session_id();
-    let loading_doc = ResultCardDoc {
-        blocks: vec![CardNode::Text {
+    let loading_doc = UiDoc {
+        blocks: vec![UiNode::Text {
             common: NodeCommon::default(),
             text: "正在加载自定义设置界面…".to_owned(),
             tone: Some("muted".to_owned()),
@@ -965,7 +1474,7 @@ fn render_custom_settings_ui(
         }],
         ..Default::default()
     };
-    let session = CardSessionHandle::new(WindowId(session_id), loading_doc);
+    let session = UiSessionHandle::new(WindowId(session_id), loading_doc);
     clear_custom_session(&active_custom_session, &backend);
     *active_custom_session.borrow_mut() = Some((session_id, session.clone()));
 
@@ -985,15 +1494,15 @@ fn render_custom_settings_ui(
                         break;
                     }
                     match ev {
-                        CardStreamEvent::Envelope(env) => {
+                        UiStreamEvent::Envelope(env) => {
                             sess_init.apply_envelope(*env);
                         }
-                        CardStreamEvent::Error(msg) => {
+                        UiStreamEvent::Error(msg) => {
                             if !msg.is_empty() {
                                 let _ = option_error.try_set(Some(msg));
                             }
                         }
-                        CardStreamEvent::Done => break,
+                        UiStreamEvent::Done => break,
                     }
                 }
             });
@@ -1009,7 +1518,7 @@ fn render_custom_settings_ui(
     let sess_ev = session.clone();
     let ext_id_ev = ext_id;
 
-    let cbs = CardCallbacks {
+    let cbs = UiCallbacks {
         on_copy: Rc::new(move |txt| {
             let _ = b_copy.copy_text(&txt);
         }),
@@ -1043,15 +1552,15 @@ fn render_custom_settings_ui(
                             break;
                         }
                         match stream_ev {
-                            CardStreamEvent::Envelope(env) => {
+                            UiStreamEvent::Envelope(env) => {
                                 sess_d.apply_envelope(*env);
                             }
-                            CardStreamEvent::Error(msg) => {
+                            UiStreamEvent::Error(msg) => {
                                 if !msg.is_empty() {
                                     let _ = option_error.try_set(Some(msg));
                                 }
                             }
-                            CardStreamEvent::Done => break,
+                            UiStreamEvent::Done => break,
                         }
                     }
                 });
@@ -1128,7 +1637,7 @@ fn render_custom_settings_ui(
                     ))
             },
         ))
-        .child(render_card_session(
+        .child(render_ui_session(
             session,
             String::new(),
             false,

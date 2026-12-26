@@ -14,8 +14,8 @@ pub(super) struct OverlayEventCtx {
     pub bar_open: Signal<bool>,
     pub bar_state: Signal<ActionBarState>,
     pub result_state: Signal<Option<ResultBubbleState>>,
-    pub active_card_session: crate::ui::ui_engine::CardSessionHandle,
-    pub active_card_bubble_id: Stored<u64>,
+    pub active_card_session: crate::ui::ui_engine::UiSessionHandle,
+    pub active_ui_bubble_id: Stored<u64>,
     pub last_result: Signal<Option<ResultBubbleState>>,
     pub pinned_windows: Stored<Vec<DetachedBubbleEntry>>,
     pub open_path: Signal<Vec<usize>>,
@@ -50,7 +50,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
         bar_state,
         result_state,
         active_card_session,
-        active_card_bubble_id,
+        active_ui_bubble_id,
         last_result,
         pinned_windows,
         open_path,
@@ -154,9 +154,9 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                         let pl = next_st.place;
 
                         ctrl_bar.cancel_exit();
-                        let old_bid = active_card_bubble_id.try_with(std::mem::take).unwrap_or(0);
+                        let old_bid = active_ui_bubble_id.try_with(std::mem::take).unwrap_or(0);
                         if old_bid != 0 {
-                            b_act.cancel_card_stream(old_bid);
+                            b_act.cancel_ui_stream(old_bid);
                         }
                         let _ = result_state.try_set(None);
                         bar_state.set(next_st);
@@ -175,7 +175,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                     }
                     ToolbarEvent::UiEnvelope(env) => {
                         let bubble_id = env.window_id.0;
-                        let cur_id = active_card_bubble_id.try_with(|v| *v).unwrap_or(0);
+                        let cur_id = active_ui_bubble_id.try_with(|v| *v).unwrap_or(0);
                         if cur_id == bubble_id && bubble_id != 0 {
                             active_card_session.apply_envelope((*env).clone());
                         }
@@ -184,7 +184,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                 .try_with(|wins| {
                                     wins.iter()
                                         .find(|e| e.bubble_id == bubble_id)
-                                        .and_then(|e| e.card_session.clone())
+                                        .and_then(|e| e.ui_session.clone())
                                 })
                                 .flatten();
                             if let Some(sess) = target_sess {
@@ -203,7 +203,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                 || res.image_svg.is_some()
                                 || res.image_data_uri.is_some()
                                 || res.image_file_path.is_some()
-                                || res.card.is_some())
+                                || res.ui_doc.is_some())
                         {
                             let _ = last_result.try_set(Some(res.clone()));
                         }
@@ -219,15 +219,15 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                             );
                             return;
                         }
-                        let prev_bid = active_card_bubble_id.try_with(|v| *v).unwrap_or(0);
-                        if let Some(card_doc) = &res.card {
+                        let prev_bid = active_ui_bubble_id.try_with(|v| *v).unwrap_or(0);
+                        if let Some(card_doc) = &res.ui_doc {
                             if prev_bid == res.bubble_id && prev_bid != 0 {
                                 active_card_session.replace_top_doc(card_doc.clone());
                             } else {
                                 if prev_bid != 0 {
-                                    b_act.cancel_card_stream(prev_bid);
+                                    b_act.cancel_ui_stream(prev_bid);
                                 }
-                                let _ = active_card_bubble_id.try_with(|v| *v = res.bubble_id);
+                                let _ = active_ui_bubble_id.try_with(|v| *v = res.bubble_id);
                                 active_card_session.reset_for_window(
                                     mioclip_exec::ui::WindowId(res.bubble_id),
                                     card_doc.clone(),
@@ -235,9 +235,9 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                             }
                         } else {
                             if prev_bid != 0 {
-                                b_act.cancel_card_stream(prev_bid);
+                                b_act.cancel_ui_stream(prev_bid);
                             }
-                            let _ = active_card_bubble_id.try_with(|v| *v = 0);
+                            let _ = active_ui_bubble_id.try_with(|v| *v = 0);
                         }
                         let already_showing_result =
                             result_state.with_untracked(|cur| cur.is_some());
@@ -407,7 +407,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                     let active_sess_ev = active_sess_win.clone();
                                     let active_sess_ov = active_sess_win.clone();
                                     let b_ov_ev_v = b_ov_ev.clone();
-                                    let ov_card_cbs = crate::ui::ui_engine::CardCallbacks {
+                                    let ov_card_cbs = crate::ui::ui_engine::UiCallbacks {
                                         on_copy: Rc::new(move |txt| {
                                             let _ = b_ov_cp.copy_text(&txt);
                                         }),
@@ -429,7 +429,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                                 .map(|r| r.bubble_id)
                                                 .unwrap_or(0);
                                             if bid != 0
-                                                && let Some(ext_id) = b_ov_st.card_extension_id(bid)
+                                                && let Some(ext_id) = b_ov_st.ui_extension_id(bid)
                                             {
                                                 b_ov_st.dismiss();
                                                 close_ov_st();
@@ -441,13 +441,13 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                         }),
                                         on_detach: Rc::new(move || {
                                             if let Some(mut snap) = result_state.get_untracked() {
-                                                snap.card = Some(active_sess_det.top_doc_snapshot());
+                                                snap.ui_doc = Some(active_sess_det.top_doc_snapshot());
                                                 detach_ov(snap, false, false);
                                             }
                                         }),
                                         on_pin: Rc::new(move || {
                                             if let Some(mut snap) = result_state.get_untracked() {
-                                                snap.card = Some(active_sess_pin.top_doc_snapshot());
+                                                snap.ui_doc = Some(active_sess_pin.top_doc_snapshot());
                                                 pin_ov(snap);
                                             }
                                         }),
@@ -468,7 +468,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                                 if bid == 0 {
                                                     return;
                                                 }
-                                                let rx = b_ev_v.dispatch_card_event(
+                                                let rx = b_ev_v.dispatch_ui_event(
                                                     bid,
                                                     vid,
                                                     view_gen,
@@ -479,18 +479,18 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                                 s_rx.owner().run(|| {
                                                     spawn(async move {
                                                         while let Ok(msg) = rx.recv().await {
-                                                            let cur_bid = active_card_bubble_id
+                                                            let cur_bid = active_ui_bubble_id
                                                                 .try_with(|v| *v)
                                                                 .unwrap_or(0);
                                                             if cur_bid != bid {
                                                                 break;
                                                             }
                                                             match msg {
-                                                                crate::backend::CardStreamEvent::Envelope(env) => {
+                                                                crate::backend::UiStreamEvent::Envelope(env) => {
                                                                     s_rx.apply_envelope(*env);
                                                                 }
-                                                                crate::backend::CardStreamEvent::Error(_) => {}
-                                                                crate::backend::CardStreamEvent::Done => break,
+                                                                crate::backend::UiStreamEvent::Error(_) => {}
+                                                                crate::backend::UiStreamEvent::Done => break,
                                                             }
                                                         }
                                                     });

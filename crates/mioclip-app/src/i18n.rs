@@ -57,11 +57,17 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "划词规则" => "Selection rules",
         "划词与长按" => "Selection and long press",
         "工具条动作" => "Toolbar actions",
+        "划词动作条" => "Selection bar",
+        "快捷工具条" => "Tools bar",
         "实时预览工具条样式与顺序。实际弹出的动作随选区内容变化。" => {
             "Preview toolbar style and order. Actions adapt to selection."
         }
+        "预览快捷工具条中的扩展命令。多命令扩展会自动折叠为子菜单。" => {
+            "Preview tools bar commands. Multi-command tools use submenus."
+        }
         "管理扩展" => "Manage",
         "暂无已启用的工具条动作" => "No active toolbar actions",
+        "暂无已启用的扩展命令" => "No enabled extension commands",
         "内置" => "Built-in",
         "本地" => "Local",
         "选择要启用的扩展" => "Choose extensions",
@@ -179,6 +185,9 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "扩展使用排行" => "Extension breakdown",
         "触发来源" => "Triggers",
         "快捷键" => "Shortcut",
+        "工具条快捷键" => "Tools Bar Shortcut",
+        "设置工具条快捷键" => "Set Tools Bar Shortcut",
+        "启用命令" => "Enable command",
         "静默启动" => "Silent startup",
         "启动时检查扩展更新" => "Check extension updates on startup",
         "已在后台就绪" => "Ready in background",
@@ -225,6 +234,22 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "清除缓存数据" => "Clear cache",
         "已清除缓存数据" => "Cache cleared",
         "暂无缓存数据" => "No cached data",
+        "清除本地数据" => "Clear local data",
+        "已清除本地数据" => "Local data cleared",
+        "暂无本地数据" => "No local data",
+        "确认清除本地数据" => "Clear Local Data?",
+        "将永久删除该扩展保存在本机的所有数据与文件（如历史记录、收藏和图片），不会影响云同步数据与密钥。" => {
+            "Permanently removes all machine-local data and files saved by this extension (such as history, favorites, and images). Synced data and secrets are not affected."
+        }
+        "确认清除" => "Clear",
+        "弹窗位置" => "Popup Position",
+        "跟随默认" => "Default",
+        "跟随鼠标" => "Near Cursor",
+        "记住位置" => "Remember",
+        "按屏幕记住" => "Per Screen",
+        "默认: 跟随鼠标" => "Default: Near Cursor",
+        "默认: 记住位置" => "Default: Remember",
+        "默认: 按屏幕记住" => "Default: Per Screen",
         "复制源码" => "Copy source",
         "复制为 Snippet" => "Copy as Snippet",
         "撤销排序" => "Undo layout",
@@ -452,6 +477,9 @@ fn translate_en(key: &str) -> Option<&'static str> {
             "Allow MioClip in System Settings to detect text selections. Takes effect automatically once enabled."
         }
         "前往授权" => "Open Settings",
+        "独立快捷键" => "Standalone shortcut",
+        "打开面板" => "Open panel",
+        "权限：剪贴板监听" => "Permission: Clipboard monitor",
         _ => return None,
     })
 }

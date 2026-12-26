@@ -36,9 +36,9 @@ use nsh_testing::{Headless, windowed_root, windowed_root_with};
 
 #[test]
 fn result_card_input_types_max_length_shared_actions_and_debounce() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::{CardEventPayload, ResultCardDoc};
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::{UiDoc, UiEventPayload};
     use nsh_core::prelude::*;
 
     let raw_doc = serde_json::json!({
@@ -91,12 +91,12 @@ fn result_card_input_types_max_length_shared_actions_and_debounce() -> Result<()
             }
         ]
     });
-    let doc = serde_json::from_value::<ResultCardDoc>(raw_doc)
+    let doc = serde_json::from_value::<UiDoc>(raw_doc)
         .unwrap()
         .sanitize()
         .expect("sanitize input card");
     let copied = Arc::new(Mutex::new(Vec::<String>::new()));
-    let events = Arc::new(Mutex::new(Vec::<CardEventPayload>::new()));
+    let events = Arc::new(Mutex::new(Vec::<UiEventPayload>::new()));
     let copied_cb = Arc::clone(&copied);
     let events_cb = Arc::clone(&events);
 
@@ -119,12 +119,12 @@ fn result_card_input_types_max_length_shared_actions_and_debounce() -> Result<()
             image_size: None,
             bubble_id: 99,
             window: Default::default(),
-            card: Some(doc.clone()),
+            ui_doc: Some(doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         let cp = Arc::clone(&copied_cb);
         let ev = Arc::clone(&events_cb);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_copy: Rc::new(move |t| cp.lock().unwrap().push(t)),
             on_paste: Rc::new(|_| {}),
             on_speak: Rc::new(|_, _| {}),
@@ -137,7 +137,7 @@ fn result_card_input_types_max_length_shared_actions_and_debounce() -> Result<()
             .p(px(16.0))
             .w(px(640.0))
             .h(px(480.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
                 Some(cbs),
@@ -215,10 +215,10 @@ fn result_card_input_types_max_length_shared_actions_and_debounce() -> Result<()
 
 #[test]
 fn audit_result_bubble_layout_overflow_and_light_dark_contrast() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
     use mioclip_app::ui::theme::apply_appearance;
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::ResultCardDoc;
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::UiDoc;
     use nsh_core::prelude::*;
 
     fn rgba_luminance(rgba: u32) -> f32 {
@@ -340,7 +340,7 @@ fn audit_result_bubble_layout_overflow_and_light_dark_contrast() -> Result<(), S
             }
         ]
     });
-    let doc = serde_json::from_value::<ResultCardDoc>(raw_doc)
+    let doc = serde_json::from_value::<UiDoc>(raw_doc)
         .unwrap()
         .sanitize()
         .expect("sanitize audit card");
@@ -368,10 +368,10 @@ fn audit_result_bubble_layout_overflow_and_light_dark_contrast() -> Result<(), S
                 image_size: None,
                 bubble_id: 101,
                 window: Default::default(),
-                card: Some(doc_mode.clone()),
+                ui_doc: Some(doc_mode.clone()),
                 work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
             };
-            let cbs = CardCallbacks {
+            let cbs = UiCallbacks {
                 on_copy: Rc::new(|_| {}),
                 on_paste: Rc::new(|_| {}),
                 on_speak: Rc::new(|_, _| {}),
@@ -383,7 +383,7 @@ fn audit_result_bubble_layout_overflow_and_light_dark_contrast() -> Result<(), S
                 .p(px(16.0))
                 .w(px(640.0))
                 .h(px(640.0))
-                .child(result_bubble_with_card(
+                .child(result_bubble_with_ui(
                     state,
                     Some(doc_sig),
                     Some(cbs),
@@ -600,7 +600,7 @@ fn audit_result_bubble_layout_overflow_and_light_dark_contrast() -> Result<(), S
                     show_pin: Some(true),
                     ..Default::default()
                 },
-                card: None,
+                ui_doc: None,
                 work_area: Some(wa),
             };
             view()
@@ -698,20 +698,20 @@ fn audit_result_bubble_layout_overflow_and_light_dark_contrast() -> Result<(), S
 fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), String> {
     use std::time::Instant;
 
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_card};
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::card::{CardNodePatch, ResultCardDoc};
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, result_bubble_with_ui};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::ui::{UiDoc, UiNodePatch};
     use nsh_core::prelude::*;
 
     // 1. Fault tolerance: empty blocks, empty select options, malicious SVG, unknown action/style.
-    let bad_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let bad_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "title": "Fault Test",
         "blocks": []
     }))
     .unwrap()
     .sanitize()
     .expect("sanitize empty blocks");
-    let anomaly_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let anomaly_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "title": "Anomaly Test",
         "blocks": [
             { "type": "select", "id": "empty_sel", "value": "", "options": [], "style": "missing_style" },
@@ -749,10 +749,10 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
                 image_size: None,
                 bubble_id: 300,
                 window: Default::default(),
-                card: Some(d.clone()),
+                ui_doc: Some(d.clone()),
                 work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
             };
-            let cbs = CardCallbacks {
+            let cbs = UiCallbacks {
                 on_copy: Rc::new(|_| {}),
                 on_paste: Rc::new(|_| {}),
                 on_speak: Rc::new(|_, _| {}),
@@ -764,7 +764,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
                 .p(px(16.0))
                 .w(px(520.0))
                 .h(px(400.0))
-                .child(result_bubble_with_card(
+                .child(result_bubble_with_ui(
                     state,
                     Some(doc_sig),
                     Some(cbs),
@@ -792,7 +792,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
     println!("AUDIT_ANOMALIES ok");
 
     // 2. Live patchUI isolation: header Input text + focus + collapsed sibling Card preserved.
-    let iso_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let iso_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "title": "Isolation",
         "width": 440,
         "maxHeight": 460,
@@ -825,12 +825,12 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
     .sanitize()
     .expect("sanitize isolation doc");
 
-    let patch_tx: Arc<Mutex<Option<async_channel::Sender<CardNodePatch>>>> =
+    let patch_tx: Arc<Mutex<Option<async_channel::Sender<UiNodePatch>>>> =
         Arc::new(Mutex::new(None));
     let patch_tx_setup = Arc::clone(&patch_tx);
     let iso_fid = register_test_fixture(move || {
         let doc_sig = signal(iso_doc.clone());
-        let (tx, rx) = async_channel::unbounded::<CardNodePatch>();
+        let (tx, rx) = async_channel::unbounded::<UiNodePatch>();
         *patch_tx_setup.lock().unwrap() = Some(tx);
         spawn(async move {
             while let Ok(patch) = rx.recv().await {
@@ -856,10 +856,10 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
             image_size: None,
             bubble_id: 301,
             window: Default::default(),
-            card: Some(iso_doc.clone()),
+            ui_doc: Some(iso_doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_copy: Rc::new(|_| {}),
             on_paste: Rc::new(|_| {}),
             on_speak: Rc::new(|_, _| {}),
@@ -871,7 +871,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
             .p(px(16.0))
             .w(px(560.0))
             .h(px(520.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
                 Some(cbs),
@@ -892,7 +892,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
     app.press("id:card-section-toggle-b0")?;
     app.wait_for_gone("text:/B0 内容/", Duration::from_secs(1))?;
 
-    let b1_patch: CardNodePatch = serde_json::from_value(serde_json::json!({
+    let b1_patch: UiNodePatch = serde_json::from_value(serde_json::json!({
         "status": "ok",
         "children": [{ "type": "text", "text": "B1 已更新" }]
     }))
@@ -922,7 +922,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
         .into_iter()
         .find(|n| n.test_id.as_deref() == Some("card-input-q"))
         .map(|n| n.id);
-    let b1_patch_2: CardNodePatch = serde_json::from_value(serde_json::json!({
+    let b1_patch_2: UiNodePatch = serde_json::from_value(serde_json::json!({
         "status": "ok",
         "children": [{ "type": "text", "text": "B1 第二次更新" }]
     }))
@@ -984,7 +984,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
             })
         })
         .collect();
-    let heavy_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let heavy_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "title": "Perf Bench",
         "width": 460,
         "maxHeight": 600,
@@ -1003,13 +1003,13 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
     .sanitize()
     .expect("sanitize heavy doc");
 
-    let perf_tx: Arc<Mutex<Option<async_channel::Sender<CardNodePatch>>>> =
+    let perf_tx: Arc<Mutex<Option<async_channel::Sender<UiNodePatch>>>> =
         Arc::new(Mutex::new(None));
     let perf_tx_setup = Arc::clone(&perf_tx);
     let t_mount = Instant::now();
     let perf_fid = register_test_fixture(move || {
         let doc_sig = signal(heavy_doc.clone());
-        let (tx, rx) = async_channel::unbounded::<CardNodePatch>();
+        let (tx, rx) = async_channel::unbounded::<UiNodePatch>();
         *perf_tx_setup.lock().unwrap() = Some(tx);
         spawn(async move {
             while let Ok(patch) = rx.recv().await {
@@ -1035,10 +1035,10 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
             image_size: None,
             bubble_id: 302,
             window: Default::default(),
-            card: Some(heavy_doc.clone()),
+            ui_doc: Some(heavy_doc.clone()),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_copy: Rc::new(|_| {}),
             on_paste: Rc::new(|_| {}),
             on_speak: Rc::new(|_, _| {}),
@@ -1050,7 +1050,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
             .p(px(16.0))
             .w(px(640.0))
             .h(px(680.0))
-            .child(result_bubble_with_card(
+            .child(result_bubble_with_ui(
                 state,
                 Some(doc_sig),
                 Some(cbs),
@@ -1073,7 +1073,7 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
     let t_patch = Instant::now();
     let tx = perf_tx.lock().unwrap().clone().unwrap();
     for step in 1..=30u32 {
-        let patch: CardNodePatch = serde_json::from_value(serde_json::json!({
+        let patch: UiNodePatch = serde_json::from_value(serde_json::json!({
             "status": if step == 30 { "ok" } else { "loading" },
             "children": [
                 { "type": "markdown", "text": format!("### Result 3 (step {step})\n- Streaming token **#{step}**") }
@@ -1099,10 +1099,10 @@ fn audit_result_card_anomalies_focus_preservation_and_perf() -> Result<(), Strin
 #[test]
 fn result_bubble_window_opts_hide_copy_pin_but_always_keep_close() -> Result<(), String> {
     use mioclip_app::ui::action_bar::{
-        BarPlace, ResultBubbleState, result_bubble, result_bubble_with_card,
+        BarPlace, ResultBubbleState, result_bubble, result_bubble_with_ui,
     };
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::{BubbleWindowOpts, card::ResultCardDoc};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::{BubbleWindowOpts, ui::UiDoc};
     use nsh_core::prelude::*;
 
     let hide_opts = BubbleWindowOpts {
@@ -1132,10 +1132,10 @@ fn result_bubble_window_opts_hide_copy_pin_but_always_keep_close() -> Result<(),
             image_size: None,
             bubble_id: 401,
             window: hide_opts,
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
-        let card_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+        let card_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
             "title": "Hidden Controls",
             "window": {
                 "showCopy": false,
@@ -1163,7 +1163,7 @@ fn result_bubble_window_opts_hide_copy_pin_but_always_keep_close() -> Result<(),
             image_size: None,
             bubble_id: 402,
             window: card_doc.window.clone(),
-            card: Some(card_doc),
+            ui_doc: Some(card_doc),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         let c1 = Arc::clone(&closed_txt);
@@ -1184,7 +1184,7 @@ fn result_bubble_window_opts_hide_copy_pin_but_always_keep_close() -> Result<(),
             image_size: None,
             bubble_id: 403,
             window: BubbleWindowOpts::default(),
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         view()
@@ -1210,10 +1210,10 @@ fn result_bubble_window_opts_hide_copy_pin_but_always_keep_close() -> Result<(),
                 },
                 None,
             )))
-            .child(view().test_id("card-wrap").child(result_bubble_with_card(
+            .child(view().test_id("card-wrap").child(result_bubble_with_ui(
                 card_state,
                 Some(doc_sig),
-                Some(CardCallbacks::default()),
+                Some(UiCallbacks::default()),
                 |_| {},
                 |_| {},
                 |_| {},
@@ -1254,10 +1254,10 @@ fn result_bubble_window_opts_hide_copy_pin_but_always_keep_close() -> Result<(),
 #[test]
 fn detached_bubble_toggles_always_on_top_and_card_window_actions() -> Result<(), String> {
     use mioclip_app::ui::action_bar::{
-        BarPlace, ResultBubbleState, pinned_card_bubble, pinned_result_bubble,
+        BarPlace, ResultBubbleState, pinned_result_bubble, pinned_ui_bubble,
     };
-    use mioclip_app::ui::ui_engine::CardCallbacks;
-    use mioclip_exec::{BubbleWindowOpts, card::ResultCardDoc};
+    use mioclip_app::ui::ui_engine::UiCallbacks;
+    use mioclip_exec::{BubbleWindowOpts, ui::UiDoc};
     use nsh_core::prelude::*;
 
     let counts = Arc::new(Mutex::new((0usize, 0usize, 0usize, 0usize))); // (detach, pin, close, win_close)
@@ -1289,13 +1289,13 @@ fn detached_bubble_toggles_always_on_top_and_card_window_actions() -> Result<(),
                 close_on_blur: Some(false),
                 ..Default::default()
             },
-            card: None,
+            ui_doc: None,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
 
         let fb_card = signal(None::<SharedString>);
         let top_card = signal(false);
-        let card_doc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+        let card_doc = serde_json::from_value::<UiDoc>(serde_json::json!({
             "title": "Actions",
             "window": { "closeOnBlur": false },
             "blocks": [{
@@ -1328,14 +1328,14 @@ fn detached_bubble_toggles_always_on_top_and_card_window_actions() -> Result<(),
             image_size: None,
             bubble_id: 502,
             window: card_doc.window.clone(),
-            card: Some(card_doc),
+            ui_doc: Some(card_doc),
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         };
         let cd = Arc::clone(&c_detach);
         let cp = Arc::clone(&c_pin);
         let cc = Arc::clone(&c_close);
         let cwc = Arc::clone(&c_win_close);
-        let card_cbs = CardCallbacks {
+        let card_cbs = UiCallbacks {
             on_detach: Rc::new(move || cd.lock().unwrap().0 += 1),
             on_pin: Rc::new(move || cp.lock().unwrap().1 += 1),
             on_close: Rc::new(move || cc.lock().unwrap().2 += 1),
@@ -1358,7 +1358,7 @@ fn detached_bubble_toggles_always_on_top_and_card_window_actions() -> Result<(),
                 |_| {},
                 move || cwc.lock().unwrap().3 += 1,
             )))
-            .child(view().test_id("card-det").child(pinned_card_bubble(
+            .child(view().test_id("card-det").child(pinned_ui_bubble(
                 card_state,
                 fb_card,
                 top_card,

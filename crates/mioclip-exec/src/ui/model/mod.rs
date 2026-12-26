@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use crate::ui::ops::{BatchMode, CardNodePatch, NodePropsPatch, PatchField, UiOp, UiUpdate};
+use crate::ui::ops::{BatchMode, NodePropsPatch, PatchField, UiNodePatch, UiOp, UiUpdate};
 use crate::ui::sanitize::{
     MAX_BATCH_OPS, MAX_DEPTH, MAX_NODES, MAX_STATE_BYTES, MAX_TEXT_CHARS, MAX_VIEW_TEXT_BYTES,
     clamp_text, json_byte_size, resolve_image_into_fields, sanitize_action_map,
@@ -16,8 +16,7 @@ use crate::ui::sanitize::{
     sanitize_select_options, sanitize_style_ref,
 };
 use crate::ui::schema::{
-    BubbleWindowOpts, CardActionRef, CardActionSpec, CardNode, CardTabItem, NodeStyle,
-    ResultCardDoc, ToastSpec,
+    BubbleWindowOpts, NodeStyle, ToastSpec, UiActionRef, UiActionSpec, UiDoc, UiNode, UiTabItem,
 };
 
 /// Stable internal node identity decoupled from user-facing business `id`s.
@@ -47,12 +46,12 @@ pub struct ViewMeta {
     pub frameless: bool,
     pub window: BubbleWindowOpts,
     pub styles: HashMap<String, NodeStyle>,
-    pub actions: HashMap<String, CardActionSpec>,
-    pub shortcuts: HashMap<String, CardActionRef>,
+    pub actions: HashMap<String, UiActionSpec>,
+    pub shortcuts: HashMap<String, UiActionRef>,
 }
 
 impl ViewMeta {
-    pub fn from_doc(doc: &ResultCardDoc) -> Self {
+    pub fn from_doc(doc: &UiDoc) -> Self {
         Self {
             title: doc.title.clone(),
             icon: doc.icon.clone(),
@@ -68,10 +67,10 @@ impl ViewMeta {
         }
     }
 
-    pub fn resolve_action<'a>(&'a self, r: &'a CardActionRef) -> Option<&'a CardActionSpec> {
+    pub fn resolve_action<'a>(&'a self, r: &'a UiActionRef) -> Option<&'a UiActionSpec> {
         match r {
-            CardActionRef::Inline(spec) => Some(spec),
-            CardActionRef::Named(name) => self.actions.get(name),
+            UiActionRef::Inline(spec) => Some(spec),
+            UiActionRef::Named(name) => self.actions.get(name),
         }
     }
 }
@@ -108,9 +107,9 @@ pub enum UiModelEffect {
         key: NodeKey,
         to: String,
     },
-    PushView(Box<ResultCardDoc>),
+    PushView(Box<UiDoc>),
     PopView,
-    PopAndReplace(Box<ResultCardDoc>),
+    PopAndReplace(Box<UiDoc>),
     Close,
 }
 
@@ -159,7 +158,7 @@ impl ApplyResult {
 #[derive(Debug, Clone)]
 pub struct UiModel {
     next_key: u64,
-    pub nodes: HashMap<NodeKey, CardNode>,
+    pub nodes: HashMap<NodeKey, UiNode>,
     pub children: HashMap<NodeKey, Vec<NodeKey>>,
     pub tab_children: HashMap<(NodeKey, usize), Vec<NodeKey>>,
     pub root_header: Option<NodeKey>,
@@ -206,9 +205,9 @@ impl Default for UiModel {
 }
 
 impl UiModel {
-    /// Builds a `UiModel` from a `ResultCardDoc` starting at `start_key` so
+    /// Builds a `UiModel` from a `UiDoc` starting at `start_key` so
     /// replacing a document never collides with previously mounted `NodeKey`s.
-    pub fn from_doc_with_start_key(doc: ResultCardDoc, start_key: u64) -> Result<Self, UiTxError> {
+    pub fn from_doc_with_start_key(doc: UiDoc, start_key: u64) -> Result<Self, UiTxError> {
         let doc = doc.sanitize().map_err(UiTxError::BudgetExceeded)?;
         let mut model = Self {
             next_key: start_key.max(1),
@@ -232,9 +231,9 @@ impl UiModel {
         Ok(model)
     }
 
-    /// Builds a `UiModel` from a `ResultCardDoc`, sanitizing and honoring V1
+    /// Builds a `UiModel` from a `UiDoc`, sanitizing and honoring V1
     /// duplicate-ID tolerance (warn + preserve first registration).
-    pub fn from_doc(doc: ResultCardDoc) -> Result<Self, UiTxError> {
+    pub fn from_doc(doc: UiDoc) -> Result<Self, UiTxError> {
         Self::from_doc_with_start_key(doc, 1)
     }
 
@@ -280,7 +279,7 @@ impl UiModel {
     /// populates `parent_of`, default `FormState`, and default `InteractionState`.
     pub(super) fn attach_subtree(
         &mut self,
-        mut node: CardNode,
+        mut node: UiNode,
         parent: ParentSlot,
         depth: usize,
         strict_dup_ids: bool,
@@ -298,17 +297,17 @@ impl UiModel {
         }
 
         // Sanitize just this shell node (children will be sanitized recursively via attach_subtree).
-        let mut owned_children: Vec<CardNode> = Vec::new();
-        let mut owned_tab_children: Vec<Vec<CardNode>> = Vec::new();
+        let mut owned_children: Vec<UiNode> = Vec::new();
+        let mut owned_tab_children: Vec<Vec<UiNode>> = Vec::new();
         match &mut node {
-            CardNode::Row { children, .. }
-            | CardNode::Col { children, .. }
-            | CardNode::Canvas { children, .. }
-            | CardNode::Scroll { children, .. }
-            | CardNode::Group { children, .. } => {
+            UiNode::Row { children, .. }
+            | UiNode::Col { children, .. }
+            | UiNode::Canvas { children, .. }
+            | UiNode::Scroll { children, .. }
+            | UiNode::Group { children, .. } => {
                 owned_children = std::mem::take(children);
             }
-            CardNode::Tabs { tabs, .. } => {
+            UiNode::Tabs { tabs, .. } => {
                 owned_tab_children = tabs
                     .iter_mut()
                     .map(|t| std::mem::take(&mut t.children))
@@ -345,14 +344,14 @@ impl UiModel {
 
         // Register default FormState and InteractionState.
         match &node {
-            CardNode::Input { common, value, .. } | CardNode::Select { common, value, .. } => {
+            UiNode::Input { common, value, .. } | UiNode::Select { common, value, .. } => {
                 if let Some(id) = common.id.as_deref().filter(|s| !s.is_empty()) {
                     self.form_values
                         .insert(id.to_owned(), Value::String(value.clone()));
                     res.form_dirty = true;
                 }
             }
-            CardNode::Toggle {
+            UiNode::Toggle {
                 common, checked, ..
             } => {
                 if let Some(id) = common.id.as_deref().filter(|s| !s.is_empty()) {
@@ -361,10 +360,10 @@ impl UiModel {
                     res.form_dirty = true;
                 }
             }
-            CardNode::Group { collapsed, .. } => {
+            UiNode::Group { collapsed, .. } => {
                 self.collapsed.insert(key, *collapsed);
             }
-            CardNode::Tabs {
+            UiNode::Tabs {
                 common,
                 value,
                 tabs,
@@ -381,10 +380,10 @@ impl UiModel {
                     res.form_dirty = true;
                 }
             }
-            CardNode::Scroll {
+            UiNode::Scroll {
                 keyboard_nav: true, ..
             }
-            | CardNode::Col {
+            | UiNode::Col {
                 keyboard_nav: true, ..
             } => {
                 self.active_list_key.insert(key, None);
@@ -394,7 +393,7 @@ impl UiModel {
 
         // Register tab IDs sharing the view-wide ID namespace before attaching tab children.
         let tab_ids: Vec<(usize, String)> = match &node {
-            CardNode::Tabs { tabs, .. } => tabs
+            UiNode::Tabs { tabs, .. } => tabs
                 .iter()
                 .enumerate()
                 .filter(|(_, t)| !t.id.is_empty())
@@ -415,11 +414,11 @@ impl UiModel {
 
         let is_container = matches!(
             node,
-            CardNode::Row { .. }
-                | CardNode::Col { .. }
-                | CardNode::Canvas { .. }
-                | CardNode::Scroll { .. }
-                | CardNode::Group { .. }
+            UiNode::Row { .. }
+                | UiNode::Col { .. }
+                | UiNode::Canvas { .. }
+                | UiNode::Scroll { .. }
+                | UiNode::Group { .. }
         );
         self.nodes.insert(key, node);
         res.attached_keys.push(key);
@@ -499,9 +498,9 @@ impl UiModel {
                 self.id_to_key.remove(id);
             }
             match &node {
-                CardNode::Input { common, .. }
-                | CardNode::Select { common, .. }
-                | CardNode::Toggle { common, .. } => {
+                UiNode::Input { common, .. }
+                | UiNode::Select { common, .. }
+                | UiNode::Toggle { common, .. } => {
                     if let Some(id) = common.id.as_deref()
                         && !self.id_to_key.contains_key(id)
                     {
@@ -509,7 +508,7 @@ impl UiModel {
                         res.form_dirty = true;
                     }
                 }
-                CardNode::Tabs { common, tabs, .. } => {
+                UiNode::Tabs { common, tabs, .. } => {
                     if let Some(id) = common.id.as_deref()
                         && !self.id_to_key.contains_key(id)
                     {
@@ -534,14 +533,14 @@ impl UiModel {
         res.external_value_keys.insert(key);
     }
 
-    pub(super) fn is_container_node(node: &CardNode) -> bool {
+    pub(super) fn is_container_node(node: &UiNode) -> bool {
         matches!(
             node,
-            CardNode::Row { .. }
-                | CardNode::Col { .. }
-                | CardNode::Canvas { .. }
-                | CardNode::Scroll { .. }
-                | CardNode::Group { .. }
+            UiNode::Row { .. }
+                | UiNode::Col { .. }
+                | UiNode::Canvas { .. }
+                | UiNode::Scroll { .. }
+                | UiNode::Group { .. }
         )
     }
 

@@ -5,8 +5,8 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use mioclip_exec::ui::{
-    ApplyResult, CardActionSpec, CardNode, ConfirmSpec, EnvelopeOutcome, NodeKey, ResultCardDoc,
-    ToastSpec, UiEnvelope, UiModel, UiModelEffect, UiSession, ViewId, ViewMeta, WindowId,
+    ApplyResult, ConfirmSpec, EnvelopeOutcome, NodeKey, ToastSpec, UiActionSpec, UiDoc, UiEnvelope,
+    UiModel, UiModelEffect, UiNode, UiSession, ViewId, ViewMeta, WindowId,
 };
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -41,7 +41,7 @@ impl PartialEq for PendingConfirm {
 /// Per-view NSH signal table backing keyed `each()` rendering without rebuilding
 /// unchanged sibling native views.
 pub(crate) struct ViewRenderSignals {
-    pub node_sigs: HashMap<NodeKey, Signal<CardNode>>,
+    pub node_sigs: HashMap<NodeKey, Signal<UiNode>>,
     pub children_sigs: HashMap<NodeKey, Signal<Vec<NodeKey>>>,
     pub tab_children_sigs: HashMap<(NodeKey, usize), Signal<Vec<NodeKey>>>,
     pub root_header_sig: Signal<Option<NodeKey>>,
@@ -89,7 +89,7 @@ impl ViewRenderSignals {
         s
     }
 
-    pub fn ensure_node_signals(&mut self, k: NodeKey, node: &CardNode, model: &UiModel) {
+    pub fn ensure_node_signals(&mut self, k: NodeKey, node: &UiNode, model: &UiModel) {
         self.node_sigs
             .entry(k)
             .or_insert_with(|| signal(node.clone()));
@@ -98,9 +98,9 @@ impl ViewRenderSignals {
                 .entry(k)
                 .or_insert_with(|| signal(ch.clone()));
         }
-        if matches!(node, CardNode::Tabs { tabs, .. } if !tabs.is_empty()) {
+        if matches!(node, UiNode::Tabs { tabs, .. } if !tabs.is_empty()) {
             let tab_len = match node {
-                CardNode::Tabs { tabs, .. } => tabs.len(),
+                UiNode::Tabs { tabs, .. } => tabs.len(),
                 _ => 0,
             };
             for idx in 0..tab_len {
@@ -118,16 +118,16 @@ impl ViewRenderSignals {
                 .entry(k)
                 .or_insert_with(|| signal(active));
         }
-        if let CardNode::Group { collapsed, .. } = node {
+        if let UiNode::Group { collapsed, .. } = node {
             let val = model.collapsed.get(&k).copied().unwrap_or(*collapsed);
             self.collapsed_sigs.entry(k).or_insert_with(|| signal(val));
         }
         if matches!(
             node,
-            CardNode::Scroll {
+            UiNode::Scroll {
                 keyboard_nav: true,
                 ..
-            } | CardNode::Col {
+            } | UiNode::Col {
                 keyboard_nav: true,
                 ..
             }
@@ -139,17 +139,17 @@ impl ViewRenderSignals {
         }
         if matches!(
             node,
-            CardNode::Input { .. }
-                | CardNode::Select { .. }
-                | CardNode::Toggle { .. }
-                | CardNode::Tabs { .. }
+            UiNode::Input { .. }
+                | UiNode::Select { .. }
+                | UiNode::Toggle { .. }
+                | UiNode::Tabs { .. }
         ) {
             let rev = model.external_value_revs.get(&k).copied().unwrap_or(0);
             self.ext_value_rev_sigs
                 .entry(k)
                 .or_insert_with(|| signal(rev));
         }
-        if matches!(node, CardNode::Scroll { .. }) {
+        if matches!(node, UiNode::Scroll { .. }) {
             self.scroll_at_bottom.entry(k).or_insert(true);
         }
     }
@@ -189,7 +189,7 @@ struct SessionInner {
 
 /// Cheaply cloneable reactive handle owning a window's `UiSession` and per-view NSH signals.
 #[derive(Clone)]
-pub struct CardSessionHandle {
+pub struct UiSessionHandle {
     inner: Rc<RefCell<SessionInner>>,
     pub stack_view_ids_sig: Signal<Vec<(u64, ViewId)>>,
     pub top_view_id_sig: Signal<ViewId>,
@@ -199,17 +199,17 @@ pub struct CardSessionHandle {
     pub(crate) confirm_sig: Signal<Option<PendingConfirm>>,
 }
 
-impl PartialEq for CardSessionHandle {
+impl PartialEq for UiSessionHandle {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.inner, &other.inner)
     }
 }
 
-impl CardSessionHandle {
-    pub fn new(window_id: WindowId, initial_doc: ResultCardDoc) -> Self {
+impl UiSessionHandle {
+    pub fn new(window_id: WindowId, initial_doc: UiDoc) -> Self {
         let owner = Owner::current();
         let session = UiSession::new(window_id, initial_doc)
-            .unwrap_or_else(|_| UiSession::new(window_id, ResultCardDoc::default()).unwrap());
+            .unwrap_or_else(|_| UiSession::new(window_id, UiDoc::default()).unwrap());
         let root_view = session.top().unwrap();
         let root_id = root_view.id;
         let root_meta = root_view.model.meta.clone();
@@ -270,7 +270,7 @@ impl CardSessionHandle {
             .unwrap_or(1)
     }
 
-    pub fn top_doc_snapshot(&self) -> ResultCardDoc {
+    pub fn top_doc_snapshot(&self) -> UiDoc {
         self.inner
             .borrow()
             .session
@@ -304,7 +304,7 @@ impl CardSessionHandle {
     /// Applies a typed `UiEnvelope` synchronously to `UiSession`, flushes only dirty
     /// NSH signals, and executes post-commit side effects (`Toast`, `Focus`, `ScrollTo`, `Close`).
     pub fn apply_envelope(&self, env: UiEnvelope) {
-        let mut node_sets: Vec<(Signal<CardNode>, CardNode)> = Vec::new();
+        let mut node_sets: Vec<(Signal<UiNode>, UiNode)> = Vec::new();
         let mut bool_sets: Vec<(Signal<bool>, bool)> = Vec::new();
         let mut usize_sets: Vec<(Signal<usize>, usize)> = Vec::new();
         let mut u64_sets: Vec<(Signal<u64>, u64)> = Vec::new();
@@ -452,7 +452,7 @@ impl CardSessionHandle {
                     for &sk in &result.appended_scrolls {
                         let enabled = matches!(
                             model.nodes.get(&sk),
-                            Some(CardNode::Scroll {
+                            Some(UiNode::Scroll {
                                 auto_scroll_bottom: true,
                                 ..
                             })
@@ -646,13 +646,13 @@ impl CardSessionHandle {
     /// Resets the session to a brand-new `window_id` and root document, clearing
     /// any previous `ViewStack`, toast, and confirm modal so incoming `UiEnvelope`s
     /// match the active bubble's exact `WindowId`.
-    pub fn reset_for_window(&self, window_id: WindowId, doc: ResultCardDoc) {
+    pub fn reset_for_window(&self, window_id: WindowId, doc: UiDoc) {
         let (epoch, root_id, root_meta) = {
             let mut inner = self.inner.borrow_mut();
             // Keep protocol root view ALWAYS at ViewId(1) so backend initial live updates match,
             // while bumping `session_epoch` so NSH `each()` cleanly remounts the view tree.
             let next_session = UiSession::new(window_id, doc)
-                .unwrap_or_else(|_| UiSession::new(window_id, ResultCardDoc::default()).unwrap());
+                .unwrap_or_else(|_| UiSession::new(window_id, UiDoc::default()).unwrap());
             let root_view = next_session.top().unwrap();
             let root_id = root_view.id;
             let root_meta = root_view.model.meta.clone();
@@ -675,10 +675,10 @@ impl CardSessionHandle {
         let _ = self.confirm_sig.try_set(None);
     }
 
-    /// Syncs a legacy `Signal<ResultCardDoc>` update into the current top view
+    /// Syncs a legacy `Signal<UiDoc>` update into the current top view
     /// *in place* when root shape matches, preserving focused inputs, selection,
     /// and collapsed siblings. Falls back to `replace_top_doc` if root shape changed.
-    pub fn sync_top_doc_preserving_identity(&self, doc: ResultCardDoc) {
+    pub fn sync_top_doc_preserving_identity(&self, doc: UiDoc) {
         let mut node_sets = Vec::new();
         let mut bool_sets = Vec::new();
         let mut usize_sets = Vec::new();
@@ -801,9 +801,9 @@ impl CardSessionHandle {
         }
     }
 
-    /// Replaces the current top view document directly (used by legacy `Signal<ResultCardDoc>` wrappers)
+    /// Replaces the current top view document directly (used by legacy `Signal<UiDoc>` wrappers)
     /// without allocating an `ExecutionId` that could collide with `MODEL.next_exec_id`.
-    pub fn replace_top_doc(&self, doc: ResultCardDoc) {
+    pub fn replace_top_doc(&self, doc: UiDoc) {
         let mut node_sets = Vec::new();
         let mut opt_key_sets: Vec<(Signal<Option<NodeKey>>, Option<NodeKey>)> = Vec::new();
         let mut vec_key_sets = Vec::new();
@@ -991,7 +991,7 @@ impl CardSessionHandle {
 
     // --- Signal & model accessors for renderers ---
 
-    pub fn node_sig(&self, view_id: ViewId, key: NodeKey) -> Option<Signal<CardNode>> {
+    pub fn node_sig(&self, view_id: ViewId, key: NodeKey) -> Option<Signal<UiNode>> {
         self.inner
             .borrow()
             .views
@@ -1260,7 +1260,7 @@ impl CardSessionHandle {
         }
     }
 
-    /// Updates a form value originating from local user typing inside `CardNode::Input`,
+    /// Updates a form value originating from local user typing inside `UiNode::Input`,
     /// bumping only `form_rev_sig` so `ext_value_rev_sigs` stays reserved for external updates.
     pub fn set_form_value_local(&self, view_id: ViewId, id: &str, value: Value) {
         let rev_sig = {
@@ -1346,7 +1346,7 @@ impl CardSessionHandle {
             .iter()
             .copied()
             .filter(|k| {
-                let Some(CardNode::ListItem {
+                let Some(UiNode::ListItem {
                     title,
                     subtitle,
                     search_text,
@@ -1375,8 +1375,8 @@ impl CardSessionHandle {
             let nav_container = v.model.active_list_key.keys().copied().find(|&ck| {
                 matches!(
                     v.model.nodes.get(&ck),
-                    Some(CardNode::Scroll { keyboard_nav: true, common, .. })
-                    | Some(CardNode::Col { keyboard_nav: true, common, .. })
+                    Some(UiNode::Scroll { keyboard_nav: true, common, .. })
+                    | Some(UiNode::Col { keyboard_nav: true, common, .. })
                     if common.hidden.is_visible()
                 )
             });
@@ -1384,8 +1384,9 @@ impl CardSessionHandle {
                 return false;
             };
             let filter_by = match v.model.nodes.get(&ck) {
-                Some(CardNode::Scroll { filter_by, .. })
-                | Some(CardNode::Col { filter_by, .. }) => filter_by.as_deref(),
+                Some(UiNode::Scroll { filter_by, .. }) | Some(UiNode::Col { filter_by, .. }) => {
+                    filter_by.as_deref()
+                }
                 _ => None,
             };
             let query_terms: Vec<String> = filter_by
@@ -1405,7 +1406,7 @@ impl CardSessionHandle {
                 .flatten()
                 .copied()
                 .filter(|k| {
-                    let Some(CardNode::ListItem {
+                    let Some(UiNode::ListItem {
                         title,
                         subtitle,
                         search_text,
@@ -1463,7 +1464,7 @@ impl CardSessionHandle {
     }
 
     /// Returns the press action spec and business id of the currently highlighted `activeKey` item.
-    pub fn active_list_item_press(&self, view_id: ViewId) -> Option<(String, CardActionSpec)> {
+    pub fn active_list_item_press(&self, view_id: ViewId) -> Option<(String, UiActionSpec)> {
         let inner = self.inner.borrow();
         let v = inner.session.view_by_id(view_id)?;
         for (&ck, active_opt) in &v.model.active_list_key {
@@ -1475,8 +1476,9 @@ impl CardSessionHandle {
                 continue;
             }
             let filter_by = match container_node {
-                Some(CardNode::Scroll { filter_by, .. })
-                | Some(CardNode::Col { filter_by, .. }) => filter_by.as_deref(),
+                Some(UiNode::Scroll { filter_by, .. }) | Some(UiNode::Col { filter_by, .. }) => {
+                    filter_by.as_deref()
+                }
                 _ => None,
             };
             let query_terms: Vec<String> = filter_by
@@ -1485,7 +1487,7 @@ impl CardSessionHandle {
                 .map(|q| q.to_ascii_lowercase())
                 .map(|q| q.split_whitespace().map(str::to_owned).collect())
                 .unwrap_or_default();
-            if let Some(CardNode::ListItem {
+            if let Some(UiNode::ListItem {
                 common,
                 title,
                 subtitle,
@@ -1522,8 +1524,9 @@ impl CardSessionHandle {
                 return;
             };
             let filter_by = match v.model.nodes.get(&container) {
-                Some(CardNode::Scroll { filter_by, .. })
-                | Some(CardNode::Col { filter_by, .. }) => filter_by.as_deref(),
+                Some(UiNode::Scroll { filter_by, .. }) | Some(UiNode::Col { filter_by, .. }) => {
+                    filter_by.as_deref()
+                }
                 _ => return,
             };
             let query_terms: Vec<String> = filter_by
@@ -1543,7 +1546,7 @@ impl CardSessionHandle {
                 .flatten()
                 .copied()
                 .filter(|k| {
-                    let Some(CardNode::ListItem {
+                    let Some(UiNode::ListItem {
                         title,
                         subtitle,
                         search_text,
@@ -1590,7 +1593,7 @@ impl CardSessionHandle {
         }
     }
 
-    pub fn matching_shortcut(&self, view_id: ViewId, stroke: &str) -> Option<CardActionSpec> {
+    pub fn matching_shortcut(&self, view_id: ViewId, stroke: &str) -> Option<UiActionSpec> {
         let inner = self.inner.borrow();
         let v = inner.session.view_by_id(view_id)?;
         let target = stroke.to_ascii_lowercase();
@@ -1612,8 +1615,8 @@ impl CardSessionHandle {
         let nav_ck = v.model.active_list_key.keys().copied().find(|&ck| {
             matches!(
                 v.model.nodes.get(&ck),
-                Some(CardNode::Scroll { keyboard_nav: true, common, .. })
-                | Some(CardNode::Col { keyboard_nav: true, common, .. })
+                Some(UiNode::Scroll { keyboard_nav: true, common, .. })
+                | Some(UiNode::Col { keyboard_nav: true, common, .. })
                 if common.hidden.is_visible()
             )
         });
@@ -1630,12 +1633,12 @@ impl CardSessionHandle {
     pub fn resolve_action_ref(
         &self,
         view_id: ViewId,
-        r: Option<&mioclip_exec::card::CardActionRef>,
-    ) -> Option<CardActionSpec> {
+        r: Option<&mioclip_exec::ui::UiActionRef>,
+    ) -> Option<UiActionSpec> {
         let r = r?;
         match r {
-            mioclip_exec::card::CardActionRef::Inline(s) => Some((**s).clone()),
-            mioclip_exec::card::CardActionRef::Named(name) => self
+            mioclip_exec::ui::UiActionRef::Inline(s) => Some((**s).clone()),
+            mioclip_exec::ui::UiActionRef::Named(name) => self
                 .inner
                 .borrow()
                 .session

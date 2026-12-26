@@ -315,7 +315,7 @@ pub fn selection_bar_overlay(
     on_pin_result: impl Fn(ResultBubbleState) + 'static,
     on_close_result: impl Fn() + 'static,
 ) -> View {
-    selection_bar_overlay_with_card(
+    selection_bar_overlay_with_ui(
         actions,
         result,
         None,
@@ -340,8 +340,8 @@ pub fn selection_bar_overlay(
 pub fn selection_bar_overlay_with_session(
     actions: Signal<ActionBarState>,
     result: Signal<Option<ResultBubbleState>>,
-    card_session: Option<crate::ui::ui_engine::CardSessionHandle>,
-    card_cbs: Option<crate::ui::ui_engine::CardCallbacks>,
+    ui_session: Option<crate::ui::ui_engine::UiSessionHandle>,
+    card_cbs: Option<crate::ui::ui_engine::UiCallbacks>,
     open_path: Signal<Vec<usize>>,
     loading_pill_active: Signal<bool>,
     controller: SelectionBarController,
@@ -360,7 +360,7 @@ pub fn selection_bar_overlay_with_session(
         actions,
         result,
         None,
-        card_session,
+        ui_session,
         card_cbs,
         open_path,
         loading_pill_active,
@@ -379,11 +379,11 @@ pub fn selection_bar_overlay_with_session(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn selection_bar_overlay_with_card(
+pub fn selection_bar_overlay_with_ui(
     actions: Signal<ActionBarState>,
     result: Signal<Option<ResultBubbleState>>,
-    card_doc_sig: Option<Signal<mioclip_exec::card::ResultCardDoc>>,
-    card_cbs: Option<crate::ui::ui_engine::CardCallbacks>,
+    card_doc_sig: Option<Signal<mioclip_exec::ui::UiDoc>>,
+    card_cbs: Option<crate::ui::ui_engine::UiCallbacks>,
     open_path: Signal<Vec<usize>>,
     loading_pill_active: Signal<bool>,
     controller: SelectionBarController,
@@ -424,9 +424,9 @@ pub fn selection_bar_overlay_with_card(
 fn selection_bar_overlay_inner(
     actions: Signal<ActionBarState>,
     result: Signal<Option<ResultBubbleState>>,
-    card_doc_sig: Option<Signal<mioclip_exec::card::ResultCardDoc>>,
-    card_session: Option<crate::ui::ui_engine::CardSessionHandle>,
-    card_cbs: Option<crate::ui::ui_engine::CardCallbacks>,
+    card_doc_sig: Option<Signal<mioclip_exec::ui::UiDoc>>,
+    ui_session: Option<crate::ui::ui_engine::UiSessionHandle>,
+    card_cbs: Option<crate::ui::ui_engine::UiCallbacks>,
     open_path: Signal<Vec<usize>>,
     loading_pill_active: Signal<bool>,
     controller: SelectionBarController,
@@ -777,7 +777,7 @@ fn selection_bar_overlay_inner(
                 let on_pn = on_pin_result.clone();
                 let on_cl = on_close_result.clone();
                 let card_cbs_dyn = card_cbs.clone();
-                let card_sess_dyn = card_session.clone();
+                let card_sess_dyn = ui_session.clone();
                 dynamic(move || {
                     let cur_scale = sc_fn();
                     if let Some(res) = result.get() {
@@ -799,7 +799,7 @@ fn selection_bar_overlay_inner(
                                 Some(&bar_motion),
                             )
                         } else {
-                            result_bubble_with_card(
+                            result_bubble_with_ui(
                                 res,
                                 card_doc_sig,
                                 card_cbs_dyn.clone(),

@@ -1,5 +1,5 @@
-//! Declarative UI schema types: `ResultCardDoc`, `NodeCommon`, `NodeVisibility`,
-//! 18 orthogonal `CardNode` primitives, styles, actions, and event payloads.
+//! Declarative UI schema types: `UiDoc`, `NodeCommon`, `NodeVisibility`,
+//! 18 orthogonal `UiNode` primitives, styles, actions, and event payloads.
 
 use std::collections::HashMap;
 
@@ -75,7 +75,7 @@ impl<'de> Deserialize<'de> for NodeVisibility {
     }
 }
 
-/// Shared layout/identity/visibility properties flattened onto every `CardNode`.
+/// Shared layout/identity/visibility properties flattened onto every `UiNode`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeCommon {
@@ -84,7 +84,7 @@ pub struct NodeCommon {
     #[serde(default, skip_serializing_if = "NodeVisibility::is_visible")]
     pub hidden: NodeVisibility,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rect: Option<CardRect>,
+    pub rect: Option<UiRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<StyleRef>,
 }
@@ -92,7 +92,7 @@ pub struct NodeCommon {
 /// Single color token (`"#FF3B30"`, `"primary"`, etc.) or adaptive light/dark pair.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum CardColor {
+pub enum UiColor {
     Single(String),
     Adaptive { light: String, dark: String },
 }
@@ -100,13 +100,13 @@ pub enum CardColor {
 /// Box padding: uniform, `[vertical, horizontal]`, or `[top, right, bottom, left]`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum CardPadding {
+pub enum UiPadding {
     Uniform(f32),
     Pair([f32; 2]),
     Quad([f32; 4]),
 }
 
-impl CardPadding {
+impl UiPadding {
     pub(crate) fn clamp(self) -> Self {
         let c = |v: f32| {
             if v.is_finite() {
@@ -134,7 +134,7 @@ impl CardPadding {
 /// Absolute placement inside a `Canvas` container (`GUI.xxx(new Rect(...))`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardRect {
+pub struct UiRect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,7 +149,7 @@ pub struct CardRect {
     pub bottom: Option<f32>,
 }
 
-impl CardRect {
+impl UiRect {
     pub(crate) fn clamp(mut self) -> Self {
         let c_pos = |v: Option<f32>| v.filter(|x| x.is_finite()).map(|x| x.clamp(-200.0, 1200.0));
         let c_sz = |v: Option<f32>| v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1200.0));
@@ -180,13 +180,13 @@ pub struct NodeStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_lines: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<CardColor>,
+    pub color: Option<UiColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bg: Option<CardColor>,
+    pub bg: Option<UiColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub border_color: Option<CardColor>,
+    pub border_color: Option<UiColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub padding: Option<CardPadding>,
+    pub padding: Option<UiPadding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,7 +234,7 @@ impl NodeStyle {
     }
 }
 
-/// Reference to a named style in `ResultCardDoc::styles` or an inline override.
+/// Reference to a named style in `UiDoc::styles` or an inline override.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StyleRef {
@@ -287,7 +287,7 @@ fn default_scroll_to() -> String {
 /// (`on: { press, rightClick, change, toggle, submit }`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardActionSpec {
+pub struct UiActionSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,7 +328,7 @@ pub struct CardActionSpec {
     pub debounce_ms: Option<u32>,
 }
 
-impl CardActionSpec {
+impl UiActionSpec {
     pub(crate) fn clamp(&mut self) {
         if let Some(ms) = self.debounce_ms {
             self.debounce_ms = Some(ms.min(5_000));
@@ -372,24 +372,24 @@ impl CardActionSpec {
     }
 }
 
-/// Reference to a reusable named action in `ResultCardDoc::actions` or an inline spec.
+/// Reference to a reusable named action in `UiDoc::actions` or an inline spec.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum CardActionRef {
+pub enum UiActionRef {
     Named(String),
-    Inline(Box<CardActionSpec>),
+    Inline(Box<UiActionSpec>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardSelectOption {
+pub struct UiSelectOption {
     pub label: String,
     pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardMenuItem {
+pub struct UiMenuItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default)]
@@ -431,12 +431,12 @@ pub struct CardMenuItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<ConfirmSpec>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub on: HashMap<String, CardActionRef>,
+    pub on: HashMap<String, UiActionRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardTabItem {
+pub struct UiTabItem {
     pub id: String,
     #[serde(default)]
     pub label: String,
@@ -445,14 +445,14 @@ pub struct CardTabItem {
     #[serde(default)]
     pub disabled: bool,
     #[serde(default)]
-    pub children: Vec<CardNode>,
+    pub children: Vec<UiNode>,
 }
 
 /// 18 orthogonal declarative UI primitives (+ `Unknown` fallback).
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum CardNode {
+pub enum UiNode {
     Row {
         #[serde(flatten)]
         common: NodeCommon,
@@ -465,7 +465,7 @@ pub enum CardNode {
         #[serde(default)]
         drag: bool,
         #[serde(default)]
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     #[serde(rename_all = "camelCase")]
     Col {
@@ -484,9 +484,9 @@ pub enum CardNode {
         #[serde(default)]
         reorderable: bool,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
         #[serde(default)]
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     Canvas {
         #[serde(flatten)]
@@ -498,7 +498,7 @@ pub enum CardNode {
         #[serde(default)]
         drag: bool,
         #[serde(default)]
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     #[serde(rename_all = "camelCase")]
     Scroll {
@@ -523,11 +523,15 @@ pub enum CardNode {
         #[serde(default)]
         reorderable: bool,
         #[serde(default)]
+        virtualized: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        estimated_item_height: Option<f32>,
+        #[serde(default)]
         auto_scroll_bottom: bool,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
         #[serde(default)]
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     Group {
         #[serde(flatten)]
@@ -543,9 +547,9 @@ pub enum CardNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status: Option<String>,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
         #[serde(default)]
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     #[serde(rename_all = "camelCase")]
     Tabs {
@@ -556,9 +560,9 @@ pub enum CardNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         variant: Option<String>,
         #[serde(default)]
-        tabs: Vec<CardTabItem>,
+        tabs: Vec<UiTabItem>,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
     },
     #[serde(rename_all = "camelCase")]
     ListItem {
@@ -597,7 +601,7 @@ pub enum CardNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         payload: Option<Value>,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
     },
     Text {
         #[serde(flatten)]
@@ -650,7 +654,7 @@ pub enum CardNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fit: Option<String>,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
     },
     Progress {
         #[serde(flatten)]
@@ -714,7 +718,7 @@ pub enum CardNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         payload: Option<Value>,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
     },
     #[serde(rename_all = "camelCase")]
     Menu {
@@ -737,7 +741,7 @@ pub enum CardNode {
         #[serde(default)]
         disabled: bool,
         #[serde(default)]
-        items: Vec<CardMenuItem>,
+        items: Vec<UiMenuItem>,
     },
     Select {
         #[serde(flatten)]
@@ -749,11 +753,11 @@ pub enum CardNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         variant: Option<String>,
         #[serde(default)]
-        options: Vec<CardSelectOption>,
+        options: Vec<UiSelectOption>,
         #[serde(default)]
         disabled: bool,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
     },
     Toggle {
         #[serde(flatten)]
@@ -767,7 +771,7 @@ pub enum CardNode {
         #[serde(default)]
         disabled: bool,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
     },
     #[serde(rename_all = "camelCase")]
     Input {
@@ -794,14 +798,14 @@ pub enum CardNode {
         #[serde(default)]
         auto_focus: bool,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-        on: HashMap<String, CardActionRef>,
+        on: HashMap<String, UiActionRef>,
     },
     /// Forward-compatibility fallback for unknown future component types.
     #[serde(other)]
     Unknown,
 }
 
-impl CardNode {
+impl UiNode {
     pub fn common(&self) -> Option<&NodeCommon> {
         match self {
             Self::Row { common, .. }
@@ -929,7 +933,7 @@ impl CardNode {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ResultCardDoc {
+pub struct UiDoc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -947,17 +951,17 @@ pub struct ResultCardDoc {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub styles: HashMap<String, NodeStyle>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub actions: HashMap<String, CardActionSpec>,
+    pub actions: HashMap<String, UiActionSpec>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub shortcuts: HashMap<String, CardActionRef>,
+    pub shortcuts: HashMap<String, UiActionRef>,
     #[serde(default)]
     pub state: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub header: Option<Box<CardNode>>,
+    pub header: Option<Box<UiNode>>,
     #[serde(default)]
-    pub blocks: Vec<CardNode>,
+    pub blocks: Vec<UiNode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub footer: Option<Box<CardNode>>,
+    pub footer: Option<Box<UiNode>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_text: Option<String>,
     /// Internal per-id revision counter bumped when a control's `value`, `checked`,
@@ -969,7 +973,7 @@ pub struct ResultCardDoc {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardEventPayload {
+pub struct UiEventPayload {
     pub event: String,
     pub component: String,
     pub id: String,
@@ -985,4 +989,6 @@ pub struct CardEventPayload {
     pub state: Value,
     #[serde(default)]
     pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window_pinned: bool,
 }

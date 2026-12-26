@@ -73,6 +73,7 @@ pub struct PreferencesParams<F> {
     pub get_snapshot: F,
     pub on_change: crate::ui::ChangeCallback,
     pub shortcut: ShortcutController,
+    pub tools_shortcut: ShortcutController,
     pub allow_login_item: bool,
     pub active_tab: Signal<SharedString>,
     pub updater: UpdaterController,
@@ -91,6 +92,9 @@ where
     let recorder_open = signal(false);
     let recorder_draft = signal(String::new());
     let recorder_hint = signal(None::<String>);
+    let tools_recorder_open = signal(false);
+    let tools_recorder_draft = signal(String::new());
+    let tools_recorder_hint = signal(None::<String>);
     let login_enabled = signal(false);
     let login_available = signal(false);
     let login_loaded = stored(false);
@@ -124,6 +128,7 @@ where
     let gs_off = params.get_snapshot.clone();
     let gs_cfb = params.get_snapshot.clone();
     let gs_hk = params.get_snapshot.clone();
+    let gs_tools_hk = params.get_snapshot.clone();
     let gs_prio = params.get_snapshot.clone();
     let gs_backup = params.get_snapshot.clone();
     let gs_ext_upd = params.get_snapshot.clone();
@@ -148,6 +153,7 @@ where
     let ch_ext_upd = params.on_change.clone();
     let ch_sil = params.on_change;
     let shortcut = params.shortcut;
+    let tools_shortcut = params.tools_shortcut;
 
     let gs_off_y = gs_off.clone();
     let gs_off_x = gs_off;
@@ -369,7 +375,30 @@ where
             let hk_dlg = shortcut.clone();
             let hk_err_vis = shortcut.clone();
             let hk_err_txt = shortcut;
+            let t_gs_sw = gs_tools_hk.clone();
+            let t_gs_btn = gs_tools_hk.clone();
+            let t_gs_open = gs_tools_hk;
+            let t_sw_chk = tools_shortcut.clone();
+            let t_sw_act = tools_shortcut.clone();
+            let t_open = tools_shortcut.clone();
+            let t_open_sw = tools_shortcut.clone();
+            let t_dlg = tools_shortcut.clone();
+            let t_err_vis = tools_shortcut.clone();
+            let t_err_txt = tools_shortcut;
             let login_owner = owner;
+
+            let open_tools_recorder = {
+                let gs_open = t_gs_open;
+                let hk_p = t_open;
+                move || {
+                    hk_p.pause_for_recording();
+                    hk_p.error.set(None);
+                    tools_recorder_hint.set(None);
+                    tools_recorder_draft.set(gs_open().tools_hotkey);
+                    tools_recorder_open.set(true);
+                }
+            };
+            let open_tools_recorder_sw = open_tools_recorder.clone();
 
             let open_recorder = {
                 let gs_open = gs_hk_open;
@@ -483,6 +512,94 @@ where
                                     )),
                             ),
                     )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .px(px(14.0))
+                            .py(px(8.0))
+                            .child(
+                                view().flex_1().child(
+                                    text(|| t_owned("工具条快捷键"))
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                ),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        button()
+                                            .test_id("tools-hotkey-recorder-trigger")
+                                            .h(px(30.0))
+                                            .px(px(10.0))
+                                            .rounded(px(8.0))
+                                            .border_1()
+                                            .border_color(AdaptiveColor::new(
+                                                rgb(0x000000).opacity(0.10),
+                                                rgb(0xFFFFFF).opacity(0.12),
+                                            ))
+                                            .bg(AdaptiveColor::new(
+                                                rgb(0xFFFFFF).opacity(0.80),
+                                                rgb(0xFFFFFF).opacity(0.08),
+                                            ))
+                                            .hover(|s| {
+                                                s.border_color(move || theme().primary.opacity(0.45))
+                                                    .bg(move || theme().primary.opacity(0.06))
+                                            })
+                                            .active(|s| s.opacity(0.75))
+                                            .items_center()
+                                            .justify_center()
+                                            .accessibility_label(move || {
+                                                Some(SharedString::from(tr(
+                                                    "设置工具条快捷键",
+                                                    "Set Tools Bar Shortcut",
+                                                )))
+                                            })
+                                            .on_press(open_tools_recorder)
+                                            .child(dynamic(move || {
+                                                let hk = t_gs_btn().tools_hotkey;
+                                                let _ = crate::i18n::language();
+                                                untracked(|| {
+                                                    if hk.trim().is_empty() {
+                                                        text(|| {
+                                                            SharedString::from(tr(
+                                                                "点击设置快捷键",
+                                                                "Click to record",
+                                                            ))
+                                                        })
+                                                        .text_size(px(12.0))
+                                                        .text_color(text_muted)
+                                                        .into_element()
+                                                    } else {
+                                                        keycap_badges(&hk, false).into_element()
+                                                    }
+                                                })
+                                            })),
+                                    )
+                                    .child(setting_row_switch(
+                                        move || t_owned("工具条快捷键"),
+                                        move || t_sw_chk.is_registered(),
+                                        move |next| {
+                                            let cur = t_gs_sw();
+                                            if next {
+                                                if cur.tools_hotkey.trim().is_empty() {
+                                                    open_tools_recorder_sw();
+                                                } else {
+                                                    t_open_sw.error.set(None);
+                                                    t_sw_act.bind(cur.tools_hotkey, true, true);
+                                                }
+                                            } else {
+                                                t_sw_act.bind(cur.tools_hotkey, false, true);
+                                            }
+                                        },
+                                    )),
+                            ),
+                    )
                     .child(when(
                         move || login_available.get(),
                         move || {
@@ -533,13 +650,19 @@ where
                         move |next| ch_ext_upd("checkExtUpdatesOnStartup", "", next),
                     ))
                     .child(when(
-                        move || hk_err_vis.error.get().is_some() || login_err.get().is_some(),
+                        move || {
+                            hk_err_vis.error.get().is_some()
+                                || t_err_vis.error.get().is_some()
+                                || login_err.get().is_some()
+                        },
                         move || {
                             let h = hk_err_txt.clone();
+                            let th = t_err_txt.clone();
                             text(move || {
                                 SharedString::from(
                                     h.error
                                         .get()
+                                        .or_else(|| th.error.get())
                                         .or_else(|| login_err.get())
                                         .unwrap_or_default(),
                                 )
@@ -553,6 +676,12 @@ where
                         recorder_draft,
                         recorder_hint,
                         hk_dlg,
+                    ))
+                    .child(shortcut_recorder_dialog(
+                        tools_recorder_open,
+                        tools_recorder_draft,
+                        tools_recorder_hint,
+                        t_dlg,
                     )),
             )
         })

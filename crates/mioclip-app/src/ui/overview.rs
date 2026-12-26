@@ -6,11 +6,11 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::{
-    backend::{ActionOffer, AppSnapshot, ExtensionItem},
+    backend::{ActionOffer, AppSnapshot, ExtensionItem, MenuEntry},
     i18n::{english, t_owned},
     ui::{
         action_bar::{BarMetrics, action_toolbar_preview, collapse_overflow_actions},
-        controls::choice,
+        controls::{SegmentedOption, apple_segmented, choice},
         extensions::extension_glyph,
         icons::IconName,
         surface::{apple_card, apple_card_spaced, text_muted, text_primary},
@@ -35,6 +35,7 @@ where
     let open_exts_empty = params.on_open_extensions;
     let open_stats = params.on_open_stats;
     let on_prev_act = params.on_preview_action;
+    let preview_mode = signal(SharedString::from("selection"));
 
     view()
         .gap(px(12.0))
@@ -139,17 +140,44 @@ where
                 false,
                 move || open_btn(),
             );
-
+            let mode_switch = view()
+                .test_id("overview-preview-mode-switch")
+                .child(dynamic(move || {
+                    let _ = crate::i18n::language();
+                    untracked(move || {
+                        apple_segmented(
+                            true,
+                            Some(184.0),
+                            vec![
+                                SegmentedOption::new("selection", t_owned("划词动作条")),
+                                SegmentedOption::new("tools", t_owned("快捷工具条")),
+                            ],
+                            move || preview_mode.get(),
+                            || false,
+                            move |next| {
+                                preview_mode.set(SharedString::from(next.to_owned()));
+                            },
+                        )
+                    })
+                }));
             apple_card(
                 move || t_owned("工具条动作"),
-                Some(move || t_owned("实时预览工具条样式与顺序。实际弹出的动作随选区内容变化。")),
+                Some(move || {
+                    if preview_mode.get() == "tools" {
+                        t_owned("预览快捷工具条中的扩展命令。多命令扩展会自动折叠为子菜单。")
+                    } else {
+                        t_owned("实时预览工具条样式与顺序。实际弹出的动作随选区内容变化。")
+                    }
+                }),
                 Some(IconName::AppWindow),
                 None,
                 Some(manage_btn.into_element()),
                 view()
                     .min_h(px(82.0))
                     .px_4()
-                    .py_4()
+                    .pt_3()
+                    .pb_4()
+                    .gap(px(12.0))
                     .rounded(px(10.0))
                     .border_1()
                     .border_color(AdaptiveColor::new(
@@ -162,13 +190,20 @@ where
                     ))
                     .items_center()
                     .justify_center()
+                    .child(mode_switch)
                     .child(dynamic(move || {
                         let snap = get_preview();
+                        let mode = preview_mode.get();
                         let _ = crate::i18n::language();
                         let on_act = on_prev_act.clone();
                         let open_empty = open_exts_empty.clone();
                         untracked(move || {
-                            let actions = preview_actions_from(&snap);
+                            let is_tools = mode == "tools";
+                            let actions = if is_tools {
+                                tools_preview_actions_from(&snap, |s| t_owned(s).to_string())
+                            } else {
+                                preview_actions_from(&snap)
+                            };
                             let cf = snap.click_feedback;
                             let ts = snap.tooltip_speed;
                             let bs = snap.bar_size;
@@ -180,11 +215,16 @@ where
                                 BarMetrics::for_size(bs),
                             );
                             if actions.is_empty() {
+                                let empty_label = if is_tools {
+                                    "暂无已启用的扩展命令"
+                                } else {
+                                    "暂无已启用的工具条动作"
+                                };
                                 return view()
                                     .items_center()
                                     .gap(px(10.0))
                                     .child(
-                                        text(|| t_owned("暂无已启用的工具条动作"))
+                                        text(move || t_owned(empty_label))
                                             .text_size(px(12.5))
                                             .text_color(text_muted),
                                     )
@@ -197,8 +237,13 @@ where
                                     ))
                                     .into_element();
                             }
+                            let test_id = if is_tools {
+                                "overview-tools-preview"
+                            } else {
+                                "overview-toolbar-preview"
+                            };
                             view()
-                                .test_id("overview-toolbar-preview")
+                                .test_id(test_id)
                                 .items_center()
                                 .justify_center()
                                 .child(action_toolbar_preview(
@@ -418,6 +463,60 @@ fn preview_actions_from(snap: &AppSnapshot) -> Vec<ActionOffer> {
     out
 }
 
+fn tools_preview_actions_from(
+    snap: &AppSnapshot,
+    localize: impl Fn(&str) -> String,
+) -> Vec<ActionOffer> {
+    let mut out = Vec::new();
+    let mut next_id = 1_u32;
+    for entry in &snap.extensions {
+        if entry.separator || entry.folder || !entry.enabled || entry.error.is_some() {
+            continue;
+        }
+        let enabled_cmds: Vec<_> = entry.commands.iter().filter(|c| c.enabled).collect();
+        if enabled_cmds.is_empty() {
+            continue;
+        }
+        let icon = entry.icon.clone().or_else(|| Some("zap".to_owned()));
+        if enabled_cmds.len() == 1 {
+            out.push(ActionOffer {
+                title: localize(&entry.name),
+                icon,
+                separator: false,
+                deferred_wait: false,
+                has_submenu: false,
+                primary_action: false,
+                submenu: Vec::new(),
+            });
+        } else {
+            let mut submenu = Vec::with_capacity(enabled_cmds.len());
+            for cmd in enabled_cmds {
+                let id = next_id;
+                next_id = next_id.wrapping_add(1);
+                submenu.push(MenuEntry {
+                    id,
+                    title: localize(&cmd.title),
+                    icon: icon.clone(),
+                    separator: false,
+                    deferred_wait: false,
+                    primary_action: false,
+                    children: Vec::new(),
+                });
+            }
+            out.push(ActionOffer {
+                title: localize(&entry.name),
+                icon,
+                separator: false,
+                deferred_wait: false,
+                has_submenu: true,
+                primary_action: false,
+                submenu,
+            });
+        }
+    }
+    out
+}
+
 fn kpi_metric(
     test_id: &str,
     label: SharedString,
@@ -455,4 +554,110 @@ fn kpi_sep() -> View {
         rgb(0x000000).opacity(0.07),
         rgb(0xFFFFFF).opacity(0.09),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::ExtensionCommandItem;
+
+    fn mk_ext(
+        id: &str,
+        name: &str,
+        enabled: bool,
+        commands: Vec<ExtensionCommandItem>,
+    ) -> ExtensionItem {
+        ExtensionItem {
+            version: None,
+            online: false,
+            id: id.into(),
+            name: name.into(),
+            separator: false,
+            folder: false,
+            folder_items: Vec::new(),
+            parent_folder: None,
+            enabled,
+            builtin: false,
+            error: None,
+            icon: Some("clipboard".into()),
+            custom_icon: None,
+            default_icon: None,
+            description: None,
+            fields: Vec::new(),
+            has_settings_ui: false,
+            commands,
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
+            app_filter: None,
+        }
+    }
+
+    fn mk_cmd(id: &str, title: &str, enabled: bool) -> ExtensionCommandItem {
+        ExtensionCommandItem {
+            id: id.into(),
+            title: title.into(),
+            mode: "panel".into(),
+            hotkey: None,
+            enabled,
+        }
+    }
+
+    #[test]
+    fn tools_preview_builds_direct_buttons_submenus_and_respects_enabled_flags() {
+        let snap = AppSnapshot {
+            extensions: vec![
+                mk_ext(
+                    "ext.single",
+                    "SingleTool",
+                    true,
+                    vec![mk_cmd("open", "Open", true)],
+                ),
+                mk_ext(
+                    "ext.multi",
+                    "MultiTool",
+                    true,
+                    vec![mk_cmd("a", "CmdA", true), mk_cmd("b", "CmdB", true)],
+                ),
+                mk_ext(
+                    "ext.unwrap",
+                    "UnwrapTool",
+                    true,
+                    vec![mk_cmd("a", "CmdA", true), mk_cmd("b", "CmdB", false)],
+                ),
+                mk_ext(
+                    "ext.all_off",
+                    "AllOffTool",
+                    true,
+                    vec![mk_cmd("a", "CmdA", false)],
+                ),
+                mk_ext(
+                    "ext.disabled",
+                    "DisabledTool",
+                    false,
+                    vec![mk_cmd("open", "Open", true)],
+                ),
+            ],
+            ..Default::default()
+        };
+
+        let actions = tools_preview_actions_from(&snap, str::to_owned);
+        assert_eq!(actions.len(), 3);
+
+        assert_eq!(actions[0].title, "SingleTool");
+        assert!(!actions[0].has_submenu);
+        assert!(actions[0].submenu.is_empty());
+
+        assert_eq!(actions[1].title, "MultiTool");
+        assert!(actions[1].has_submenu);
+        assert_eq!(actions[1].submenu.len(), 2);
+        assert_eq!(actions[1].submenu[0].title, "CmdA");
+        assert_eq!(actions[1].submenu[1].title, "CmdB");
+
+        assert_eq!(actions[2].title, "UnwrapTool");
+        assert!(!actions[2].has_submenu);
+        assert!(actions[2].submenu.is_empty());
+    }
 }

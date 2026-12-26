@@ -3,17 +3,15 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::ui::model::{NodeKey, UiModel, UiModelEffect, UiTxError};
-use crate::ui::normalize::{
-    normalize_batch_json, normalize_single_patch_json, parse_card_doc_json,
-};
+use crate::ui::normalize::{normalize_batch_json, normalize_single_patch_json, parse_ui_doc_json};
 use crate::ui::ops::{BatchMode, NodePropsPatch, PatchField, UiOp, UiUpdate};
 use crate::ui::runtime::{EnvelopeOutcome, UiEnvelope, UiSession, ViewId, WindowId};
 use crate::ui::sanitize::{
     MAX_BATCH_OPS, MAX_NODES, MAX_STATE_BYTES, MAX_TEXT_CHARS, MAX_UPDATE_JSON_BYTES,
-    MAX_VIEW_STACK, interpolate_card_values, interpolate_template, sanitize_input_value,
+    MAX_VIEW_STACK, interpolate_template, interpolate_ui_values, sanitize_input_value,
     sanitize_input_value_with_multiline,
 };
-use crate::ui::schema::{BubbleWindowOpts, CardNode, NodeVisibility, ResultCardDoc};
+use crate::ui::schema::{BubbleWindowOpts, NodeVisibility, UiDoc, UiNode};
 
 #[test]
 fn sanitize_clamps_styles_and_normalizes_button_shorthand_preserving_multi_events() {
@@ -41,7 +39,7 @@ fn sanitize_clamps_styles_and_normalizes_button_shorthand_preserving_multi_event
         },
         "blocks": []
     });
-    let doc = serde_json::from_value::<ResultCardDoc>(raw)
+    let doc = serde_json::from_value::<UiDoc>(raw)
         .unwrap()
         .sanitize()
         .expect("sanitize");
@@ -57,10 +55,10 @@ fn sanitize_clamps_styles_and_normalizes_button_shorthand_preserving_multi_event
     assert_eq!(defaults["to"], json!("zh-CN"));
     assert_eq!(defaults["auto_speak"], json!(true));
 
-    let Some(CardNode::Row { children, .. }) = doc.header.as_deref() else {
+    let Some(UiNode::Row { children, .. }) = doc.header.as_deref() else {
         panic!("expected row header");
     };
-    let CardNode::Button { on, .. } = &children[2] else {
+    let UiNode::Button { on, .. } = &children[2] else {
         panic!("expected button");
     };
     assert_eq!(
@@ -104,7 +102,7 @@ fn input_sanitization_named_actions_debounce_and_interpolation_work() {
     vals.insert("query".into(), json!("rust"));
     vals.insert("count".into(), json!(3));
     assert_eq!(
-        interpolate_card_values(
+        interpolate_ui_values(
             "search={{values.query}}&n={{values.count}}&x={{values.miss}}",
             &vals
         ),
@@ -131,13 +129,13 @@ fn sanitize_rejects_excessive_nesting() {
     for _ in 0..10 {
         node = json!({ "type": "col", "children": [node] });
     }
-    let doc: ResultCardDoc = serde_json::from_value(json!({ "blocks": [node] })).unwrap();
+    let doc: UiDoc = serde_json::from_value(json!({ "blocks": [node] })).unwrap();
     assert!(doc.sanitize().is_err());
 }
 
 #[test]
 fn apply_patch_updates_nested_group_in_place() {
-    let mut doc = serde_json::from_value::<ResultCardDoc>(json!({
+    let mut doc = serde_json::from_value::<UiDoc>(json!({
         "blocks": [
             {
                 "type": "group",
@@ -162,7 +160,7 @@ fn apply_patch_updates_nested_group_in_place() {
         .unwrap(),
     );
     assert!(patched);
-    let CardNode::Group {
+    let UiNode::Group {
         status, children, ..
     } = &doc.blocks[0]
     else {
@@ -218,9 +216,9 @@ fn node_visibility_and_patch_field_serde_contracts() {
     // Unknown op must be rejected explicitly.
     assert!(serde_json::from_value::<UiOp>(json!({ "op": "telekinesis" })).is_err());
     // Unknown node type gracefully degrades to Unknown.
-    let node: CardNode =
+    let node: UiNode =
         serde_json::from_value(json!({ "type": "futureWidget", "id": "fw" })).unwrap();
-    assert!(matches!(node, CardNode::Unknown));
+    assert!(matches!(node, UiNode::Unknown));
 }
 
 #[test]
@@ -255,13 +253,13 @@ fn normalize_expands_v1_mixed_patch_and_rejects_conflicts() {
 
     // Raw JSON > MAX_UPDATE_JSON_BYTES rejected before parsing.
     let huge = format!(r#"{{"text":"{}"}}"#, "a".repeat(MAX_UPDATE_JSON_BYTES + 16));
-    assert!(parse_card_doc_json(&huge).is_err());
+    assert!(parse_ui_doc_json(&huge).is_err());
     assert!(normalize_single_patch_json("x", &huge).is_err());
 }
 
 #[test]
 fn atomic_batch_rolls_back_all_mutations_and_defers_effects() {
-    let doc: ResultCardDoc = serde_json::from_value(json!({
+    let doc: UiDoc = serde_json::from_value(json!({
         "state": { "turn": 0 },
         "blocks": [
             { "type": "col", "id": "chat", "children": [] },
@@ -354,7 +352,7 @@ fn atomic_batch_rolls_back_all_mutations_and_defers_effects() {
 
 #[test]
 fn duplicate_id_strict_rejection_and_delete_then_recreate_gets_fresh_key() {
-    let doc: ResultCardDoc = serde_json::from_value(json!({
+    let doc: UiDoc = serde_json::from_value(json!({
         "blocks": [
             { "type": "col", "id": "list", "children": [
                 { "type": "input", "id": "item", "value": "old" }
@@ -427,7 +425,7 @@ fn duplicate_id_strict_rejection_and_delete_then_recreate_gets_fresh_key() {
 
 #[test]
 fn budgets_set_state_null_merge_and_lifecycle_op_position() {
-    let doc: ResultCardDoc = serde_json::from_value(json!({
+    let doc: UiDoc = serde_json::from_value(json!({
         "blocks": [
             { "type": "col", "id": "root", "children": [] },
             { "type": "text", "id": "t", "text": "a" }
@@ -478,7 +476,7 @@ fn budgets_set_state_null_merge_and_lifecycle_op_position() {
     ));
 
     // Node count > MAX_NODES rejected.
-    let many: Vec<CardNode> = (0..MAX_NODES)
+    let many: Vec<UiNode> = (0..MAX_NODES)
         .map(|i| serde_json::from_value(json!({ "type": "text", "text": format!("{i}") })).unwrap())
         .collect();
     assert!(matches!(
@@ -514,7 +512,7 @@ fn budgets_set_state_null_merge_and_lifecycle_op_position() {
 
 #[test]
 fn ui_session_generation_handoff_view_isolation_and_close() {
-    let root: ResultCardDoc = serde_json::from_value(json!({
+    let root: UiDoc = serde_json::from_value(json!({
         "title": "Root",
         "blocks": [{ "type": "text", "id": "out", "text": "v1" }]
     }))
@@ -534,7 +532,7 @@ fn ui_session_generation_handoff_view_isolation_and_close() {
             .begin_execution(root_vid, init_gen, Some("new".into()));
 
     // exec_new calls showUI -> patchUI -> patchUI all with pre-send `init_gen`.
-    let doc_a: ResultCardDoc = serde_json::from_value(json!({
+    let doc_a: UiDoc = serde_json::from_value(json!({
         "title": "A",
         "blocks": [{ "type": "text", "id": "out", "text": "A0" }]
     }))
@@ -591,7 +589,7 @@ fn ui_session_generation_handoff_view_isolation_and_close() {
         let cur_top = session.top().unwrap().id;
         let cur_gen = session.top().unwrap().generation;
         let (ex, _) = session.executions.begin_execution(cur_top, cur_gen, None);
-        let child_doc: ResultCardDoc = serde_json::from_value(json!({
+        let child_doc: UiDoc = serde_json::from_value(json!({
             "title": format!("Child {i}"),
             "blocks": [{ "type": "text", "id": "out", "text": "child" }]
         }))
@@ -628,7 +626,7 @@ fn ui_session_generation_handoff_view_isolation_and_close() {
         execution_id: ex_over,
         sequence: 1,
         update: UiUpdate::single_op(UiOp::PushView {
-            doc: Box::new(ResultCardDoc::default()),
+            doc: Box::new(UiDoc::default()),
         }),
         single_entry_ignore_missing: false,
     });
@@ -655,7 +653,7 @@ fn ui_session_generation_handoff_view_isolation_and_close() {
     });
     assert!(matches!(o_bg, EnvelopeOutcome::Applied { view_id, .. } if view_id == ViewId(1)));
     let root_doc = session.view_by_id(root_vid).unwrap().model.to_doc();
-    let CardNode::Text {
+    let UiNode::Text {
         text: root_text, ..
     } = &root_doc.blocks[0]
     else {
@@ -663,7 +661,7 @@ fn ui_session_generation_handoff_view_isolation_and_close() {
     };
     assert_eq!(root_text, "A0-A1-BG");
     let top_doc = session.top().unwrap().model.to_doc();
-    let CardNode::Text { text: top_text, .. } = &top_doc.blocks[0] else {
+    let UiNode::Text { text: top_text, .. } = &top_doc.blocks[0] else {
         panic!("expected text");
     };
     assert_eq!(top_text, "child");
@@ -704,7 +702,7 @@ fn bubble_window_opts_resizable_implies_movable_and_panel_window() {
 
 #[test]
 fn progress_node_sanitizes_and_patches_with_null_clear() {
-    let doc: ResultCardDoc = serde_json::from_value(json!({
+    let doc: UiDoc = serde_json::from_value(json!({
         "blocks": [
             { "type": "progress", "id": "p", "value": 1.8, "label": "Downloading" }
         ]
@@ -714,7 +712,7 @@ fn progress_node_sanitizes_and_patches_with_null_clear() {
     let key = model.id_to_key["p"];
     assert!(matches!(
         model.nodes[&key],
-        CardNode::Progress {
+        UiNode::Progress {
             value: Some(1.0),
             ..
         }
@@ -731,7 +729,7 @@ fn progress_node_sanitizes_and_patches_with_null_clear() {
         )
         .unwrap();
     assert!(
-        matches!(model.nodes[&key], CardNode::Progress { value: Some(v), .. } if (v - 0.4).abs() < 1e-4)
+        matches!(model.nodes[&key], UiNode::Progress { value: Some(v), .. } if (v - 0.4).abs() < 1e-4)
     );
 
     // Clear with explicit null -> indeterminate.
@@ -746,13 +744,13 @@ fn progress_node_sanitizes_and_patches_with_null_clear() {
         .unwrap();
     assert!(matches!(
         model.nodes[&key],
-        CardNode::Progress { value: None, .. }
+        UiNode::Progress { value: None, .. }
     ));
 }
 
 #[test]
 fn menu_node_sanitizes_items_placement_and_patches() {
-    let doc: ResultCardDoc = serde_json::from_value(json!({
+    let doc: UiDoc = serde_json::from_value(json!({
         "blocks": [
             {
                 "type": "menu",
@@ -787,7 +785,7 @@ fn menu_node_sanitizes_items_placement_and_patches() {
     let k_top = model.id_to_key["more_top"];
 
     match &model.nodes[&k_auto] {
-        CardNode::Menu {
+        UiNode::Menu {
             placement,
             align,
             width,
@@ -802,11 +800,11 @@ fn menu_node_sanitizes_items_placement_and_patches() {
             assert!(items[0].on.contains_key("press"));
             assert!(items[2].on.contains_key("press"));
         }
-        other => panic!("expected CardNode::Menu, got {other:?}"),
+        other => panic!("expected UiNode::Menu, got {other:?}"),
     }
     match &model.nodes[&k_top] {
-        CardNode::Menu { placement, .. } => assert_eq!(placement.as_deref(), Some("top")),
-        other => panic!("expected CardNode::Menu, got {other:?}"),
+        UiNode::Menu { placement, .. } => assert_eq!(placement.as_deref(), Some("top")),
+        other => panic!("expected UiNode::Menu, got {other:?}"),
     }
 
     // Patch label, disabled, and items.
@@ -825,7 +823,7 @@ fn menu_node_sanitizes_items_placement_and_patches() {
         )
         .unwrap();
     match &model.nodes[&k_auto] {
-        CardNode::Menu {
+        UiNode::Menu {
             label,
             disabled,
             items,
@@ -837,13 +835,13 @@ fn menu_node_sanitizes_items_placement_and_patches() {
             assert_eq!(items[0].label, "唯一项");
             assert!(items[0].on.contains_key("press"));
         }
-        other => panic!("expected CardNode::Menu, got {other:?}"),
+        other => panic!("expected UiNode::Menu, got {other:?}"),
     }
 }
 
 #[test]
 fn pop_and_replace_pops_top_replaces_parent_and_button_variant_patches() {
-    let root: ResultCardDoc = serde_json::from_value(json!({
+    let root: UiDoc = serde_json::from_value(json!({
         "title": "Settings",
         "blocks": [
             { "type": "button", "id": "save_btn", "label": "Save", "variant": "primary", "action": "save" }
@@ -872,12 +870,12 @@ fn pop_and_replace_pops_top_replaces_parent_and_button_variant_patches() {
     let btn_key = session.view_by_id(ViewId(1)).unwrap().model.id_to_key["save_btn"];
     assert!(matches!(
         &session.view_by_id(ViewId(1)).unwrap().model.nodes[&btn_key],
-        CardNode::Button { variant: Some(v), label: Some(l), .. } if v == "secondary" && l == "Saved"
+        UiNode::Button { variant: Some(v), label: Some(l), .. } if v == "secondary" && l == "Saved"
     ));
 
     // Push child view, then PopAndReplace returns to stack depth 1 with updated parent.
     let old_btn_key = session.view_by_id(ViewId(1)).unwrap().model.id_to_key["save_btn"];
-    let sub: ResultCardDoc = serde_json::from_value(json!({
+    let sub: UiDoc = serde_json::from_value(json!({
         "title": "Edit",
         "blocks": [{ "type": "text", "text": "Editing" }]
     }))
@@ -901,7 +899,7 @@ fn pop_and_replace_pops_top_replaces_parent_and_button_variant_patches() {
     assert_eq!(session.stack_depth(), 2);
 
     let (eid2, _) = session.executions.begin_execution(sub_vid, 1, None);
-    let updated_parent: ResultCardDoc = serde_json::from_value(json!({
+    let updated_parent: UiDoc = serde_json::from_value(json!({
         "title": "Settings Updated",
         "blocks": [{ "type": "text", "id": "done", "text": "Fresh List" }]
     }))
@@ -942,7 +940,7 @@ fn pop_and_replace_pops_top_replaces_parent_and_button_variant_patches() {
 #[test]
 fn atomic_batch_rejects_push_over_stack_limit_without_mutating_model() {
     let make_doc = |t: &str| {
-        serde_json::from_value::<ResultCardDoc>(json!({
+        serde_json::from_value::<UiDoc>(json!({
             "title": t,
             "blocks": [{ "type": "text", "id": "lbl", "text": t }]
         }))
@@ -998,7 +996,7 @@ fn atomic_batch_rejects_push_over_stack_limit_without_mutating_model() {
     let top_key = session.top().unwrap().model.id_to_key["lbl"];
     assert!(matches!(
         &session.top().unwrap().model.nodes[&top_key],
-        CardNode::Text { text, .. } if text == "v4"
+        UiNode::Text { text, .. } if text == "v4"
     ));
 }
 
@@ -1007,7 +1005,7 @@ fn ensure_registered_enforces_latest_wins_and_prevents_stale_resurrection() {
     use crate::ui::ExecutionId;
 
     let make_doc = |t: &str| {
-        serde_json::from_value::<ResultCardDoc>(json!({
+        serde_json::from_value::<UiDoc>(json!({
             "title": t,
             "blocks": [{ "type": "text", "id": "lbl", "text": t }]
         }))
@@ -1071,7 +1069,7 @@ fn ensure_registered_enforces_latest_wins_and_prevents_stale_resurrection() {
 #[test]
 fn non_top_view_cannot_pop_top_subview() {
     let make_doc = |t: &str| {
-        serde_json::from_value::<ResultCardDoc>(json!({
+        serde_json::from_value::<UiDoc>(json!({
             "title": t,
             "blocks": [{ "type": "text", "id": "lbl", "text": t }]
         }))
@@ -1115,7 +1113,7 @@ fn non_top_view_cannot_pop_top_subview() {
 
 #[test]
 fn active_list_key_clears_on_replace_and_disable() {
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "blocks": [{
             "type": "col",
             "id": "list",
@@ -1170,7 +1168,7 @@ fn stale_generation_envelope_with_higher_exec_id_does_not_kill_active_stream() {
     use crate::ui::ExecutionId;
 
     let make_doc = |t: &str| {
-        serde_json::from_value::<ResultCardDoc>(json!({
+        serde_json::from_value::<UiDoc>(json!({
             "title": t,
             "blocks": [{ "type": "text", "id": "lbl", "text": t }]
         }))
@@ -1240,7 +1238,7 @@ fn replace_top_local_does_not_collide_with_host_execution_ids() {
     use crate::ui::ExecutionId;
 
     let make_doc = |t: &str| {
-        serde_json::from_value::<ResultCardDoc>(json!({
+        serde_json::from_value::<UiDoc>(json!({
             "title": t,
             "blocks": [{ "type": "text", "id": "lbl", "text": t }]
         }))
@@ -1356,7 +1354,7 @@ fn normalize_single_patch_accepts_youdao_children_with_inline_style_and_rejects_
 
 #[test]
 fn parse_and_patch_reject_deeply_nested_json_before_deserializing() {
-    use crate::ui::normalize::parse_card_doc_json;
+    use crate::ui::normalize::parse_ui_doc_json;
 
     let mut nested = String::new();
     for _ in 0..60 {
@@ -1366,7 +1364,7 @@ fn parse_and_patch_reject_deeply_nested_json_before_deserializing() {
     for _ in 0..60 {
         nested.push('}');
     }
-    let err = parse_card_doc_json(&nested).unwrap_err();
+    let err = parse_ui_doc_json(&nested).unwrap_err();
     assert!(
         err.contains("nesting depth exceeds limit"),
         "unexpected error: {err}"
@@ -1377,4 +1375,35 @@ fn parse_and_patch_reject_deeply_nested_json_before_deserializing() {
         err_patch.contains("nesting depth exceeds limit"),
         "unexpected error: {err_patch}"
     );
+}
+
+#[test]
+fn scroll_virtualized_and_estimated_item_height_sanitize() {
+    use crate::ui::normalize::parse_ui_doc_json;
+
+    let raw = json!({
+        "blocks": [{
+            "type": "scroll",
+            "id": "vlist",
+            "height": 300,
+            "virtualized": true,
+            "estimatedItemHeight": 9999,
+            "children": [
+                { "type": "listItem", "id": "it-1", "title": "Alpha" }
+            ]
+        }]
+    })
+    .to_string();
+    let doc = parse_ui_doc_json(&raw).expect("valid virtualized scroll doc");
+    match &doc.blocks[0] {
+        UiNode::Scroll {
+            virtualized,
+            estimated_item_height,
+            ..
+        } => {
+            assert!(*virtualized);
+            assert_eq!(*estimated_item_height, Some(600.0));
+        }
+        other => panic!("expected Scroll, got {other:?}"),
+    }
 }

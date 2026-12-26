@@ -19,7 +19,7 @@ impl UiModel {
 
         // Check tab-panel target first (`tab.id`).
         if let Some(&(tabs_key, tab_idx)) = self.tab_id_to_slot.get(id) {
-            let Some(CardNode::Tabs { tabs, .. }) = self.nodes.get_mut(&tabs_key) else {
+            let Some(UiNode::Tabs { tabs, .. }) = self.nodes.get_mut(&tabs_key) else {
                 return Err(UiTxError::MissingTarget(id.to_owned()));
             };
             let Some(tab) = tabs.get_mut(tab_idx) else {
@@ -50,13 +50,9 @@ impl UiModel {
         let old_vis = self
             .nodes
             .get(&key)
-            .map(CardNode::visibility)
+            .map(UiNode::visibility)
             .unwrap_or_default();
-        let old_bytes = self
-            .nodes
-            .get(&key)
-            .map(CardNode::text_byte_len)
-            .unwrap_or(0);
+        let old_bytes = self.nodes.get(&key).map(UiNode::text_byte_len).unwrap_or(0);
 
         let mut new_collapsed: Option<bool> = None;
         let mut new_active_tab: Option<usize> = None;
@@ -81,7 +77,7 @@ impl UiModel {
         }
 
         match node {
-            CardNode::Group {
+            UiNode::Group {
                 title,
                 status,
                 collapsed,
@@ -101,7 +97,7 @@ impl UiModel {
                     new_collapsed = Some(c);
                 }
             }
-            CardNode::Tabs { value, tabs, .. } => {
+            UiNode::Tabs { value, tabs, .. } => {
                 if let PatchField::Set(Value::String(v)) = patch.value {
                     *value = v.clone();
                     if let Some(idx) = tabs.iter().position(|t| t.id == v) {
@@ -111,7 +107,7 @@ impl UiModel {
                     bump_ext_rev = true;
                 }
             }
-            CardNode::ListItem {
+            UiNode::ListItem {
                 title,
                 subtitle,
                 trailing,
@@ -155,7 +151,7 @@ impl UiModel {
                     *disabled = d;
                 }
             }
-            CardNode::Text { text, tone, .. } => {
+            UiNode::Text { text, tone, .. } => {
                 if let Some(mut t) = patch.text {
                     clamp_text(&mut t);
                     *text = t;
@@ -174,7 +170,7 @@ impl UiModel {
                     PatchField::Set(t) => *tone = Some(t),
                 }
             }
-            CardNode::Markdown { text, .. } => {
+            UiNode::Markdown { text, .. } => {
                 if let Some(mut t) = patch.text {
                     clamp_text(&mut t);
                     *text = t;
@@ -188,7 +184,7 @@ impl UiModel {
                     text.push_str(&add);
                 }
             }
-            CardNode::Progress {
+            UiNode::Progress {
                 value, label, tone, ..
             } => {
                 match patch.value {
@@ -223,7 +219,7 @@ impl UiModel {
                     PatchField::Set(t) => *tone = Some(t),
                 }
             }
-            CardNode::Button {
+            UiNode::Button {
                 label,
                 variant,
                 disabled,
@@ -249,7 +245,7 @@ impl UiModel {
                     *disabled = d;
                 }
             }
-            CardNode::Menu {
+            UiNode::Menu {
                 label,
                 variant,
                 disabled,
@@ -280,7 +276,7 @@ impl UiModel {
                     *items = next_items;
                 }
             }
-            CardNode::Image {
+            UiNode::Image {
                 src,
                 svg,
                 data_uri,
@@ -293,7 +289,7 @@ impl UiModel {
                     resolve_image_into_fields(&new_src, svg, data_uri, file_path, remote_url);
                 }
             }
-            CardNode::Input {
+            UiNode::Input {
                 value,
                 disabled,
                 input_type,
@@ -326,7 +322,7 @@ impl UiModel {
                     *disabled = d;
                 }
             }
-            CardNode::Select {
+            UiNode::Select {
                 value,
                 options,
                 disabled,
@@ -345,7 +341,7 @@ impl UiModel {
                     *disabled = d;
                 }
             }
-            CardNode::Toggle {
+            UiNode::Toggle {
                 label,
                 checked,
                 disabled,
@@ -368,26 +364,22 @@ impl UiModel {
                     *disabled = d;
                 }
             }
-            CardNode::Row { .. }
-            | CardNode::Col { .. }
-            | CardNode::Canvas { .. }
-            | CardNode::Scroll { .. }
-            | CardNode::Icon { .. }
-            | CardNode::Divider { .. }
-            | CardNode::Spacer { .. }
-            | CardNode::Unknown => {}
+            UiNode::Row { .. }
+            | UiNode::Col { .. }
+            | UiNode::Canvas { .. }
+            | UiNode::Scroll { .. }
+            | UiNode::Icon { .. }
+            | UiNode::Divider { .. }
+            | UiNode::Spacer { .. }
+            | UiNode::Unknown => {}
         }
 
         let new_vis = self
             .nodes
             .get(&key)
-            .map(CardNode::visibility)
+            .map(UiNode::visibility)
             .unwrap_or_default();
-        let new_bytes = self
-            .nodes
-            .get(&key)
-            .map(CardNode::text_byte_len)
-            .unwrap_or(0);
+        let new_bytes = self.nodes.get(&key).map(UiNode::text_byte_len).unwrap_or(0);
         self.adjust_text_bytes(old_bytes, new_bytes)?;
 
         if let Some(c) = new_collapsed {
@@ -411,7 +403,7 @@ impl UiModel {
         // clear stale `active_list_key` and mark parent for nav refresh.
         let is_unavailable_list_item = matches!(
             self.nodes.get(&key),
-            Some(CardNode::ListItem { disabled, common, .. })
+            Some(UiNode::ListItem { disabled, common, .. })
                 if *disabled || !common.hidden.is_visible()
         );
         if let Some(ParentSlot::Container(pk)) = self.parent_of.get(&key).copied() {
@@ -446,7 +438,7 @@ impl UiModel {
         &mut self,
         id: &str,
         pos: InsertPosition,
-        new_children: Vec<CardNode>,
+        new_children: Vec<UiNode>,
         res: &mut ApplyResult,
     ) -> Result<(), UiTxError> {
         if let Some(&(tabs_key, tab_idx)) = self.tab_id_to_slot.get(id) {
@@ -479,7 +471,7 @@ impl UiModel {
                 op: "insertChildren",
             });
         }
-        let is_scroll = matches!(self.nodes.get(&key), Some(CardNode::Scroll { .. }));
+        let is_scroll = matches!(self.nodes.get(&key), Some(UiNode::Scroll { .. }));
         let depth = self.node_depth(key);
         let mut added_keys = Vec::with_capacity(new_children.len());
         for ch in new_children {
@@ -498,7 +490,7 @@ impl UiModel {
     pub(super) fn apply_replace_children(
         &mut self,
         id: &str,
-        new_children: Vec<CardNode>,
+        new_children: Vec<UiNode>,
         res: &mut ApplyResult,
     ) -> Result<(), UiTxError> {
         if let Some(&(tabs_key, tab_idx)) = self.tab_id_to_slot.get(id) {
@@ -646,7 +638,7 @@ impl UiModel {
     pub(super) fn apply_replace_node(
         &mut self,
         id: &str,
-        node: CardNode,
+        node: UiNode,
         res: &mut ApplyResult,
     ) -> Result<(), UiTxError> {
         let old_key = *self
@@ -750,7 +742,7 @@ impl UiModel {
         _after: Option<NodeKey>,
     ) -> Option<NodeKey> {
         let filter_by = match self.nodes.get(&container) {
-            Some(CardNode::Scroll { filter_by, .. }) | Some(CardNode::Col { filter_by, .. }) => {
+            Some(UiNode::Scroll { filter_by, .. }) | Some(UiNode::Col { filter_by, .. }) => {
                 filter_by.as_deref()
             }
             _ => None,
@@ -763,7 +755,7 @@ impl UiModel {
             .unwrap_or_default();
         let list = self.children.get(&container)?;
         list.iter().copied().find(|k| {
-            let Some(CardNode::ListItem {
+            let Some(UiNode::ListItem {
                 title,
                 subtitle,
                 search_text,
@@ -794,9 +786,9 @@ impl UiModel {
         self.form_values.clone()
     }
 
-    /// Reconstructs a full nested `ResultCardDoc` from the flattened `UiModel`
+    /// Reconstructs a full nested `UiDoc` from the flattened `UiModel`
     /// (for offline/test inspection and legacy snapshots).
-    pub fn to_doc(&self) -> ResultCardDoc {
+    pub fn to_doc(&self) -> UiDoc {
         let header = self
             .root_header
             .and_then(|k| self.materialize_node(k))
@@ -810,7 +802,7 @@ impl UiModel {
             .root_footer
             .and_then(|k| self.materialize_node(k))
             .map(Box::new);
-        ResultCardDoc {
+        UiDoc {
             title: self.meta.title.clone(),
             icon: self.meta.icon.clone(),
             source: self.meta.source.clone(),
@@ -830,14 +822,14 @@ impl UiModel {
         }
     }
 
-    fn materialize_node(&self, key: NodeKey) -> Option<CardNode> {
+    fn materialize_node(&self, key: NodeKey) -> Option<UiNode> {
         let mut node = self.nodes.get(&key)?.clone();
         match &mut node {
-            CardNode::Row { children, .. }
-            | CardNode::Col { children, .. }
-            | CardNode::Canvas { children, .. }
-            | CardNode::Scroll { children, .. }
-            | CardNode::Group { children, .. } => {
+            UiNode::Row { children, .. }
+            | UiNode::Col { children, .. }
+            | UiNode::Canvas { children, .. }
+            | UiNode::Scroll { children, .. }
+            | UiNode::Group { children, .. } => {
                 if let Some(ckeys) = self.children.get(&key) {
                     *children = ckeys
                         .iter()
@@ -845,7 +837,7 @@ impl UiModel {
                         .collect();
                 }
             }
-            CardNode::Tabs { tabs, .. } => {
+            UiNode::Tabs { tabs, .. } => {
                 for (idx, tab) in tabs.iter_mut().enumerate() {
                     if let Some(ckeys) = self.tab_children.get(&(key, idx)) {
                         tab.children = ckeys
@@ -875,7 +867,7 @@ impl UiModel {
     /// only — never mutates declarative `self.nodes`).
     pub fn set_active_tab(&mut self, key: NodeKey, idx: usize) {
         self.active_tab.insert(key, idx);
-        if let Some(CardNode::Tabs { common, tabs, .. }) = self.nodes.get(&key)
+        if let Some(UiNode::Tabs { common, tabs, .. }) = self.nodes.get(&key)
             && let Some(tab) = tabs.get(idx)
             && let Some(id) = common.id.as_deref()
         {
@@ -884,12 +876,12 @@ impl UiModel {
         }
     }
 
-    /// Legacy `Signal<ResultCardDoc>` bridge: updates changed properties and
+    /// Legacy `Signal<UiDoc>` bridge: updates changed properties and
     /// child lists *in place* while keeping matching `NodeKey`s alive so header
     /// inputs, focus, selection, and collapsed siblings are never torn down.
     ///
     /// Returns `None` if root shape changed so the caller can fall back to `Replace`.
-    pub fn sync_from_doc_in_place(&mut self, next: &ResultCardDoc) -> Option<ApplyResult> {
+    pub fn sync_from_doc_in_place(&mut self, next: &UiDoc) -> Option<ApplyResult> {
         let mut staged = self.clone();
         let mut res = ApplyResult::empty();
         if staged.meta != ViewMeta::from_doc(next) {
@@ -924,7 +916,7 @@ impl UiModel {
     fn sync_node_in_place(
         &mut self,
         key: NodeKey,
-        next: &CardNode,
+        next: &UiNode,
         patched_revs: &HashMap<String, u64>,
         depth: usize,
         res: &mut ApplyResult,
@@ -934,17 +926,17 @@ impl UiModel {
             return None;
         }
         let mut next_shell = next.clone();
-        let mut next_children: Option<Vec<CardNode>> = None;
-        let mut next_tab_children: Option<Vec<Vec<CardNode>>> = None;
+        let mut next_children: Option<Vec<UiNode>> = None;
+        let mut next_tab_children: Option<Vec<Vec<UiNode>>> = None;
         match &mut next_shell {
-            CardNode::Row { children, .. }
-            | CardNode::Col { children, .. }
-            | CardNode::Canvas { children, .. }
-            | CardNode::Scroll { children, .. }
-            | CardNode::Group { children, .. } => {
+            UiNode::Row { children, .. }
+            | UiNode::Col { children, .. }
+            | UiNode::Canvas { children, .. }
+            | UiNode::Scroll { children, .. }
+            | UiNode::Group { children, .. } => {
                 next_children = Some(std::mem::take(children));
             }
-            CardNode::Tabs { tabs, .. } => {
+            UiNode::Tabs { tabs, .. } => {
                 next_tab_children = Some(
                     tabs.iter_mut()
                         .map(|t| std::mem::take(&mut t.children))
@@ -964,16 +956,16 @@ impl UiModel {
             let new_bytes = next_shell.text_byte_len();
             self.adjust_text_bytes(old_bytes, new_bytes).ok()?;
             match (&old, &next_shell) {
-                (CardNode::Group { collapsed: oc, .. }, CardNode::Group { collapsed: nc, .. })
+                (UiNode::Group { collapsed: oc, .. }, UiNode::Group { collapsed: nc, .. })
                     if oc != nc || bumped =>
                 {
                     self.collapsed.insert(key, *nc);
                 }
                 (
-                    CardNode::Tabs {
+                    UiNode::Tabs {
                         value: ov, tabs, ..
                     },
-                    CardNode::Tabs { value: nv, .. },
+                    UiNode::Tabs { value: nv, .. },
                 ) if ov != nv || bumped => {
                     if let Some(idx) = tabs.iter().position(|t| t.id == *nv) {
                         self.active_tab.insert(key, idx);
@@ -985,7 +977,7 @@ impl UiModel {
                     }
                     self.bump_external_value_rev(key, res);
                 }
-                (CardNode::Input { value: ov, .. }, CardNode::Input { value: nv, .. })
+                (UiNode::Input { value: ov, .. }, UiNode::Input { value: nv, .. })
                     if ov != nv || bumped =>
                 {
                     if let Some(id) = id_opt.as_deref() {
@@ -995,7 +987,7 @@ impl UiModel {
                     }
                     self.bump_external_value_rev(key, res);
                 }
-                (CardNode::Select { value: ov, .. }, CardNode::Select { value: nv, .. })
+                (UiNode::Select { value: ov, .. }, UiNode::Select { value: nv, .. })
                     if ov != nv || bumped =>
                 {
                     if let Some(id) = id_opt.as_deref() {
@@ -1005,7 +997,7 @@ impl UiModel {
                     }
                     self.bump_external_value_rev(key, res);
                 }
-                (CardNode::Toggle { checked: oc, .. }, CardNode::Toggle { checked: nc, .. })
+                (UiNode::Toggle { checked: oc, .. }, UiNode::Toggle { checked: nc, .. })
                     if oc != nc || bumped =>
                 {
                     if let Some(id) = id_opt.as_deref() {
@@ -1103,9 +1095,9 @@ impl UiModel {
     }
 
     /// Looks up a tab item metadata slice without cloning children.
-    pub fn tab_item(&self, tabs_key: NodeKey, idx: usize) -> Option<&CardTabItem> {
+    pub fn tab_item(&self, tabs_key: NodeKey, idx: usize) -> Option<&UiTabItem> {
         match self.nodes.get(&tabs_key) {
-            Some(CardNode::Tabs { tabs, .. }) => tabs.get(idx),
+            Some(UiNode::Tabs { tabs, .. }) => tabs.get(idx),
             _ => None,
         }
     }

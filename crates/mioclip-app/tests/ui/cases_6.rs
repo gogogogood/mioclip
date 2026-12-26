@@ -36,11 +36,11 @@ use nsh_testing::{Headless, windowed_root, windowed_root_with};
 
 #[test]
 fn ui_engine_reorderable_list_drag_and_event() -> Result<(), String> {
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
-    use mioclip_exec::ui::{ResultCardDoc, WindowId};
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{UiDoc, WindowId};
     use nsh_core::prelude::*;
 
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "title": "Reorder Test",
         "blocks": [
             {
@@ -63,9 +63,9 @@ fn ui_engine_reorderable_list_drag_and_event() -> Result<(), String> {
     let ev_ui = Arc::clone(&events);
 
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(77), doc.clone());
+        let sess = UiSessionHandle::new(WindowId(77), doc.clone());
         let ev_cb = Arc::clone(&ev_ui);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_event: Rc::new(move |ev| {
                 if ev.event == "reorder" {
                     ev_cb.lock().unwrap().push(serde_json::json!({
@@ -82,7 +82,7 @@ fn ui_engine_reorderable_list_drag_and_event() -> Result<(), String> {
             .p(px(16.0))
             .w(px(480.0))
             .h(px(400.0))
-            .child(render_card_session(
+            .child(render_ui_session(
                 sess,
                 String::new(),
                 false,
@@ -172,9 +172,9 @@ fn ui_engine_reorderable_list_drag_and_event() -> Result<(), String> {
 
 #[test]
 fn detached_resizable_frameless_card_scrolls_blocks_with_pinned_header() -> Result<(), String> {
-    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, pinned_card_session};
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle};
-    use mioclip_exec::ui::{ResultCardDoc, WindowId};
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, pinned_ui_session};
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle};
+    use mioclip_exec::ui::{UiDoc, WindowId};
     use nsh_core::prelude::*;
 
     let blocks: Vec<serde_json::Value> = (0..10)
@@ -190,7 +190,7 @@ fn detached_resizable_frameless_card_scrolls_blocks_with_pinned_header() -> Resu
             })
         })
         .collect();
-    let doc: ResultCardDoc = serde_json::from_value::<ResultCardDoc>(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "frameless": true,
         "width": 440,
         "maxHeight": 580,
@@ -225,24 +225,24 @@ fn detached_resizable_frameless_card_scrolls_blocks_with_pinned_header() -> Resu
         image_size: None,
         bubble_id: 1,
         window: doc.window.clone(),
-        card: Some(doc.clone()),
+        ui_doc: Some(doc.clone()),
         work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
     };
 
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(88), doc.clone());
+        let sess = UiSessionHandle::new(WindowId(88), doc.clone());
         let feedback = signal(None::<SharedString>);
         let always_on_top = signal(false);
         view()
             .w(px(440.0))
             .h(px(420.0))
-            .child(pinned_card_session(
+            .child(pinned_ui_session(
                 state.clone(),
                 feedback,
                 always_on_top,
                 || {},
                 sess,
-                CardCallbacks::default(),
+                UiCallbacks::default(),
                 |_| {},
                 |_| {},
                 || {},
@@ -314,14 +314,12 @@ fn detached_resizable_frameless_card_scrolls_blocks_with_pinned_header() -> Resu
 
 #[test]
 fn ui_engine_keyboard_nav_shortcuts_ime_and_escape_stack() -> Result<(), String> {
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
-    use mioclip_exec::ui::{
-        ExecutionId, ResultCardDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
-    };
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{ExecutionId, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId};
     use nsh_base::button;
     use nsh_core::prelude::*;
 
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "title": "Nav Root",
         "shortcuts": {
             "mod+enter": { "action": "quick_send" }
@@ -366,10 +364,10 @@ fn ui_engine_keyboard_nav_shortcuts_ime_and_escape_stack() -> Result<(), String>
     let cl_ui = Arc::clone(&closed_count);
 
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(50), doc.clone());
+        let sess = UiSessionHandle::new(WindowId(50), doc.clone());
         let ev_cb = Arc::clone(&ev_ui);
         let cl_cb = Arc::clone(&cl_ui);
-        let cbs = CardCallbacks {
+        let cbs = UiCallbacks {
             on_event: Rc::new(move |ev| {
                 ev_cb.lock().unwrap().push((
                     ev.action.unwrap_or_default(),
@@ -385,7 +383,7 @@ fn ui_engine_keyboard_nav_shortcuts_ime_and_escape_stack() -> Result<(), String>
             .w(px(460.0))
             .h(px(420.0))
             .gap(px(8.0))
-            .child(render_card_session(
+            .child(render_ui_session(
                 sess,
                 String::new(),
                 false,
@@ -396,7 +394,7 @@ fn ui_engine_keyboard_nav_shortcuts_ime_and_escape_stack() -> Result<(), String>
                 button()
                     .test_id("btn-push-sub")
                     .on_press(move || {
-                        let sub: ResultCardDoc = serde_json::from_value(serde_json::json!({
+                        let sub: UiDoc = serde_json::from_value(serde_json::json!({
                             "title": "Sub",
                             "blocks": [{ "type": "text", "text": "Sub Detail" }]
                         }))
@@ -497,9 +495,9 @@ fn ui_engine_keyboard_nav_shortcuts_ime_and_escape_stack() -> Result<(), String>
 
 #[test]
 fn extension_settings_modal_renders_custom_settings_ui() -> Result<(), String> {
-    use mioclip_exec::ui::ResultCardDoc;
+    use mioclip_exec::ui::UiDoc;
 
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "title": "自定义设置",
         "blocks": [
             {
@@ -534,6 +532,12 @@ fn extension_settings_modal_renders_custom_settings_ui() -> Result<(), String> {
             description: Some("自定义设置界面测试扩展".into()),
             fields: Vec::new(),
             has_settings_ui: true,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
         });
         st.settings_ui_doc = Some(doc);
@@ -582,6 +586,12 @@ fn settings_modal_more_menu_clears_extension_cache_data() -> Result<(), String> 
             description: Some("缓存清理测试扩展".into()),
             fields: Vec::new(),
             has_settings_ui: false,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
         });
         st.ext_data_bytes
@@ -620,9 +630,9 @@ fn settings_modal_more_menu_clears_extension_cache_data() -> Result<(), String> 
 
 #[test]
 fn extension_settings_modal_compact_header_help_update_and_close() -> Result<(), String> {
-    use mioclip_exec::ui::ResultCardDoc;
+    use mioclip_exec::ui::UiDoc;
 
-    let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
         "title": "自定义设置",
         "blocks": [
             { "type": "text", "text": "参数主体区域" }
@@ -651,6 +661,12 @@ fn extension_settings_modal_compact_header_help_update_and_close() -> Result<(),
             description: Some("这是一段只出现在悬浮帮助提示中的扩展描述".into()),
             fields: Vec::new(),
             has_settings_ui: true,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
         });
         st.snapshot.extensions.push(ExtensionItem {
@@ -671,6 +687,12 @@ fn extension_settings_modal_compact_header_help_update_and_close() -> Result<(),
             description: Some("纯说明扩展的正文描述应直接显示".into()),
             fields: Vec::new(),
             has_settings_ui: false,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
         });
         st.settings_ui_doc = Some(doc);
@@ -737,7 +759,7 @@ fn extension_settings_modal_compact_header_help_update_and_close() -> Result<(),
 #[test]
 fn card_menu_renders_dropdown_dropup_and_dispatches_actions() -> Result<(), String> {
     let state = MockBackend::with_sample_data();
-    let doc: mioclip_exec::ui::ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: mioclip_exec::ui::UiDoc = serde_json::from_value(serde_json::json!({
         "title": "菜单测试",
         "blocks": [
             {
@@ -790,6 +812,12 @@ fn card_menu_renders_dropdown_dropup_and_dispatches_actions() -> Result<(), Stri
             description: Some("测试 ui.menu 下拉/上拉菜单".into()),
             fields: Vec::new(),
             has_settings_ui: true,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
         });
         st.settings_ui_doc = Some(doc);
@@ -850,7 +878,7 @@ fn card_menu_renders_dropdown_dropup_and_dispatches_actions() -> Result<(), Stri
 fn card_set_values_clears_input_and_destructive_confirm_enter_does_not_delete() -> Result<(), String>
 {
     let state = MockBackend::with_sample_data();
-    let doc: mioclip_exec::ui::ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc: mioclip_exec::ui::UiDoc = serde_json::from_value(serde_json::json!({
         "title": "交互回归测试",
         "blocks": [
             { "type": "input", "id": "query", "value": "hello world" },
@@ -902,6 +930,12 @@ fn card_set_values_clears_input_and_destructive_confirm_enter_does_not_delete() 
             description: Some("回归测试".into()),
             fields: Vec::new(),
             has_settings_ui: true,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
         });
         st.settings_ui_doc = Some(doc);
@@ -918,7 +952,7 @@ fn card_set_values_clears_input_and_destructive_confirm_enter_does_not_delete() 
     app.wait_for("id:card-input-query")?;
     app.wait_for("hello world")?;
 
-    // setValues must visually clear CardNode::Input.
+    // setValues must visually clear UiNode::Input.
     app.press("id:card-btn-clear_btn")?;
     app.wait_for_gone("hello world", Duration::from_secs(1))?;
 
@@ -941,24 +975,22 @@ fn card_set_values_clears_input_and_destructive_confirm_enter_does_not_delete() 
 
 #[test]
 fn card_reset_keeps_view_id_one_and_remounts_fresh_ui() -> Result<(), String> {
-    use mioclip_app::ui::ui_engine::{CardCallbacks, CardSessionHandle, render_card_session};
-    use mioclip_exec::ui::{
-        ExecutionId, ResultCardDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
-    };
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{ExecutionId, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId};
     use nsh_base::button;
     use nsh_core::prelude::*;
 
-    let doc1: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc1: UiDoc = serde_json::from_value(serde_json::json!({
         "blocks": [{ "type": "text", "id": "msg", "text": "FIRST_DOC" }]
     }))
     .unwrap();
-    let doc2: ResultCardDoc = serde_json::from_value(serde_json::json!({
+    let doc2: UiDoc = serde_json::from_value(serde_json::json!({
         "blocks": [{ "type": "text", "id": "msg", "text": "SECOND_DOC" }]
     }))
     .unwrap();
 
     let fid = register_test_fixture(move || {
-        let sess = CardSessionHandle::new(WindowId(1), doc1.clone());
+        let sess = UiSessionHandle::new(WindowId(1), doc1.clone());
         let s_reset = sess.clone();
         let s_patch = sess.clone();
         let doc2_btn = doc2.clone();
@@ -967,12 +999,12 @@ fn card_reset_keeps_view_id_one_and_remounts_fresh_ui() -> Result<(), String> {
             .w(px(460.0))
             .h(px(320.0))
             .gap(px(8.0))
-            .child(render_card_session(
+            .child(render_ui_session(
                 sess,
                 String::new(),
                 false,
                 None,
-                CardCallbacks::default(),
+                UiCallbacks::default(),
             ))
             .child(
                 button()
@@ -1022,5 +1054,934 @@ fn card_reset_keeps_view_id_one_and_remounts_fresh_ui() -> Result<(), String> {
     app.wait_for("SECOND_DOC")?;
     app.press("id:btn-patch-v1")?;
     app.wait_for("PATCHED_AFTER_RESET")?;
+    Ok(())
+}
+
+#[test]
+fn ui_engine_virtualized_scroll_renders_and_filters_200_items() -> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{UiDoc, WindowId};
+    use nsh_core::prelude::*;
+
+    let items: Vec<serde_json::Value> = (0..200)
+        .map(|i| {
+            let label = if i == 175 {
+                "UNIQUE_NEEDLE_175".to_owned()
+            } else {
+                format!("Clip Entry {i:03}")
+            };
+            serde_json::json!({
+                "type": "listItem",
+                "id": format!("item-{i}"),
+                "title": label,
+                "subtitle": format!("sub-{i}")
+            })
+        })
+        .collect();
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
+        "blocks": [
+            { "type": "input", "id": "q", "placeholder": "Search" },
+            {
+                "type": "scroll",
+                "id": "vscroll",
+                "height": 260,
+                "virtualized": true,
+                "estimatedItemHeight": 44,
+                "filterBy": "q",
+                "children": items
+            }
+        ]
+    }))
+    .unwrap();
+
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(1), doc.clone());
+        view()
+            .p(px(12.0))
+            .w(px(460.0))
+            .h(px(360.0))
+            .child(render_ui_session(
+                sess,
+                String::new(),
+                false,
+                None,
+                UiCallbacks::default(),
+            ))
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(460.0), Points(360.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start virtualized scroll test");
+
+    app.wait_for("Clip Entry 000")?;
+    app.type_text("id:card-input-q", "NEEDLE_175")?;
+    app.wait_for("UNIQUE_NEEDLE_175")?;
+    Ok(())
+}
+
+#[test]
+fn stateful_js_event_extension_clipboard_history_end_to_end() -> Result<(), String> {
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session_fill};
+    use mioclip_core::manifest::{CopyShortcut, PasteShortcut};
+    use mioclip_exec::host_bridge::{HostActionBridge, with_host_action_bridge, with_target_hwnd};
+    use mioclip_exec::ui::{ExecutionId, UiEnvelope, UiEventPayload, WindowId};
+    use mioclip_exec::{EventExtSpec, ExtensionEvent, ExtensionEventHost};
+    use mioclip_ext::ScriptSource;
+    use nsh_core::prelude::*;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let storage_dir = tmp.path().join("local").join("storage");
+    let sync_dir = tmp.path().join("sync").join("storage");
+    let secret_dir = tmp.path().join("local").join("secret_storage");
+    let data_dir = tmp.path().join("local").join("data");
+    let ext_id = "com.example.clip-history";
+
+    let js_module = r#"
+let cache = null;
+let lastHash = "";
+
+function loadItems() {
+  if (cache === null) {
+    const raw = mioclip.storage.get("items");
+    cache = Array.isArray(raw) ? raw : [];
+  }
+  return cache;
+}
+
+function saveItems(items) {
+  cache = items;
+  mioclip.storage.set("items", items);
+}
+
+function buildRows(items) {
+  return items.map((it) => ({
+    type: "row",
+    id: "clip-item-" + it.id,
+    gap: "xs",
+    align: "center",
+    children: [
+      {
+        type: "listItem",
+        id: "clip-row-" + it.id,
+        title: it.text,
+        subtitle: it.sourceApp || "",
+        style: { flex: 1 },
+        on: { press: { action: "paste", payload: { id: it.id } } }
+      },
+      {
+        type: "button",
+        id: "clip-pin-" + it.id,
+        icon: "star",
+        variant: "ghost",
+        on: { press: { action: "pin", payload: { id: it.id } } }
+      },
+      {
+        type: "button",
+        id: "clip-actions-" + it.id,
+        icon: "zap",
+        variant: "ghost",
+        on: { press: { action: "actions", payload: { id: it.id } } }
+      }
+    ]
+  }));
+}
+
+function filterItems(items, tab, query) {
+  const q = String(query || "").trim().toLowerCase();
+  return items.filter((it) => {
+    if (tab === "pinned" && !it.pinned) return false;
+    if (!q) return true;
+    return String(it.text || "").toLowerCase().includes(q);
+  });
+}
+
+function buildTabs(tab, items) {
+  const pinnedCount = items.filter((it) => it.pinned).length;
+  return {
+    type: "tabs",
+    id: "tab",
+    variant: "segmented",
+    value: tab,
+    style: { flex: 1 },
+    tabs: [
+      { id: "all", label: "全部 (" + items.length + ")" },
+      { id: "pinned", label: "收藏 (" + pinnedCount + ")" }
+    ],
+    on: { change: { action: "switchTab" } }
+  };
+}
+
+function patchView(tab, query, items) {
+  const visible = filterItems(items, tab, query);
+  mioclip.patchUI([
+    { op: "replaceNode", id: "tab", node: buildTabs(tab, items) },
+    { op: "patchNode", id: "clipList", patch: { hidden: visible.length === 0 } },
+    { op: "replaceChildren", id: "clipList", children: buildRows(visible) },
+    { op: "setState", value: { tab, query }, merge: true }
+  ], { mode: "atomic" });
+}
+
+module.exports = {
+  onStart() {
+    loadItems();
+  },
+  onEvent(ev) {
+    if (ev.type !== "clipboard.change" || ev.kind !== "text") return;
+    if (ev.hash && ev.hash === lastHash) return;
+    lastHash = ev.hash || "";
+    const items = loadItems().slice();
+    const existing = items.findIndex((x) => x.hash === ev.hash);
+    if (existing >= 0) {
+      const moved = items.splice(existing, 1)[0];
+      items.unshift(moved);
+    } else {
+      const nextId = items.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
+      items.unshift({
+        id: nextId,
+        hash: ev.hash || String(nextId),
+        text: String(ev.text || ""),
+        sourceApp: String(ev.sourceApp || ""),
+        pinned: false
+      });
+    }
+    saveItems(items);
+    mioclip.notifyUI({ type: ev.type });
+  },
+  commands: {
+    open() {
+      const items = loadItems();
+      return {
+      title: "剪贴板历史",
+      icon: "clipboard",
+      width: 410,
+      maxHeight: 540,
+      state: { tab: "all", query: "" },
+      header: {
+        type: "col",
+        gap: "sm",
+        children: [
+          {
+            type: "row",
+            gap: "sm",
+            align: "center",
+            children: [
+              buildTabs("all", items),
+              {
+                type: "button",
+                id: "clearUnpinned",
+                icon: "trash",
+                label: "清空",
+                variant: "ghost",
+                on: {
+                  press: {
+                    action: "clearUnpinned",
+                    confirm: {
+                      title: "清空非收藏记录",
+                      message: "保留收藏记录",
+                      confirmLabel: "确认清空",
+                      cancelLabel: "取消",
+                      destructive: true
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            type: "row",
+            gap: "xs",
+            align: "center",
+            children: [
+              {
+                type: "input",
+                id: "q",
+                value: "",
+                placeholder: "搜索…",
+                style: { flex: 1 },
+                on: { change: { action: "search" } }
+              },
+              {
+                type: "button",
+                id: "clearSearch",
+                icon: "x",
+                variant: "ghost",
+                on: { press: { action: "clearSearch" } }
+              }
+            ]
+          }
+        ]
+      },
+      blocks: [
+        {
+          type: "scroll",
+          id: "clipList",
+          virtualized: true,
+          estimatedItemHeight: 54,
+          height: 360,
+          gap: "sm",
+          children: buildRows(items)
+        }
+      ]
+    };
+    }
+  },
+  onUIAction(ev) {
+    const state = ev.state || {};
+    let tab = state.tab === "pinned" ? "pinned" : "all";
+    let query = ev.values && typeof ev.values.q === "string" ? ev.values.q : String(state.query || "");
+    const items = (mioclip.storage.get("items") || []).slice();
+    const id = ev.payload && ev.payload.id != null ? Number(ev.payload.id) : 0;
+
+    if (ev.action === "switchTab") {
+      tab = String(ev.value || "all") === "pinned" ? "pinned" : "all";
+      patchView(tab, query, items);
+    } else if (ev.action === "search") {
+      query = ev.value != null ? String(ev.value) : query;
+      patchView(tab, query, items);
+    } else if (ev.action === "clearSearch") {
+      query = "";
+      mioclip.patchUI([
+        { op: "patchNode", id: "q", patch: { value: "" } },
+        { op: "replaceChildren", id: "clipList", children: buildRows(filterItems(items, tab, "")) },
+        { op: "setState", value: { tab, query: "" }, merge: true }
+      ], { mode: "atomic" });
+    } else if (ev.action === "pin") {
+      const it = items.find((x) => x.id === id);
+      if (it) it.pinned = !it.pinned;
+      saveItems(items);
+      patchView(tab, query, items);
+    } else if (ev.action === "clearUnpinned") {
+      const kept = items.filter((x) => x.pinned);
+      saveItems(kept);
+      patchView(tab, query, kept);
+    } else if (ev.action === "actions") {
+      const it = items.find((x) => x.id === id);
+      if (it) {
+        mioclip.triggerActions(it.text);
+        if (!ev.windowPinned) mioclip.closeUI();
+      }
+    } else if (ev.action === "paste") {
+      const it = items.find((x) => x.id === id);
+      if (it) {
+        mioclip.clipboard.write(it.text);
+        mioclip.paste();
+        if (!ev.windowPinned) mioclip.closeUI();
+      }
+    } else if (ev.action === "hostNotify") {
+      patchView(tab, query, items);
+    }
+  }
+};
+"#;
+
+    #[derive(Default)]
+    struct RecordedBridge {
+        notifies: Vec<(String, serde_json::Value)>,
+        pastes: Vec<(isize, PasteShortcut)>,
+        triggers: Vec<(String, isize)>,
+    }
+    struct TestBridge(Arc<Mutex<RecordedBridge>>);
+    impl HostActionBridge for TestBridge {
+        fn write_clipboard_image(&self, _path: &std::path::Path) -> bool {
+            true
+        }
+        fn focus_and_paste(&self, target_hwnd: isize, shortcut: PasteShortcut) -> bool {
+            self.0.lock().unwrap().pastes.push((target_hwnd, shortcut));
+            true
+        }
+        fn trigger_actions(&self, text: String, target_hwnd: isize) -> bool {
+            self.0.lock().unwrap().triggers.push((text, target_hwnd));
+            true
+        }
+        fn notify_ui(&self, extension_id: &str, payload: serde_json::Value) -> bool {
+            self.0
+                .lock()
+                .unwrap()
+                .notifies
+                .push((extension_id.to_owned(), payload));
+            true
+        }
+    }
+
+    let bridge_rec = Arc::new(Mutex::new(RecordedBridge::default()));
+    let bridge: Arc<dyn HostActionBridge> = Arc::new(TestBridge(Arc::clone(&bridge_rec)));
+
+    // 1. Feed stateful events through real ExtensionEventHost (including duplicate hash dedup).
+    let ev_host = ExtensionEventHost::spawn(Box::new(|_, _| {}));
+    ev_host.sync_extensions(vec![EventExtSpec {
+        extension_id: ext_id.into(),
+        fingerprint: "v1".into(),
+        script_source: ScriptSource::Inline(js_module.to_owned()),
+        base_dir: None,
+        events: vec!["clipboard.change".into()],
+        entitlements: vec!["clipboard".into()],
+        options: HashMap::new(),
+        boolean_options: HashSet::new(),
+        number_options: HashSet::new(),
+        storage_dir: Some(storage_dir.clone()),
+        sync_storage_dir: Some(sync_dir.clone()),
+        secret_storage_dir: Some(secret_dir.clone()),
+        data_dir: Some(data_dir.clone()),
+    }]);
+    with_host_action_bridge(Arc::clone(&bridge), || {
+        ev_host.dispatch_event(ExtensionEvent {
+            event_type: "clipboard.change".into(),
+            payload: serde_json::json!({ "kind": "text", "text": "ALPHA_SNIPPET", "hash": "h1", "sourceApp": "code.exe" }),
+            target_extension_id: None,
+        });
+        ev_host.dispatch_event(ExtensionEvent {
+            event_type: "clipboard.change".into(),
+            payload: serde_json::json!({ "kind": "text", "text": "ALPHA_SNIPPET", "hash": "h1", "sourceApp": "code.exe" }),
+            target_extension_id: None,
+        });
+        ev_host.dispatch_event(ExtensionEvent {
+            event_type: "clipboard.change".into(),
+            payload: serde_json::json!({ "kind": "text", "text": "BETA_NOTE", "hash": "h2", "sourceApp": "notepad.exe" }),
+            target_extension_id: None,
+        });
+        ev_host.flush();
+    });
+    // Wait briefly — check persisted dedup count (3 events, 2 unique items).
+    let stored_items = mioclip_exec::storage::get(&storage_dir, ext_id, "items").unwrap();
+    assert_eq!(stored_items.as_array().unwrap().len(), 2);
+
+    // 2. Open extension panel via execute_module_command.
+    let opts = HashMap::new();
+    let inv = mioclip_exec::Invocation {
+        full_text: "",
+        matched: "",
+        html: None,
+        markdown: None,
+        options: &opts,
+        boolean_options: None,
+        number_options: None,
+        item: None,
+        modifiers: mioclip_ext::keycombo::Modifiers::default(),
+        can_paste: true,
+        can_cut: false,
+        app_name: "",
+        process: "",
+        copy_shortcut: CopyShortcut::default(),
+        paste_shortcut: PasteShortcut::default(),
+        paste_settle_ms: None,
+    };
+    let initial_doc = mioclip_exec::with_extension_scope_full(
+        Some(storage_dir.clone()),
+        Some(sync_dir.clone()),
+        Some(secret_dir.clone()),
+        Some(data_dir.clone()),
+        ext_id.into(),
+        || match mioclip_exec::module_rt::execute_module_command(
+            &ScriptSource::Inline(js_module.to_owned()),
+            None,
+            "open",
+            None,
+            &inv,
+        )
+        .expect("execute_module_command")
+        {
+            mioclip_exec::Effect::ShowUi(doc) => *doc,
+            other => panic!("expected ShowUi, got {other:?}"),
+        },
+    );
+
+    let closed_flag = Arc::new(AtomicBool::new(false));
+    let exec_counter = Arc::new(AtomicU64::new(1));
+
+    let bridge_ev = Arc::clone(&bridge);
+    let closed_cb = Arc::clone(&closed_flag);
+    let exec_cb = Arc::clone(&exec_counter);
+    let s_dir = storage_dir.clone();
+    let sy_dir = sync_dir.clone();
+    let sec_dir = secret_dir.clone();
+    let d_dir = data_dir.clone();
+    let run_js_event = {
+        let s_dir = s_dir.clone();
+        let sy_dir = sy_dir.clone();
+        let sec_dir = sec_dir.clone();
+        let d_dir = d_dir.clone();
+        let b = Arc::clone(&bridge_ev);
+        let ex = Arc::clone(&exec_cb);
+        Arc::new(
+            move |sess: &UiSessionHandle,
+                  vid: mioclip_exec::ui::ViewId,
+                  view_gen: u64,
+                  ev: UiEventPayload| {
+                let exec_id = ExecutionId(ex.fetch_add(1, Ordering::AcqRel));
+                let seq = Arc::new(AtomicU64::new(1));
+                let emitted = Arc::new(Mutex::new(Vec::new()));
+                let em_cb = Arc::clone(&emitted);
+                let seq_cb = Arc::clone(&seq);
+                let opts = HashMap::new();
+                let inv = mioclip_exec::Invocation {
+                    full_text: "",
+                    matched: "",
+                    html: None,
+                    markdown: None,
+                    options: &opts,
+                    boolean_options: None,
+                    number_options: None,
+                    item: None,
+                    modifiers: mioclip_ext::keycombo::Modifiers::default(),
+                    can_paste: true,
+                    can_cut: false,
+                    app_name: "",
+                    process: "",
+                    copy_shortcut: CopyShortcut::default(),
+                    paste_shortcut: PasteShortcut::default(),
+                    paste_settle_ms: None,
+                };
+                mioclip_exec::with_extension_scope_full(
+                    Some(s_dir.clone()),
+                    Some(sy_dir.clone()),
+                    Some(sec_dir.clone()),
+                    Some(d_dir.clone()),
+                    ext_id.into(),
+                    || {
+                        with_host_action_bridge(Arc::clone(&b), || {
+                            with_target_hwnd(42, || {
+                                mioclip_exec::with_live_ui(
+                                    Arc::new(move |upd, ign| {
+                                        let s = seq_cb.fetch_add(1, Ordering::AcqRel);
+                                        em_cb.lock().unwrap().push(UiEnvelope {
+                                            window_id: WindowId(1),
+                                            view_id: vid,
+                                            generation: view_gen,
+                                            execution_id: exec_id,
+                                            sequence: s,
+                                            update: upd,
+                                            single_entry_ignore_missing: ign,
+                                        });
+                                    }),
+                                    || {
+                                        let _ = mioclip_exec::module_rt::execute_module_card_event(
+                                            &ScriptSource::Inline(js_module.to_owned()),
+                                            None,
+                                            &ev,
+                                            None,
+                                            &inv,
+                                        )
+                                        .expect("execute_module_card_event");
+                                    },
+                                );
+                            });
+                        });
+                    },
+                );
+                for env in emitted.lock().unwrap().drain(..) {
+                    sess.apply_envelope(env);
+                }
+            },
+        )
+    };
+
+    let run_js_ui = Arc::clone(&run_js_event);
+    let run_js_notify = Arc::clone(&run_js_event);
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(1), initial_doc.clone());
+        let sess_ev = sess.clone();
+        let sess_nt = sess.clone();
+        let runner = Arc::clone(&run_js_ui);
+        let notify_runner = Arc::clone(&run_js_notify);
+        view()
+            .w(px(410.0))
+            .h(px(560.0))
+            .child(render_ui_session_fill(
+                sess,
+                String::new(),
+                false,
+                UiCallbacks {
+                    on_close: Rc::new(move || {
+                        closed_cb.store(true, Ordering::Release);
+                    }),
+                    on_event_for_view: Rc::new(move |vid, view_gen, _src, ev| {
+                        runner(&sess_ev, vid, view_gen, ev);
+                    }),
+                    ..UiCallbacks::default()
+                },
+            ))
+            .child(
+                nsh_base::button()
+                    .test_id("test-deliver-notify")
+                    .h(px(16.0))
+                    .on_press(move || {
+                        let vid = sess_nt.top_view_id();
+                        let view_gen = sess_nt.view_generation(vid);
+                        let notify_ev = UiEventPayload {
+                            event: "hostNotify".into(),
+                            component: "host".into(),
+                            id: "host".into(),
+                            action: Some("hostNotify".into()),
+                            payload: Some(serde_json::json!({ "type": "clipboard.change" })),
+                            value: None,
+                            values: sess_nt.form_values_snapshot(vid),
+                            state: sess_nt.view_state_snapshot(vid),
+                            text: String::new(),
+                            window_pinned: false,
+                        };
+                        notify_runner(&sess_nt, vid, view_gen, notify_ev);
+                    })
+                    .child(text("notify")),
+            )
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(410.0), Points(560.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start stateful js clipboard extension test");
+
+    // Initial render shows both deduplicated items.
+    app.wait_for("ALPHA_SNIPPET")?;
+    app.wait_for("BETA_NOTE")?;
+
+    // Search filters to BETA_NOTE; clear button restores ALPHA_SNIPPET.
+    app.type_text("id:card-input-q", "BETA")?;
+    app.wait_for("BETA_NOTE")?;
+    app.wait_for_gone("ALPHA_SNIPPET", Duration::from_secs(2))?;
+    app.press("id:card-btn-clearSearch")?;
+    app.wait_for("ALPHA_SNIPPET")?;
+
+    // Pin item 1 (ALPHA_SNIPPET) and switch to favorites tab.
+    app.press("id:card-btn-clip-pin-1")?;
+    app.press("id:card-tab-tab-pinned")?;
+    app.wait_for("ALPHA_SNIPPET")?;
+    app.wait_for_gone("BETA_NOTE", Duration::from_secs(2))?;
+
+    // Switch back to all and clear unpinned via native confirm dialog.
+    app.press("id:card-tab-tab-all")?;
+    app.wait_for("BETA_NOTE")?;
+    app.press("id:card-btn-clearUnpinned")?;
+    app.wait_for("id:card-confirm-accept")?;
+    app.press("id:card-confirm-accept")?;
+    app.wait_for_gone("BETA_NOTE", Duration::from_secs(2))?;
+    app.wait_for("ALPHA_SNIPPET")?;
+
+    // Live background event pushes notifyUI and refreshes open UI without polling!
+    ev_host.dispatch_event(ExtensionEvent {
+        event_type: "clipboard.change".into(),
+        payload: serde_json::json!({ "kind": "text", "text": "GAMMA_LIVE", "hash": "h3", "sourceApp": "wt.exe" }),
+        target_extension_id: None,
+    });
+    ev_host.flush();
+    // Forward the hostNotify event to the mounted session (mirrors shell/mod.rs pump).
+    app.press("id:test-deliver-notify")?;
+    app.wait_for("GAMMA_LIVE")?;
+
+    // Trigger actions and paste pass target_hwnd=42 through HostActionBridge and call closeUI().
+    app.press("id:card-btn-clip-actions-1")?;
+    app.press("id:card-list-item-clip-row-1")?;
+    assert!(closed_flag.load(Ordering::Acquire));
+    let br = bridge_rec.lock().unwrap();
+    assert_eq!(br.triggers, vec![("ALPHA_SNIPPET".to_owned(), 42)]);
+    assert_eq!(br.pastes.len(), 1);
+    assert_eq!(br.pastes[0].0, 42);
+    ev_host.shutdown();
+    Ok(())
+}
+
+#[test]
+fn ui_engine_doc_vertical_shortcuts_work_inside_single_line_input()
+-> Result<(), Box<dyn std::error::Error>> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session_fill};
+    use mioclip_exec::ui::WindowId;
+    use nsh_core::prelude::*;
+
+    let doc: mioclip_exec::ui::UiDoc = serde_json::from_value(serde_json::json!({
+        "title": "Nav Shortcut Test",
+        "width": 360,
+        "header": {
+            "type": "input",
+            "id": "q",
+            "autoFocus": true,
+            "placeholder": "search"
+        },
+        "blocks": [
+            { "type": "text", "id": "hint", "text": "body" }
+        ],
+        "shortcuts": {
+            "down": { "action": "moveDown" },
+            "up": { "action": "moveUp" },
+            "tab": { "action": "toggleTab" }
+        }
+    }))?;
+
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_cb = Arc::clone(&seen);
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(909), doc.clone());
+        let seen_ev = Arc::clone(&seen_cb);
+        let cbs = UiCallbacks {
+            on_event_for_view: Rc::new(move |_vid, _gen, _src, ev| {
+                if let Some(act) = ev.action {
+                    seen_ev.lock().unwrap().push(act);
+                }
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(380.0))
+            .h(px(320.0))
+            .child(render_ui_session_fill(sess, String::new(), false, cbs))
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(380.0), Points(320.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start doc vertical shortcut test");
+
+    app.wait_for("id:card-input-q")?;
+    app.press_key("down")?;
+    app.press_key("up")?;
+    app.press_key("tab")?;
+    app.wait(Duration::from_millis(20))?;
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec!["moveDown", "moveUp", "toggleTab"]
+    );
+    Ok(())
+}
+
+#[test]
+fn todo_extension_config_and_full_lifecycle_work_end_to_end()
+-> Result<(), Box<dyn std::error::Error>> {
+    use mioclip_exec::ui::{UiEnvelope, UiEventPayload, UiSession, ViewId, WindowId};
+    use mioclip_exec::{Effect, Invocation, LiveUiCallback, with_live_ui};
+    use mioclip_ext::ScriptSource;
+    use mioclip_ext::keycombo::Modifiers;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    let tmp = std::env::temp_dir().join(format!("mioclip_todo_e2e_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let pkg = tmp.join("pkg-com.mioclip.extension.todo.mioclipext");
+    std::fs::create_dir_all(&pkg)?;
+    let sync_dir = tmp.join("sync_storage");
+    let storage_dir = tmp.join("local_storage");
+    let data_dir = tmp.join("data");
+
+    // 1. Validate Config.yaml parses cleanly with quoted colons and expected fields.
+    let cfg_yaml = r#"name:
+  en: Todo List
+  zh-CN: 待办事项
+identifier: com.mioclip.extension.todo
+version: "1.0.0"
+icon: check-square
+positionMode: cursor
+commands:
+  - id: open
+    title:
+      zh-CN: 打开待办清单
+      en: Open Todo List
+    mode: panel
+module: main.js
+description:
+  en: "Lightweight cloud-synced todo board: add selected text as a task or open anytime via shortcut."
+  zh-CN: "轻量跨设备同步待办清单：划词一键加入待办，也可通过快捷键随时打开待办面板，支持筛选、星标置顶与完成清理。"
+"#;
+    std::fs::write(pkg.join("Config.yaml"), cfg_yaml)?;
+    let scanned = mioclip_ext::registry::scan_directory(&tmp)?;
+    assert_eq!(scanned.len(), 1);
+    assert!(
+        scanned[0].error.is_none(),
+        "scan error: {:?}",
+        scanned[0].error
+    );
+    let ext = scanned[0].extension.as_ref().expect("parsed extension");
+    assert_eq!(
+        ext.position_mode,
+        Some(mioclip_ext::WindowPositionMode::Cursor)
+    );
+    assert_eq!(ext.commands.len(), 1);
+    assert_eq!(ext.commands[0].id, "open");
+
+    // 2. Load the live installed Todo main.js if present; otherwise skip JS check cleanly.
+    let installed_dir = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .map(|p| {
+            p.join("com.unifan.mioclip")
+                .join("extensions")
+                .join("pkg-com.mioclip.extension.todo.mioclipext")
+        });
+    let Some(todo_dir) = installed_dir.filter(|p| p.join("main.js").is_file()) else {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Ok(());
+    };
+    let installed_scan = mioclip_ext::registry::scan_directory(todo_dir.parent().unwrap())?;
+    let todo_entry = installed_scan
+        .iter()
+        .find(|e| e.identifier.as_deref() == Some("com.mioclip.extension.todo"))
+        .expect("installed todo extension");
+    assert!(
+        todo_entry.error.is_none(),
+        "installed todo scan error: {:?}",
+        todo_entry.error
+    );
+
+    let js_src = ScriptSource::File("main.js".into());
+    let ext_id = "com.mioclip.extension.todo";
+    let opts = HashMap::new();
+    let inv = Invocation {
+        full_text: "Ship 0.6.0",
+        matched: "Ship 0.6.0",
+        html: None,
+        markdown: None,
+        options: &opts,
+        boolean_options: None,
+        number_options: None,
+        item: None,
+        modifiers: Modifiers::default(),
+        can_paste: false,
+        can_cut: false,
+        app_name: "code",
+        process: "code.exe",
+        copy_shortcut: Default::default(),
+        paste_shortcut: Default::default(),
+        paste_settle_ms: None,
+    };
+
+    // 3. Execute commands.open() -> valid UiDoc + UiSession.
+    let open_eff = mioclip_exec::with_extension_scope(
+        Some(storage_dir.clone()),
+        Some(sync_dir.clone()),
+        Some(data_dir.clone()),
+        ext_id.into(),
+        || {
+            mioclip_exec::module_rt::execute_module_command(
+                &js_src,
+                Some(&todo_dir),
+                "open",
+                None,
+                &inv,
+            )
+        },
+    )?;
+    let Effect::ShowUi(doc) = open_eff else {
+        panic!("expected Effect::ShowUi from todo open(), got {open_eff:?}");
+    };
+    let mut sess = UiSession::new(WindowId(77), *doc)?;
+
+    let mut seq = 0u64;
+    let mut dispatch = |sess: &mut UiSession,
+                        action: &str,
+                        value: Option<serde_json::Value>,
+                        payload: Option<serde_json::Value>,
+                        values: HashMap<String, serde_json::Value>| {
+        seq += 1;
+        let cur_seq = seq;
+        let emitted: Arc<Mutex<Vec<UiEnvelope>>> = Arc::new(Mutex::new(Vec::new()));
+        let em_cb = Arc::clone(&emitted);
+        let inner_seq = std::sync::atomic::AtomicU64::new(0);
+        let live_cb: LiveUiCallback = Arc::new(move |update, ignore| {
+            let s = inner_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            em_cb.lock().unwrap().push(UiEnvelope {
+                window_id: WindowId(77),
+                view_id: ViewId(1),
+                generation: 1,
+                execution_id: mioclip_exec::ui::ExecutionId(cur_seq),
+                sequence: s,
+                update,
+                single_entry_ignore_missing: ignore,
+            });
+        });
+        let ev = UiEventPayload {
+            event: "press".into(),
+            component: "button".into(),
+            id: "test".into(),
+            action: Some(action.into()),
+            payload,
+            value,
+            values,
+            state: sess.top().unwrap().model.state.clone(),
+            text: String::new(),
+            window_pinned: false,
+        };
+        mioclip_exec::with_extension_scope(
+            Some(storage_dir.clone()),
+            Some(sync_dir.clone()),
+            Some(data_dir.clone()),
+            ext_id.into(),
+            || {
+                with_live_ui(live_cb, || {
+                    mioclip_exec::module_rt::execute_module_card_event(
+                        &js_src,
+                        Some(&todo_dir),
+                        &ev,
+                        None,
+                        &inv,
+                    )
+                    .expect("todo ui event");
+                });
+            },
+        );
+        for env in emitted.lock().unwrap().drain(..) {
+            sess.ensure_execution_for_envelope(&env);
+            let outcome = sess.apply_envelope(env);
+            assert!(
+                !matches!(outcome, mioclip_exec::ui::EnvelopeOutcome::Rejected(_)),
+                "unexpected envelope rejection for action {action}: {outcome:?}"
+            );
+        }
+    };
+
+    // 4. Add -> star -> toggle done -> cycleTab -> clearDone.
+    let mut vals = HashMap::new();
+    vals.insert("newTodo".into(), serde_json::json!("Buy milk"));
+    dispatch(&mut sess, "add", None, None, vals);
+    let todos_after_add = mioclip_exec::storage::get(&sync_dir, ext_id, "todos")?;
+    let arr = todos_after_add.as_array().expect("todos array");
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["title"], "Buy milk");
+    let item_id = arr[0]["id"].as_u64().unwrap();
+
+    dispatch(
+        &mut sess,
+        "star",
+        None,
+        Some(serde_json::json!({ "id": item_id })),
+        HashMap::new(),
+    );
+    let todos_starred = mioclip_exec::storage::get(&sync_dir, ext_id, "todos")?;
+    assert_eq!(todos_starred[0]["starred"], true);
+
+    dispatch(
+        &mut sess,
+        "toggle",
+        None,
+        Some(serde_json::json!({ "id": item_id })),
+        HashMap::new(),
+    );
+    let todos_done = mioclip_exec::storage::get(&sync_dir, ext_id, "todos")?;
+    assert_eq!(todos_done[0]["done"], true);
+
+    dispatch(&mut sess, "cycleTab", None, None, HashMap::new());
+    assert_eq!(sess.top().unwrap().model.state["tab"], "done");
+
+    dispatch(&mut sess, "clearDone", None, None, HashMap::new());
+    let todos_cleared = mioclip_exec::storage::get(&sync_dir, ext_id, "todos")?;
+    assert_eq!(todos_cleared.as_array().unwrap().len(), 0);
+
+    // 5. Verify selection bar action populates "加入待办".
+    let populated = mioclip_exec::module_rt::populate_module(&js_src, Some(&todo_dir), &inv, 200)?;
+    assert_eq!(populated.len(), 1);
+    assert!(populated[0].title.contains("待办") || populated[0].title.contains("Todo"));
+
+    let _ = std::fs::remove_dir_all(&tmp);
     Ok(())
 }

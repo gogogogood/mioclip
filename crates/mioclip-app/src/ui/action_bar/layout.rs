@@ -173,7 +173,7 @@ pub struct ResultBubbleState {
     pub image_size: Option<(f32, f32)>,
     pub bubble_id: u64,
     pub window: mioclip_exec::BubbleWindowOpts,
-    pub card: Option<mioclip_exec::card::ResultCardDoc>,
+    pub ui_doc: Option<mioclip_exec::ui::UiDoc>,
     pub work_area: Option<[f32; 4]>,
 }
 

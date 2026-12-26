@@ -13,7 +13,7 @@ use super::{
 
 /// Streamed update emitted while handling a declarative UI event (`onUIAction`).
 #[derive(Debug, Clone)]
-pub enum CardStreamEvent {
+pub enum UiStreamEvent {
     Envelope(Box<mioclip_exec::ui::UiEnvelope>),
     Error(String),
     Done,
@@ -63,9 +63,9 @@ pub(super) fn deliver_ui_envelope(
     }
 }
 
-pub(super) fn send_card_stream_cancelable(
-    tx: &async_channel::Sender<CardStreamEvent>,
-    ev: CardStreamEvent,
+pub(super) fn send_ui_stream_cancelable(
+    tx: &async_channel::Sender<UiStreamEvent>,
+    ev: UiStreamEvent,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> bool {
     let mut pending = ev;
@@ -101,7 +101,7 @@ pub(super) fn find_module_script_source(
     None
 }
 
-pub(super) fn build_settings_exec_context(ext_id: &str) -> Option<action_runner::CardExecContext> {
+pub(super) fn build_settings_exec_context(ext_id: &str) -> Option<action_runner::UiExecContext> {
     let m = MODEL.lock().unwrap();
     let entry = m
         .entries
@@ -117,7 +117,7 @@ pub(super) fn build_settings_exec_context(ext_id: &str) -> Option<action_runner:
     let boolean_options = mioclip_runtime::catalog::resolve_boolean_options(ext);
     let number_options = mioclip_runtime::catalog::resolve_number_options(ext);
     let secret_options = mioclip_runtime::catalog::resolve_secret_options(ext);
-    Some(action_runner::CardExecContext {
+    Some(action_runner::UiExecContext {
         extension_id: ext_id.to_owned(),
         base_dir: Some(entry.path.clone()),
         script_source,
@@ -133,6 +133,8 @@ pub(super) fn build_settings_exec_context(ext_id: &str) -> Option<action_runner:
         can_cut: false,
         process: String::new(),
         policy: mioclip_core::manifest::ProcessActionPolicy::default(),
+        target_hwnd: 0,
+        command_id: None,
     })
 }
 
@@ -141,19 +143,19 @@ pub(super) fn run_settings_ui_channel(
     session_id: u64,
     view_id: mioclip_exec::ui::ViewId,
     generation: u64,
-    event: Option<mioclip_exec::card::CardEventPayload>,
-) -> async_channel::Receiver<CardStreamEvent> {
+    event: Option<mioclip_exec::ui::UiEventPayload>,
+) -> async_channel::Receiver<UiStreamEvent> {
     let (tx, rx) = async_channel::bounded(64);
     let Some(ctx) = build_settings_exec_context(ext_id) else {
         return rx;
     };
     let (cancel, exec_id) = {
         let mut m = MODEL.lock().unwrap();
-        if let Some(prev) = m.card_cancels.remove(&session_id) {
+        if let Some(prev) = m.ui_cancels.remove(&session_id) {
             prev.store(true, Ordering::Release);
         }
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        m.card_cancels.insert(session_id, Arc::clone(&cancel));
+        m.ui_cancels.insert(session_id, Arc::clone(&cancel));
         m.settings_sessions.insert(session_id, ext_id.to_owned());
         let exec_id = mioclip_exec::ui::ExecutionId(m.next_exec_id);
         m.next_exec_id = m.next_exec_id.saturating_add(1);
@@ -163,7 +165,7 @@ pub(super) fn run_settings_ui_channel(
         let tx_live = tx.clone();
         let c_live = Arc::clone(&cancel);
         let seq = std::sync::atomic::AtomicU64::new(1);
-        let live_cb: mioclip_exec::LiveCardCallback = Arc::new(move |upd, ign| {
+        let live_cb: mioclip_exec::LiveUiCallback = Arc::new(move |upd, ign| {
             let s = seq.fetch_add(1, Ordering::AcqRel);
             let env = mioclip_exec::ui::UiEnvelope {
                 window_id: mioclip_exec::ui::WindowId(session_id),
@@ -174,9 +176,9 @@ pub(super) fn run_settings_ui_channel(
                 update: upd,
                 single_entry_ignore_missing: ign,
             };
-            let _ = send_card_stream_cancelable(
+            let _ = send_ui_stream_cancelable(
                 &tx_live,
-                CardStreamEvent::Envelope(Box::new(env)),
+                UiStreamEvent::Envelope(Box::new(env)),
                 &c_live,
             );
         });
@@ -184,13 +186,13 @@ pub(super) fn run_settings_ui_channel(
         let c_fb = Arc::clone(&cancel);
         let fb_seq = std::sync::atomic::AtomicU64::new(1_000_000);
         mioclip_exec::with_cancel(Arc::clone(&cancel), || {
-            mioclip_exec::with_live_card(live_cb, || {
+            mioclip_exec::with_live_ui(live_cb, || {
                 action_runner::run_settings_ui_with_callbacks(&ctx, event.as_ref(), move |fb| {
                     if c_fb.load(Ordering::Acquire) {
                         return;
                     }
                     match fb {
-                        action_runner::ActionFeedback::Card { doc } => {
+                        action_runner::ActionFeedback::Ui { doc } => {
                             let s = fb_seq.fetch_add(1, Ordering::AcqRel);
                             let env = mioclip_exec::ui::UiEnvelope {
                                 window_id: mioclip_exec::ui::WindowId(session_id),
@@ -201,16 +203,16 @@ pub(super) fn run_settings_ui_channel(
                                 update: mioclip_exec::ui::UiUpdate::Replace { doc },
                                 single_entry_ignore_missing: false,
                             };
-                            let _ = send_card_stream_cancelable(
+                            let _ = send_ui_stream_cancelable(
                                 &tx_fb,
-                                CardStreamEvent::Envelope(Box::new(env)),
+                                UiStreamEvent::Envelope(Box::new(env)),
                                 &c_fb,
                             );
                         }
                         action_runner::ActionFeedback::Error { message } => {
-                            let _ = send_card_stream_cancelable(
+                            let _ = send_ui_stream_cancelable(
                                 &tx_fb,
-                                CardStreamEvent::Error(message),
+                                UiStreamEvent::Error(message),
                                 &c_fb,
                             );
                         }
@@ -221,15 +223,15 @@ pub(super) fn run_settings_ui_channel(
         });
         {
             let mut m = MODEL.lock().unwrap();
-            if m.card_cancels
+            if m.ui_cancels
                 .get(&session_id)
                 .is_some_and(|cur| Arc::ptr_eq(cur, &cancel))
             {
-                m.card_cancels.remove(&session_id);
+                m.ui_cancels.remove(&session_id);
                 m.settings_sessions.remove(&session_id);
             }
         }
-        let _ = tx.try_send(CardStreamEvent::Done);
+        let _ = tx.try_send(UiStreamEvent::Done);
     });
     rx
 }
@@ -260,7 +262,7 @@ pub(super) fn deliver_feedback_with_bubble(
     };
     let is_detached_stream = bubble_id != 0 && {
         let m = MODEL.lock().unwrap();
-        m.pinned_card_ids.contains(&bubble_id) || m.detached_bubble_ids.contains(&bubble_id)
+        m.pinned_ui_ids.contains(&bubble_id) || m.detached_bubble_ids.contains(&bubble_id)
     };
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if !is_detached_stream
@@ -282,7 +284,7 @@ pub(super) fn deliver_feedback_with_bubble(
                 return false;
             }
             let is_detached_stream = bubble_id != 0
-                && (m.pinned_card_ids.contains(&bubble_id)
+                && (m.pinned_ui_ids.contains(&bubble_id)
                     || m.detached_bubble_ids.contains(&bubble_id));
             let rev = if is_detached_stream {
                 m.revision
@@ -318,13 +320,13 @@ pub(super) fn deliver_feedback_with_bubble(
             EVENT_WAITER.notify();
             true
         }
-        action_runner::ActionFeedback::Card { doc } => {
+        action_runner::ActionFeedback::Ui { doc } => {
             let mut m = MODEL.lock().unwrap();
             if cancel.load(Ordering::Acquire) {
                 return false;
             }
             let is_detached_stream = bubble_id != 0
-                && (m.pinned_card_ids.contains(&bubble_id)
+                && (m.pinned_ui_ids.contains(&bubble_id)
                     || m.detached_bubble_ids.contains(&bubble_id));
             let rev = if is_detached_stream {
                 m.revision
@@ -359,7 +361,7 @@ pub(super) fn deliver_feedback_with_bubble(
                 "preview": true,
                 "bubbleId": bubble_id,
                 "window": doc.window,
-                "card": doc,
+                "uiDoc": doc,
                 "workArea": work_area,
             })
             .to_string();
@@ -380,7 +382,7 @@ pub(super) fn deliver_feedback_with_bubble(
                 return false;
             }
             let is_detached_stream = bubble_id != 0
-                && (m.pinned_card_ids.contains(&bubble_id)
+                && (m.pinned_ui_ids.contains(&bubble_id)
                     || m.detached_bubble_ids.contains(&bubble_id));
             let rev = if is_detached_stream {
                 m.revision
@@ -479,12 +481,12 @@ pub(super) fn deliver_feedback_with_bubble(
     }
 }
 
-pub(crate) fn revoke_extension_cards(m: &mut Model, ext_id: &str) {
+pub(crate) fn revoke_extension_uis(m: &mut Model, ext_id: &str) {
     if let Some(cancel) = &m.active_cancel {
         cancel.store(true, Ordering::Release);
     }
     let mut dropped_ids = Vec::new();
-    m.card_contexts.retain(|(id, ctx)| {
+    m.ui_contexts.retain(|(id, ctx)| {
         if ctx.extension_id == ext_id {
             dropped_ids.push(*id);
             false
@@ -493,9 +495,9 @@ pub(crate) fn revoke_extension_cards(m: &mut Model, ext_id: &str) {
         }
     });
     for id in &dropped_ids {
-        m.pinned_card_ids.remove(id);
+        m.pinned_ui_ids.remove(id);
         m.detached_bubble_ids.remove(id);
-        if let Some(cancel) = m.card_cancels.remove(id) {
+        if let Some(cancel) = m.ui_cancels.remove(id) {
             cancel.store(true, Ordering::Release);
         }
     }
@@ -515,7 +517,7 @@ pub(crate) fn revoke_extension_cards(m: &mut Model, ext_id: &str) {
         }
     });
     for sid in dropped_settings {
-        if let Some(cancel) = m.card_cancels.remove(&sid) {
+        if let Some(cancel) = m.ui_cancels.remove(&sid) {
             cancel.store(true, Ordering::Release);
         }
     }

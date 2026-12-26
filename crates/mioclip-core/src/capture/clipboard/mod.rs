@@ -32,6 +32,7 @@ mod backup;
 mod session;
 
 pub use backup::ClipboardBackup;
+pub(crate) use session::read_text_locked;
 pub use session::{
     extract_cf_html_fragment, read_html, read_text, write_file_drop, write_image, write_text,
     write_transient_text,
@@ -61,7 +62,7 @@ use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, IDC_HAND, IDC_IBEAM, Lo
 use uiautomation::controls::ControlType;
 
 use crate::hook::gesture::Trigger;
-use session::{ClipboardSession, read_text_locked};
+use session::ClipboardSession;
 
 /// Polling granularity while waiting for the target app to fill the clipboard,
 /// once the dense phase below is over.
@@ -277,6 +278,7 @@ impl ClipboardTier {
         let backup = ClipboardBackup::snapshot()?;
         let snapshot_ms = snapshot_started.elapsed().as_millis() as u64;
 
+        let _internal = crate::clipboard_monitor::begin_internal_write();
         let result = self.try_copy(&backup, staged_write_ms, copy_shortcut, copy_budget);
 
         tracing::debug!(

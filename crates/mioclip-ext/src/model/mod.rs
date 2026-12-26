@@ -352,6 +352,52 @@ impl Platform {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommandMode {
+    #[default]
+    Panel,
+    Silent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionCommand {
+    pub id: String,
+    pub title: String,
+    pub mode: CommandMode,
+}
+
+/// Popup placement mode for panel/detached extension windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowPositionMode {
+    /// Open near the mouse cursor, clamped to the current screen's work area.
+    #[default]
+    Cursor,
+    /// Restore the last saved global position and size.
+    Remember,
+    /// Remember a separate position per monitor, falling back to near-cursor on unseen screens.
+    PerScreen,
+}
+
+impl WindowPositionMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "cursor" => Some(Self::Cursor),
+            "remember" => Some(Self::Remember),
+            "perscreen" | "per_screen" | "per-screen" => Some(Self::PerScreen),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cursor => "cursor",
+            Self::Remember => "remember",
+            Self::PerScreen => "perScreen",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Extension {
     pub version: Option<String>,
@@ -362,6 +408,10 @@ pub struct Extension {
     pub description: Option<String>,
     pub platforms: Vec<Platform>,
     pub entitlements: Vec<String>,
+    pub events: Vec<String>,
+    pub commands: Vec<ExtensionCommand>,
+    pub position_mode: Option<WindowPositionMode>,
+    pub lock_position_mode: bool,
     pub capture_html: bool,
     pub settings_ui: bool,
     pub options: Vec<OptionDef>,
@@ -476,6 +526,29 @@ impl Extension {
                 description: localized(root.get("description")),
                 platforms,
                 entitlements: string_list(root.get("entitlements")),
+                events: string_list(root.get("events")),
+                commands: build_commands(root, &mut warnings),
+                position_mode: match root
+                    .get("position mode")
+                    .or_else(|| root.get("positionMode"))
+                    .or_else(|| root.get("position_mode"))
+                    .and_then(Value::as_str)
+                {
+                    Some(raw) => {
+                        let parsed = WindowPositionMode::parse(raw);
+                        if parsed.is_none() {
+                            warnings.push(format!("unknown positionMode {raw:?}; ignored"));
+                        }
+                        parsed
+                    }
+                    None => None,
+                },
+                lock_position_mode: root
+                    .get("lock position mode")
+                    .or_else(|| root.get("lockPositionMode"))
+                    .or_else(|| root.get("lock_position_mode"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 capture_html: root
                     .get("capture html")
                     .and_then(Value::as_bool)
@@ -492,6 +565,66 @@ impl Extension {
             warnings,
         })
     }
+}
+
+fn build_commands(root: &Value, warnings: &mut Vec<String>) -> Vec<ExtensionCommand> {
+    let Some(raw_list) = root.get("commands") else {
+        return Vec::new();
+    };
+    let Some(arr) = raw_list.as_array() else {
+        warnings.push("commands must be an array; ignored".into());
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (idx, item) in arr.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            warnings.push(format!("command {} must be an object; skipped", idx + 1));
+            continue;
+        };
+        let Some(id_raw) = obj
+            .get("identifier")
+            .or_else(|| obj.get("id"))
+            .and_then(Value::as_str)
+        else {
+            warnings.push(format!("command {} missing id; skipped", idx + 1));
+            continue;
+        };
+        let id = id_raw.trim();
+        let valid_id = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if !valid_id {
+            warnings.push(format!(
+                "command {} has invalid id {:?}; skipped",
+                idx + 1,
+                id
+            ));
+            continue;
+        }
+        if !seen.insert(id.to_owned()) {
+            warnings.push(format!("duplicate command id {:?}; skipped", id));
+            continue;
+        }
+        let title = localized(obj.get("title")).unwrap_or_else(|| id.to_owned());
+        let mode = match obj
+            .get("mode")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("silent") => CommandMode::Silent,
+            _ => CommandMode::Panel,
+        };
+        out.push(ExtensionCommand {
+            id: id.to_owned(),
+            title,
+            mode,
+        });
+    }
+    out
 }
 
 fn collect_action_platforms(actions: &[Action], out: &mut Vec<Platform>) {

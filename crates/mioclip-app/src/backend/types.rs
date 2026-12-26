@@ -95,6 +95,17 @@ pub struct ExtensionAppFilterView {
     pub apps: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionCommandItem {
+    pub id: String,
+    pub title: String,
+    pub mode: String,
+    pub hotkey: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionItem {
@@ -130,6 +141,18 @@ pub struct ExtensionItem {
     pub fields: Vec<ExtensionField>,
     #[serde(default)]
     pub has_settings_ui: bool,
+    #[serde(default)]
+    pub commands: Vec<ExtensionCommandItem>,
+    #[serde(default)]
+    pub events: Vec<String>,
+    #[serde(default)]
+    pub entitlements: Vec<String>,
+    #[serde(default)]
+    pub position_mode: Option<String>,
+    #[serde(default)]
+    pub default_position_mode: Option<String>,
+    #[serde(default)]
+    pub lock_position_mode: bool,
     #[serde(default)]
     pub app_filter: Option<ExtensionAppFilterView>,
 }
@@ -317,6 +340,10 @@ pub struct AppSnapshot {
     pub update_priority: String,
     #[serde(default)]
     pub shortcut_enabled: bool,
+    #[serde(default = "default_tools_hotkey")]
+    pub tools_hotkey: String,
+    #[serde(default)]
+    pub tools_shortcut_enabled: bool,
     #[serde(default = "default_accent")]
     pub accent: String,
     #[serde(default = "default_material")]
@@ -327,6 +354,8 @@ pub struct AppSnapshot {
     pub check_ext_updates_on_startup: bool,
     #[serde(default)]
     pub verbose_diag_log: bool,
+    #[serde(default)]
+    pub extension_hotkeys: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub auto: bool,
     #[serde(default)]
@@ -387,6 +416,9 @@ fn default_bar_size() -> u8 {
 fn default_hotkey() -> String {
     "Ctrl+Alt+Q".to_owned()
 }
+fn default_tools_hotkey() -> String {
+    "Ctrl+Shift+Space".to_owned()
+}
 fn default_update_priority() -> String {
     "mirror".to_owned()
 }
@@ -416,11 +448,14 @@ impl Default for AppSnapshot {
             hotkey: default_hotkey(),
             update_priority: default_update_priority(),
             shortcut_enabled: false,
+            tools_hotkey: default_tools_hotkey(),
+            tools_shortcut_enabled: false,
             accent: default_accent(),
             material: default_material(),
             silent_start: false,
             check_ext_updates_on_startup: true,
             verbose_diag_log: false,
+            extension_hotkeys: std::collections::HashMap::new(),
             auto: false,
             hold: false,
             fallback: true,
@@ -488,8 +523,8 @@ pub struct ResultPayload {
     pub bubble_id: u64,
     #[serde(default)]
     pub window: mioclip_exec::BubbleWindowOpts,
-    #[serde(default)]
-    pub card: Option<mioclip_exec::card::ResultCardDoc>,
+    #[serde(default, alias = "card")]
+    pub ui_doc: Option<mioclip_exec::ui::UiDoc>,
     #[serde(default)]
     pub work_area: Option<[f32; 4]>,
 }

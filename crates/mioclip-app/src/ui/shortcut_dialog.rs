@@ -117,7 +117,9 @@ fn key_token_from_key(key: &str) -> Option<String> {
 }
 
 pub fn key_event_to_shortcut(ev: &KeyEvent) -> ShortcutCapture {
-    if ev.repeat || ev.is_composing {
+    // The recorder pad is not a text input, so IME-processed keys
+    // (Windows VK_PROCESSKEY) must still fall through to physical `ev.code`.
+    if ev.repeat {
         return ShortcutCapture::Ignore;
     }
 
@@ -139,7 +141,6 @@ pub fn key_event_to_shortcut(ev: &KeyEvent) -> ShortcutCapture {
             | "CapsLock"
             | "NumLock"
             | "ScrollLock"
-            | "Unidentified"
     ) || matches!(
         ev.code.as_ref(),
         "ControlLeft"
@@ -189,7 +190,13 @@ pub fn key_event_to_shortcut(ev: &KeyEvent) -> ShortcutCapture {
 
     let spec = parts.join("+");
     match Shortcut::parse(&spec, false) {
-        Ok(parsed) => ShortcutCapture::Recorded(parsed.label()),
+        Ok(parsed) => {
+            #[cfg(target_os = "macos")]
+            let label = parsed.label().replace("Win+", "Cmd+");
+            #[cfg(not(target_os = "macos"))]
+            let label = parsed.label();
+            ShortcutCapture::Recorded(label)
+        }
         Err(_) => ShortcutCapture::Ignore,
     }
 }
@@ -694,5 +701,66 @@ mod tests {
         );
         rep.repeat = true;
         assert_eq!(key_event_to_shortcut(&rep), ShortcutCapture::Ignore);
+    }
+
+    #[test]
+    fn records_windows_ime_and_macos_dead_keys_by_physical_code() {
+        // Windows Chinese IME wraps Space as VK_PROCESSKEY (`is_composing = true`,
+        // `key = "Unidentified"`) while preserving physical `code` and modifiers.
+        let mut ime_space = mk_key(
+            "Unidentified",
+            "Space",
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+        );
+        ime_space.is_composing = true;
+        assert_eq!(
+            key_event_to_shortcut(&ime_space),
+            ShortcutCapture::Recorded("Ctrl+Shift+Space".to_owned())
+        );
+
+        // macOS Option dead keys (e.g. Option+E) report `key = "Unidentified"`
+        // with the physical `code` intact.
+        let dead_key = mk_key(
+            "Unidentified",
+            "KeyE",
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            key_event_to_shortcut(&dead_key),
+            ShortcutCapture::Recorded("Alt+E".to_owned())
+        );
+
+        // Truly unknown key (no physical code) is still ignored.
+        assert_eq!(
+            key_event_to_shortcut(&mk_key(
+                "Unidentified",
+                "",
+                Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                }
+            )),
+            ShortcutCapture::Ignore
+        );
+
+        // Modifier key alone with `key = "Unidentified"` is still ignored by `code`.
+        assert_eq!(
+            key_event_to_shortcut(&mk_key(
+                "Unidentified",
+                "ControlLeft",
+                Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                }
+            )),
+            ShortcutCapture::Ignore
+        );
     }
 }

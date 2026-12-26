@@ -437,7 +437,7 @@ fn dismiss_bar_keep_stream_preserves_cancel_and_queues_card_patches() {
         let prev = (
             m.source,
             m.active_cancel.take(),
-            std::mem::take(&mut m.card_cancels),
+            std::mem::take(&mut m.ui_cancels),
             std::mem::take(&mut m.event),
             std::mem::take(&mut m.pending_ui_envelopes),
             m.pending_ui_bytes,
@@ -489,7 +489,7 @@ fn dismiss_bar_keep_stream_preserves_cancel_and_queues_card_patches() {
         m.dismiss_bar_keep_stream(7);
         assert_eq!(m.source, 0);
         assert!(m.active_cancel.is_none());
-        assert!(m.card_cancels.contains_key(&7));
+        assert!(m.ui_cancels.contains_key(&7));
         assert_eq!(m.event, "result-init");
         assert_eq!(m.pending_ui_envelopes.len(), 2);
         let still_cancelled = cancel.load(Ordering::Acquire);
@@ -508,17 +508,17 @@ fn dismiss_bar_keep_stream_preserves_cancel_and_queues_card_patches() {
         let env2 = m.pop_next_ui_envelope().expect("env2");
         assert!(m.pop_next_ui_envelope().is_none());
 
-        // Explicit cancel_card_stream(7) cancels the stream and clears bubble 7's envelopes.
+        // Explicit cancel_ui_stream(7) cancels the stream and clears bubble 7's envelopes.
         m.pending_ui_envelopes
             .push_back((7, 64, make_env(3, "eng-a", "stale-7")));
-        m.cancel_card_stream(7);
+        m.cancel_ui_stream(7);
         let cancelled_after_stream = cancel.load(Ordering::Acquire);
         let envs_after_stream = m.pending_ui_envelopes.len();
 
         // Restore global MODEL state.
         m.source = prev_source;
         m.active_cancel = prev_cancel;
-        m.card_cancels = prev_card_cancels;
+        m.ui_cancels = prev_card_cancels;
         m.event = prev_event;
         m.pending_ui_envelopes = prev_envs;
         m.pending_ui_bytes = prev_bytes;
@@ -616,46 +616,129 @@ fn revoke_extension_cards_cancels_settings_sessions_and_cancel_cleans_map() {
         atomic::{AtomicBool, Ordering},
     };
     let mut m = super::MODEL.lock().unwrap();
-    let prev_cancels = std::mem::take(&mut m.card_cancels);
+    let prev_cancels = std::mem::take(&mut m.ui_cancels);
     let prev_sessions = std::mem::take(&mut m.settings_sessions);
     let prev_active = m.active_cancel.take();
 
     let c_target = Arc::new(AtomicBool::new(false));
     let c_other = Arc::new(AtomicBool::new(false));
-    m.card_cancels.insert(900_001, Arc::clone(&c_target));
+    m.ui_cancels.insert(900_001, Arc::clone(&c_target));
     m.settings_sessions.insert(900_001, "ext.target".into());
-    m.card_cancels.insert(900_002, Arc::clone(&c_other));
+    m.ui_cancels.insert(900_002, Arc::clone(&c_other));
     m.settings_sessions.insert(900_002, "ext.other".into());
 
-    super::revoke_extension_cards(&mut m, "ext.target");
+    super::revoke_extension_uis(&mut m, "ext.target");
     assert!(c_target.load(Ordering::Acquire));
-    assert!(!m.card_cancels.contains_key(&900_001));
+    assert!(!m.ui_cancels.contains_key(&900_001));
     assert!(!m.settings_sessions.contains_key(&900_001));
     assert!(!c_other.load(Ordering::Acquire));
     assert!(m.settings_sessions.contains_key(&900_002));
 
-    // Explicit cancel_card_stream removes both cancel token and settings session owner.
-    m.cancel_card_stream(900_002);
+    // Explicit cancel_ui_stream removes both cancel token and settings session owner.
+    m.cancel_ui_stream(900_002);
     assert!(c_other.load(Ordering::Acquire));
-    assert!(!m.card_cancels.contains_key(&900_002));
+    assert!(!m.ui_cancels.contains_key(&900_002));
     assert!(!m.settings_sessions.contains_key(&900_002));
 
     // Simulate stale worker completion check (Arc::ptr_eq) must not remove a newer token.
     let c_old = Arc::new(AtomicBool::new(false));
     let c_new = Arc::new(AtomicBool::new(false));
-    m.card_cancels.insert(900_003, Arc::clone(&c_new));
+    m.ui_cancels.insert(900_003, Arc::clone(&c_new));
     m.settings_sessions.insert(900_003, "ext.other".into());
-    if m.card_cancels
+    if m.ui_cancels
         .get(&900_003)
         .is_some_and(|cur| Arc::ptr_eq(cur, &c_old))
     {
-        m.card_cancels.remove(&900_003);
+        m.ui_cancels.remove(&900_003);
         m.settings_sessions.remove(&900_003);
     }
-    assert!(m.card_cancels.contains_key(&900_003));
+    assert!(m.ui_cancels.contains_key(&900_003));
     assert!(m.settings_sessions.contains_key(&900_003));
 
-    m.card_cancels = prev_cancels;
+    m.ui_cancels = prev_cancels;
     m.settings_sessions = prev_sessions;
     m.active_cancel = prev_active;
+}
+
+#[test]
+fn tools_bar_builds_direct_button_for_single_command_and_submenu_for_multi_command() {
+    let dir = std::env::temp_dir().join(format!("mioclip_tools_bar_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let p_single = dir.join("single.mioclipext");
+    let p_multi = dir.join("multi.mioclipext");
+    std::fs::create_dir_all(&p_single).unwrap();
+    std::fs::create_dir_all(&p_multi).unwrap();
+    std::fs::write(
+        p_single.join("Config.yaml"),
+        "name: Single\nidentifier: ext.single\nicon: clipboard\ncommands:\n  - id: open\n    title: Open Single\nmodule: main.js\n",
+    )
+    .unwrap();
+    std::fs::write(p_single.join("main.js"), "module.exports = {};").unwrap();
+    std::fs::write(
+        p_multi.join("Config.yaml"),
+        "name: Multi\nidentifier: ext.multi\nicon: zap\ncommands:\n  - id: a\n    title: Cmd A\n  - id: b\n    title: Cmd B\nmodule: main.js\n",
+    )
+    .unwrap();
+    std::fs::write(p_multi.join("main.js"), "module.exports = {};").unwrap();
+
+    let scanned = mioclip_ext::registry::scan_directory(&dir).unwrap();
+    assert_eq!(scanned.len(), 2);
+
+    let mut m = super::MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    let prev_entries = std::mem::replace(&mut m.entries, scanned);
+    let prev_order = std::mem::replace(
+        &mut m.prefs.extension_order,
+        vec!["ext.single".into(), "ext.multi".into()],
+    );
+    let prev_disabled_cmds = std::mem::take(&mut m.prefs.disabled_commands);
+    let prev_disabled_exts = std::mem::take(&mut m.prefs.disabled_extensions);
+
+    // 1. Single -> direct button; Multi -> submenu with 2 items.
+    let (btns, roots, labels, _place) = m
+        .build_tools_bar_payload(200.0, 200.0, Some([0.0, 0.0, 1920.0, 1080.0]))
+        .expect("tools bar payload");
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0]["title"], "Single");
+    assert_eq!(labels[0]["hasSubmenu"], false);
+    assert_eq!(labels[1]["title"], "Multi");
+    assert_eq!(labels[1]["hasSubmenu"], true);
+    assert_eq!(labels[1]["submenu"].as_array().unwrap().len(), 2);
+    assert_eq!(btns.len(), 4);
+    assert_eq!(roots, vec![0, 1, 1, 1]);
+    assert!(matches!(
+        &btns[0].target,
+        mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id }
+            if extension_id == "ext.single" && command_id == "open"
+    ));
+    assert!(matches!(
+        &btns[1].target,
+        mioclip_runtime::types::LiveAction::ExtensionCommandGroup
+    ));
+
+    // 2. Disabling 1 of 2 commands unwraps Multi to a direct button automatically.
+    m.prefs.disabled_commands.push("ext.multi#a".into());
+    let (btns2, _roots2, labels2, _) = m
+        .build_tools_bar_payload(200.0, 200.0, Some([0.0, 0.0, 1920.0, 1080.0]))
+        .expect("tools bar after disabling cmd a");
+    assert_eq!(labels2[1]["hasSubmenu"], false);
+    assert_eq!(btns2.len(), 2);
+    assert!(matches!(
+        &btns2[1].target,
+        mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id }
+            if extension_id == "ext.multi" && command_id == "b"
+    ));
+
+    // 3. Disabling all commands hides all items (returns None).
+    m.prefs.disabled_commands.push("ext.multi#b".into());
+    m.prefs.disabled_commands.push("ext.single#open".into());
+    assert!(
+        m.build_tools_bar_payload(200.0, 200.0, Some([0.0, 0.0, 1920.0, 1080.0]))
+            .is_none()
+    );
+
+    m.entries = prev_entries;
+    m.prefs.extension_order = prev_order;
+    m.prefs.disabled_commands = prev_disabled_cmds;
+    m.prefs.disabled_extensions = prev_disabled_exts;
+    let _ = std::fs::remove_dir_all(&dir);
 }

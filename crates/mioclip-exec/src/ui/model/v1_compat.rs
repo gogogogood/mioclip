@@ -1,4 +1,4 @@
-//! Insert position helper, V1 compatibility `ResultCardDoc::apply_patch`, and reorder tests.
+//! Insert position helper, V1 compatibility `UiDoc::apply_patch`, and reorder tests.
 
 use super::*;
 
@@ -28,12 +28,12 @@ pub(super) fn insert_into_vec(
 }
 
 // ---------------------------------------------------------------------------
-// V1 compatibility `ResultCardDoc::apply_patch`
+// V1 compatibility `UiDoc::apply_patch`
 // ---------------------------------------------------------------------------
 
-impl ResultCardDoc {
+impl UiDoc {
     /// Applies a V1-compatible partial patch to the node matching `target_id`.
-    pub fn apply_patch(&mut self, target_id: &str, mut patch: CardNodePatch) -> bool {
+    pub fn apply_patch(&mut self, target_id: &str, mut patch: UiNodePatch) -> bool {
         let mut count = 0usize;
         sanitize_style_ref(&mut patch.style);
         if let Some(sub) = &mut patch.subtitle {
@@ -81,7 +81,7 @@ impl ResultCardDoc {
     }
 }
 
-fn v1_apply_text_patch(target: &mut String, patch: &CardNodePatch) {
+fn v1_apply_text_patch(target: &mut String, patch: &UiNodePatch) {
     if let Some(t) = &patch.text {
         *target = t.clone();
         clamp_text(target);
@@ -91,7 +91,7 @@ fn v1_apply_text_patch(target: &mut String, patch: &CardNodePatch) {
     }
 }
 
-fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNodePatch) -> bool {
+fn v1_patch_node_recursive(node: &mut UiNode, target_id: &str, patch: &UiNodePatch) -> bool {
     if node.id() == Some(target_id) {
         if let Some(replacement) = &patch.replace {
             *node = (**replacement).clone();
@@ -106,7 +106,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
             }
         }
         match node {
-            CardNode::Group {
+            UiNode::Group {
                 title,
                 status,
                 collapsed,
@@ -128,7 +128,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return true;
             }
-            CardNode::Tabs { value, .. } => {
+            UiNode::Tabs { value, .. } => {
                 let mut hit = patch.hidden.is_some() || patch.style.is_some();
                 if let Some(v) = &patch.value {
                     *value = v.clone();
@@ -136,7 +136,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::ListItem {
+            UiNode::ListItem {
                 title,
                 subtitle,
                 trailing,
@@ -172,10 +172,10 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Row { children, .. }
-            | CardNode::Col { children, .. }
-            | CardNode::Canvas { children, .. }
-            | CardNode::Scroll { children, .. } => {
+            UiNode::Row { children, .. }
+            | UiNode::Col { children, .. }
+            | UiNode::Canvas { children, .. }
+            | UiNode::Scroll { children, .. } => {
                 let mut hit = patch.hidden.is_some() || patch.style.is_some();
                 if let Some(ch) = &patch.children {
                     *children = ch.clone();
@@ -183,7 +183,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Text { text, .. } | CardNode::Markdown { text, .. } => {
+            UiNode::Text { text, .. } | UiNode::Markdown { text, .. } => {
                 let mut hit = patch.hidden.is_some() || patch.style.is_some();
                 if patch.text.is_some() || patch.append_text.is_some() {
                     v1_apply_text_patch(text, patch);
@@ -191,7 +191,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Progress { value, label, .. } => {
+            UiNode::Progress { value, label, .. } => {
                 let mut hit = patch.hidden.is_some() || patch.style.is_some();
                 if let Some(v) = &patch.value
                     && let Ok(f) = v.parse::<f32>()
@@ -205,13 +205,13 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Icon { .. } | CardNode::Divider { .. } => {
+            UiNode::Icon { .. } | UiNode::Divider { .. } => {
                 return patch.hidden.is_some() || patch.style.is_some();
             }
-            CardNode::Spacer { .. } => {
+            UiNode::Spacer { .. } => {
                 return patch.hidden.is_some();
             }
-            CardNode::Button {
+            UiNode::Button {
                 label,
                 variant,
                 disabled,
@@ -232,7 +232,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Menu {
+            UiNode::Menu {
                 label,
                 variant,
                 disabled,
@@ -260,7 +260,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Image {
+            UiNode::Image {
                 src,
                 svg,
                 data_uri,
@@ -276,7 +276,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Input {
+            UiNode::Input {
                 value,
                 disabled,
                 input_type,
@@ -300,7 +300,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Select {
+            UiNode::Select {
                 value,
                 options,
                 disabled,
@@ -321,7 +321,7 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Toggle {
+            UiNode::Toggle {
                 label,
                 checked,
                 disabled,
@@ -342,23 +342,23 @@ fn v1_patch_node_recursive(node: &mut CardNode, target_id: &str, patch: &CardNod
                 }
                 return hit;
             }
-            CardNode::Unknown => return false,
+            UiNode::Unknown => return false,
         }
     }
 
     match node {
-        CardNode::Row { children, .. }
-        | CardNode::Col { children, .. }
-        | CardNode::Canvas { children, .. }
-        | CardNode::Scroll { children, .. }
-        | CardNode::Group { children, .. } => {
+        UiNode::Row { children, .. }
+        | UiNode::Col { children, .. }
+        | UiNode::Canvas { children, .. }
+        | UiNode::Scroll { children, .. }
+        | UiNode::Group { children, .. } => {
             for ch in children {
                 if v1_patch_node_recursive(ch, target_id, patch) {
                     return true;
                 }
             }
         }
-        CardNode::Tabs { tabs, .. } => {
+        UiNode::Tabs { tabs, .. } => {
             for tab in tabs {
                 if tab.id == target_id {
                     let mut hit = false;
@@ -400,7 +400,7 @@ mod reorder_tests {
 
     #[test]
     fn reorder_child_moves_items_and_rejects_noop_or_oob() {
-        let doc: ResultCardDoc = serde_json::from_value(serde_json::json!({
+        let doc: UiDoc = serde_json::from_value(serde_json::json!({
             "blocks": [
                 {
                     "type": "col",

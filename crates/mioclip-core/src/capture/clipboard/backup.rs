@@ -174,6 +174,7 @@ impl ClipboardBackup {
     /// acquisitions could — and on a desktop with a clipboard manager running,
     /// did — win the first and lose the second.
     pub fn read_result_and_restore(&self) -> Option<String> {
+        let _internal = crate::clipboard_monitor::begin_internal_write();
         // Before anyone takes the lock: if the app answered our copy key with a
         // promise rather than with bytes, this is where that promise becomes
         // bytes, cheaply. Doing it after opening the clipboard is what costs a
@@ -262,6 +263,7 @@ impl ClipboardBackup {
         if self.formats.is_empty() {
             return;
         }
+        let _internal = crate::clipboard_monitor::begin_internal_write();
         match write_back(&self.formats, provoked, OPEN_ATTEMPTS) {
             Restored::Done => {
                 LOST_RESTORES.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -315,6 +317,7 @@ enum Restored {
 /// Best-effort per format: one that fails is skipped rather than aborting the
 /// rest, since a partial restore still beats none.
 fn write_back(formats: &[FormatEntry], provoked: Option<&str>, attempts: u32) -> Restored {
+    let _internal = crate::clipboard_monitor::begin_internal_write();
     let Some(_session) = ClipboardSession::open_with(attempts) else {
         return Restored::Busy;
     };

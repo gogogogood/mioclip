@@ -3,7 +3,7 @@
 
 use mioclip_exec::{
     media::{ResolvedImage, fetch_and_cache_remote_image, peek_cached_remote_image},
-    ui::{CardNode, NodeKey},
+    ui::{NodeKey, UiNode},
 };
 use nsh_base::{MarkdownOptions, TextViewLinks, button, text_view, theme};
 use nsh_core::{element::ImageSrc, prelude::*};
@@ -15,14 +15,14 @@ use crate::ui::{
         interaction::ViewCtx,
         style::{
             apply_reactive_style_and_visibility, font_weight_token, render_icon_or_svg,
-            resolve_card_color, resolve_node_style, text_size_px, tone_color, wrap_rect,
+            resolve_node_style, resolve_ui_color, text_size_px, tone_color, wrap_rect,
         },
     },
 };
 
 pub(crate) fn render_display_node(
     key: NodeKey,
-    node: &CardNode,
+    node: &UiNode,
     ctx: &ViewCtx,
     in_row: bool,
     active_list_sig: Option<Signal<Option<NodeKey>>>,
@@ -36,7 +36,7 @@ pub(crate) fn render_display_node(
     let init_vis = node.visibility();
 
     match node {
-        CardNode::ListItem {
+        UiNode::ListItem {
             common,
             title,
             subtitle,
@@ -77,7 +77,7 @@ pub(crate) fn render_display_node(
                     ns_title
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::ListItem { title, .. } => Some(SharedString::from(title)),
+                            UiNode::ListItem { title, .. } => Some(SharedString::from(title)),
                             _ => None,
                         })
                         .unwrap_or_else(|| SharedString::from(title_fb.clone()))
@@ -94,7 +94,7 @@ pub(crate) fn render_display_node(
                     ns_sub
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::ListItem { subtitle, .. } => {
+                            UiNode::ListItem { subtitle, .. } => {
                                 Some(subtitle.is_some_and(|x| !x.is_empty()))
                             }
                             _ => None,
@@ -108,7 +108,7 @@ pub(crate) fn render_display_node(
                     ns_sub
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::ListItem { subtitle, .. } => subtitle.map(SharedString::from),
+                            UiNode::ListItem { subtitle, .. } => subtitle.map(SharedString::from),
                             _ => None,
                         })
                         .or_else(|| fb.clone().map(SharedString::from))
@@ -136,7 +136,7 @@ pub(crate) fn render_display_node(
                     ns_trail
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::ListItem { trailing, .. } => {
+                            UiNode::ListItem { trailing, .. } => {
                                 Some(trailing.is_some_and(|x| !x.is_empty()))
                             }
                             _ => None,
@@ -150,7 +150,7 @@ pub(crate) fn render_display_node(
                     ns_trail
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::ListItem { trailing, .. } => trailing.map(SharedString::from),
+                            UiNode::ListItem { trailing, .. } => trailing.map(SharedString::from),
                             _ => None,
                         })
                         .or_else(|| fb.clone().map(SharedString::from))
@@ -168,7 +168,7 @@ pub(crate) fn render_display_node(
                     ns_sel
                         .and_then(|s| s.try_get())
                         .and_then(|n| match n {
-                            CardNode::ListItem { selected, .. } => Some(selected),
+                            UiNode::ListItem { selected, .. } => Some(selected),
                             _ => None,
                         })
                         .unwrap_or(is_selected_init)
@@ -192,7 +192,7 @@ pub(crate) fn render_display_node(
                             ns_sel
                                 .and_then(|sg| sg.try_get())
                                 .and_then(|n| match n {
-                                    CardNode::ListItem { disabled, .. } => Some(disabled),
+                                    UiNode::ListItem { disabled, .. } => Some(disabled),
                                     _ => None,
                                 })
                                 .unwrap_or(dis_init)
@@ -205,7 +205,7 @@ pub(crate) fn render_display_node(
                         let is_sel = ns_sel
                             .and_then(|sg| sg.try_get())
                             .and_then(|n| match n {
-                                CardNode::ListItem { selected, .. } => Some(selected),
+                                UiNode::ListItem { selected, .. } => Some(selected),
                                 _ => None,
                             })
                             .unwrap_or(is_selected_init);
@@ -247,7 +247,7 @@ pub(crate) fn render_display_node(
                         let is_sel = ns_sel
                             .and_then(|sg| sg.try_get())
                             .and_then(|n| match n {
-                                CardNode::ListItem { selected, .. } => Some(selected),
+                                UiNode::ListItem { selected, .. } => Some(selected),
                                 _ => None,
                             })
                             .unwrap_or(is_selected_init);
@@ -289,7 +289,7 @@ pub(crate) fn render_display_node(
                 init_vis,
             )
         }
-        CardNode::Text {
+        UiNode::Text {
             common,
             text: content,
             tone,
@@ -312,7 +312,7 @@ pub(crate) fn render_display_node(
                 ns_txt
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Text { text, .. } => Some(SharedString::from(text)),
+                        UiNode::Text { text, .. } => Some(SharedString::from(text)),
                         _ => None,
                     })
                     .unwrap_or_else(|| SharedString::from(content_fb.clone()))
@@ -320,7 +320,7 @@ pub(crate) fn render_display_node(
             .min_w(px(0.0))
             .style_with(move |s| {
                 let (cur_tone, cur_size, cur_weight, cur_st) = if let Some(ns) = ns_sty
-                    && let Some(CardNode::Text {
+                    && let Some(UiNode::Text {
                         common,
                         tone,
                         size,
@@ -334,7 +334,7 @@ pub(crate) fn render_display_node(
                         resolve_node_style(&m, &common.style)
                     } else {
                         match common.style {
-                            Some(mioclip_exec::card::StyleRef::Inline(st)) => Some(*st),
+                            Some(mioclip_exec::ui::StyleRef::Inline(st)) => Some(*st),
                             _ => None,
                         }
                     };
@@ -359,7 +359,7 @@ pub(crate) fn render_display_node(
                 let color = cur_st
                     .as_ref()
                     .and_then(|st| st.color.as_ref())
-                    .and_then(resolve_card_color)
+                    .and_then(resolve_ui_color)
                     .unwrap_or_else(|| tone_color(cur_tone.as_deref()));
                 s.text_size(px(fsize))
                     .font_weight(fweight)
@@ -388,7 +388,7 @@ pub(crate) fn render_display_node(
                 init_vis,
             )
         }
-        CardNode::Markdown {
+        UiNode::Markdown {
             common,
             text: content,
             ..
@@ -412,7 +412,7 @@ pub(crate) fn render_display_node(
                 let text_val = ns_md
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Markdown { text, .. } => Some(text),
+                        UiNode::Markdown { text, .. } => Some(text),
                         _ => None,
                     })
                     .unwrap_or_else(|| content_fb.clone());
@@ -440,7 +440,7 @@ pub(crate) fn render_display_node(
                 init_vis,
             )
         }
-        CardNode::Icon {
+        UiNode::Icon {
             common,
             name,
             size,
@@ -451,7 +451,7 @@ pub(crate) fn render_display_node(
             let color = st
                 .as_ref()
                 .and_then(|s| s.color.as_ref())
-                .and_then(resolve_card_color)
+                .and_then(resolve_ui_color)
                 .unwrap_or_else(|| tone_color(tone.as_deref()));
             let mut wrap = view().child(render_icon_or_svg(name, size.unwrap_or(14.5), color));
             if let Some(nid) = &common.id {
@@ -465,7 +465,7 @@ pub(crate) fn render_display_node(
                 init_vis,
             )
         }
-        CardNode::Image {
+        UiNode::Image {
             common,
             svg: img_svg,
             data_uri,
@@ -490,7 +490,7 @@ pub(crate) fn render_display_node(
             let media = dynamic(move || {
                 let (cur_svg, cur_uri, cur_path, cur_remote, cur_w, cur_h, cur_fit) =
                     if let Some(ns) = ns_img
-                        && let Some(CardNode::Image {
+                        && let Some(UiNode::Image {
                             svg,
                             data_uri,
                             file_path,
@@ -603,9 +603,9 @@ pub(crate) fn render_display_node(
             let img_id_r = img_id.clone();
             let ctx_p = ctx.clone();
             let ctx_r = ctx.clone();
-            let mut wrap = view().child(media);
+            let mut wrap = view().flex_shrink_0().child(media);
             if let Some(p_spec) = press_spec {
-                wrap = wrap.on_press(move || {
+                wrap = wrap.cursor_pointer().on_press(move || {
                     ctx_p.dispatch_spec(&p_spec, "press", "image", &img_id, None, false);
                 });
             }
@@ -625,7 +625,7 @@ pub(crate) fn render_display_node(
                 init_vis,
             )
         }
-        CardNode::Progress {
+        UiNode::Progress {
             common,
             value: init_val,
             label: init_lbl,
@@ -644,7 +644,7 @@ pub(crate) fn render_display_node(
                 let lbl = ns_lbl
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Progress { label, .. } => Some(label),
+                        UiNode::Progress { label, .. } => Some(label),
                         _ => None,
                     })
                     .unwrap_or_else(|| init_l.clone());
@@ -662,14 +662,14 @@ pub(crate) fn render_display_node(
                 let v = ns_val
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Progress { value, .. } => Some(value),
+                        UiNode::Progress { value, .. } => Some(value),
                         _ => None,
                     })
                     .unwrap_or(init_v);
                 let tone = ns_tone
                     .and_then(|s| s.try_get())
                     .and_then(|n| match n {
-                        CardNode::Progress { tone, .. } => Some(tone),
+                        UiNode::Progress { tone, .. } => Some(tone),
                         _ => None,
                     })
                     .unwrap_or_else(|| init_t.clone());
@@ -730,7 +730,7 @@ pub(crate) fn render_display_node(
                 init_vis,
             )
         }
-        CardNode::Divider {
+        UiNode::Divider {
             common, vertical, ..
         } => {
             let st = resolve_node_style(&meta, &common.style);
@@ -750,7 +750,7 @@ pub(crate) fn render_display_node(
                 init_vis,
             )
         }
-        CardNode::Spacer { common, size, .. } => {
+        UiNode::Spacer { common, size, .. } => {
             let mut sp = match size {
                 Some(px_val) => view().w(px(*px_val)).h(px(*px_val)).flex_shrink_0(),
                 None => view().flex_1(),

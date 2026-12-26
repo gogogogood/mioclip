@@ -132,7 +132,7 @@ pub fn result_bubble_size_for(state: &ResultBubbleState, detached: bool) -> (f32
         return (104.0, 35.0);
     }
     if state.ok
-        && let Some(card) = &state.card
+        && let Some(card) = &state.ui_doc
     {
         let mut w = card.width.unwrap_or(420.0).clamp(240.0, 720.0);
         let mut h = card.max_height.unwrap_or(500.0).clamp(180.0, 640.0);
@@ -425,10 +425,10 @@ pub fn result_bubble(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn result_bubble_with_card(
+pub fn result_bubble_with_ui(
     state: ResultBubbleState,
-    card_doc_sig: Option<Signal<mioclip_exec::card::ResultCardDoc>>,
-    card_cbs: Option<crate::ui::ui_engine::CardCallbacks>,
+    card_doc_sig: Option<Signal<mioclip_exec::ui::UiDoc>>,
+    card_cbs: Option<crate::ui::ui_engine::UiCallbacks>,
     on_copy: impl Fn(ResultCopyPayload) + 'static,
     on_paste: impl Fn(String) + 'static,
     on_pin: impl Fn(ResultBubbleState) + 'static,
@@ -455,8 +455,8 @@ pub fn result_bubble_with_card(
 #[allow(clippy::too_many_arguments)]
 pub fn result_bubble_with_session(
     state: ResultBubbleState,
-    card_session: Option<crate::ui::ui_engine::CardSessionHandle>,
-    card_cbs: Option<crate::ui::ui_engine::CardCallbacks>,
+    ui_session: Option<crate::ui::ui_engine::UiSessionHandle>,
+    card_cbs: Option<crate::ui::ui_engine::UiCallbacks>,
     on_copy: impl Fn(ResultCopyPayload) + 'static,
     on_paste: impl Fn(String) + 'static,
     on_pin: impl Fn(ResultBubbleState) + 'static,
@@ -469,7 +469,7 @@ pub fn result_bubble_with_session(
         None,
         None,
         None,
-        card_session,
+        ui_session,
         card_cbs,
         Rc::new(on_copy),
         Rc::new(on_paste),
@@ -507,13 +507,13 @@ pub fn pinned_result_bubble(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn pinned_card_bubble(
+pub fn pinned_ui_bubble(
     state: ResultBubbleState,
     feedback: Signal<Option<SharedString>>,
     always_on_top: Signal<bool>,
     on_toggle_top: impl Fn() + 'static,
-    card_doc_sig: Signal<mioclip_exec::card::ResultCardDoc>,
-    card_cbs: crate::ui::ui_engine::CardCallbacks,
+    card_doc_sig: Signal<mioclip_exec::ui::UiDoc>,
+    card_cbs: crate::ui::ui_engine::UiCallbacks,
     on_copy: impl Fn(ResultCopyPayload) + 'static,
     on_paste: impl Fn(String) + 'static,
     on_close: impl Fn() + 'static,
@@ -536,13 +536,13 @@ pub fn pinned_card_bubble(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn pinned_card_session(
+pub fn pinned_ui_session(
     state: ResultBubbleState,
     feedback: Signal<Option<SharedString>>,
     always_on_top: Signal<bool>,
     on_toggle_top: impl Fn() + 'static,
-    card_session: crate::ui::ui_engine::CardSessionHandle,
-    card_cbs: crate::ui::ui_engine::CardCallbacks,
+    ui_session: crate::ui::ui_engine::UiSessionHandle,
+    card_cbs: crate::ui::ui_engine::UiCallbacks,
     on_copy: impl Fn(ResultCopyPayload) + 'static,
     on_paste: impl Fn(String) + 'static,
     on_close: impl Fn() + 'static,
@@ -553,7 +553,7 @@ pub fn pinned_card_session(
         Some(feedback),
         Some(always_on_top),
         None,
-        Some(card_session),
+        Some(ui_session),
         Some(card_cbs),
         Rc::new(on_copy),
         Rc::new(on_paste),
@@ -570,9 +570,9 @@ fn render_result_bubble_inner(
     detached: bool,
     feedback: Option<Signal<Option<SharedString>>>,
     always_on_top: Option<Signal<bool>>,
-    card_doc_sig: Option<Signal<mioclip_exec::card::ResultCardDoc>>,
-    card_session_opt: Option<crate::ui::ui_engine::CardSessionHandle>,
-    card_cbs: Option<crate::ui::ui_engine::CardCallbacks>,
+    card_doc_sig: Option<Signal<mioclip_exec::ui::UiDoc>>,
+    card_session_opt: Option<crate::ui::ui_engine::UiSessionHandle>,
+    card_cbs: Option<crate::ui::ui_engine::UiCallbacks>,
     on_copy: Rc<dyn Fn(ResultCopyPayload)>,
     on_paste: Rc<dyn Fn(String)>,
     on_pin: Option<Rc<dyn Fn(ResultBubbleState)>>,
@@ -662,11 +662,11 @@ fn render_result_bubble_inner(
                     .text_color(move || theme().destructive),
             )
     } else if state.ok
-        && let Some(card_initial) = state.card.clone()
+        && let Some(card_initial) = state.ui_doc.clone()
     {
         let session = card_session_opt.unwrap_or_else(|| {
             let doc_sig = card_doc_sig.unwrap_or_else(|| signal(card_initial.clone()));
-            let s = crate::ui::ui_engine::CardSessionHandle::new(
+            let s = crate::ui::ui_engine::UiSessionHandle::new(
                 mioclip_exec::ui::WindowId(state.bubble_id),
                 doc_sig.get_untracked(),
             );
@@ -698,7 +698,7 @@ fn render_result_bubble_inner(
             let on_tg = on_toggle_top.clone();
             let st_pn = state_for_pin.clone();
             let sess_pn = session.clone();
-            crate::ui::ui_engine::CardCallbacks {
+            crate::ui::ui_engine::UiCallbacks {
                 on_copy: Rc::new(move |t| on_cp(ResultCopyPayload::Text(t))),
                 on_paste: Rc::new(move |t| on_ps(t)),
                 on_pin: Rc::new(move || {
@@ -706,7 +706,7 @@ fn render_result_bubble_inner(
                         tg();
                     } else if let Some(cb) = &on_pn {
                         let mut snap = st_pn.clone();
-                        snap.card = Some(sess_pn.top_doc_snapshot());
+                        snap.ui_doc = Some(sess_pn.top_doc_snapshot());
                         cb(snap);
                     }
                 }),
@@ -721,7 +721,7 @@ fn render_result_bubble_inner(
             .unwrap_or_else(|| state.text.clone());
         let on_open_settings_cb = Rc::clone(&fallback_cbs.on_open_settings);
         let card_body = if is_resizable {
-            crate::ui::ui_engine::render_card_session_fill(
+            crate::ui::ui_engine::render_ui_session_fill(
                 session.clone(),
                 source_for_card,
                 detached,
@@ -733,7 +733,7 @@ fn render_result_bubble_inner(
             } else {
                 Some((card_h - 57.0).max(80.0))
             };
-            crate::ui::ui_engine::render_card_session(
+            crate::ui::ui_engine::render_ui_session(
                 session.clone(),
                 source_for_card,
                 detached,
@@ -806,7 +806,7 @@ fn render_result_bubble_inner(
             on_pin_card.map(|cb| {
                 bubble_icon_btn(IconName::Pin, pin_tip, "result-pin-btn", move || {
                     let mut snap = pin_state_card.clone();
-                    snap.card = Some(sess_for_pin.top_doc_snapshot());
+                    snap.ui_doc = Some(sess_for_pin.top_doc_snapshot());
                     cb(snap);
                 })
             })

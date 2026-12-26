@@ -171,6 +171,35 @@ pub fn write_text(raw_path: &str, content: &str) -> Result<(), String> {
     std::fs::write(&path, content.as_bytes()).map_err(|e| format!("failed to write file: {e}"))
 }
 
+/// Removes a regular file strictly confined inside the active extension's
+/// `dataDir` or `cacheDir`. Returns `Ok(false)` if the file does not exist.
+pub fn remove_file(raw_path: &str) -> Result<bool, String> {
+    let path = resolve_path(raw_path)?;
+    guard_not_protected_secret_path(&path)?;
+    let in_data_dir = crate::current_data_dir_target().is_some_and(|(root, ext_id)| {
+        let dir = crate::storage::extension_data_dir(&root, &ext_id);
+        crate::storage::path_is_inside_dir(&path, &dir)
+    });
+    let in_cache_dir = crate::current_cache_dir_target().is_some_and(|(root, ext_id)| {
+        let dir = crate::storage::extension_cache_dir(&root, &ext_id);
+        crate::storage::path_is_inside_dir(&path, &dir)
+    });
+    if !in_data_dir && !in_cache_dir {
+        return Err("fs.remove is only permitted inside extension dataDir or cacheDir".into());
+    }
+    match std::fs::metadata(&path) {
+        Ok(m) => {
+            if !m.is_file() {
+                return Err("target path is not a regular file".into());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("failed to stat file: {e}")),
+    }
+    std::fs::remove_file(&path).map_err(|e| format!("failed to remove file: {e}"))?;
+    Ok(true)
+}
+
 /// Appends UTF-8 text to a file (creating it and parent directories if missing),
 /// enforcing [`MAX_TEXT_FILE_BYTES`] on the resulting file size.
 pub fn append_text(raw_path: &str, content: &str) -> Result<(), String> {

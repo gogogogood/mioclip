@@ -595,8 +595,14 @@ fn range_and_number_with_unit_controls_work() -> Result<(), String> {
                     list_fields: None,
                 },
             ],
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
             has_settings_ui: false,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
         });
     }
     let mut app = start_app_with(
@@ -950,8 +956,14 @@ fn extensions_active_inactive_sections_collapse_toggle_and_version_error() -> Re
             default_icon: Some("sparkles".into()),
             description: None,
             fields: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
             has_settings_ui: false,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
         });
     let mut app = start_app_with(
         Arc::clone(&state),
@@ -1039,8 +1051,14 @@ fn extensions_center_handles_large_list_search_and_folder_ops() -> Result<(), St
             default_icon: Some("folder".into()),
             description: None,
             fields: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
             has_settings_ui: false,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
         }];
         for i in 1..=249_usize {
             let parent = if i <= 2 {
@@ -1065,8 +1083,14 @@ fn extensions_center_handles_large_list_search_and_folder_ops() -> Result<(), St
                 default_icon: None,
                 description: Some(format!("Synthetic item #{i}")),
                 fields: Vec::new(),
+                position_mode: None,
+                default_position_mode: None,
+                lock_position_mode: false,
                 app_filter: None,
                 has_settings_ui: false,
+                commands: Vec::new(),
+                events: Vec::new(),
+                entitlements: Vec::new(),
             });
         }
         s.snapshot.extensions = exts;
@@ -1281,7 +1305,7 @@ mioclip.fetch({url_json}, {{
                     image_size: None,
                     bubble_id: 0,
                     window: Default::default(),
-                    card: None,
+                    ui_doc: None,
                     work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
                 }));
             }

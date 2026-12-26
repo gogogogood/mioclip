@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::ui::schema::{
-    CardActionRef, CardActionSpec, CardMenuItem, CardNode, CardRect, CardSelectOption, NodeCommon,
-    ResultCardDoc, StyleRef,
+    NodeCommon, StyleRef, UiActionRef, UiActionSpec, UiDoc, UiMenuItem, UiNode, UiRect,
+    UiSelectOption,
 };
 
 pub const MAX_NODES: usize = 512;
@@ -33,7 +33,7 @@ pub(crate) fn sanitize_style_ref(style: &mut Option<StyleRef>) {
     }
 }
 
-pub(crate) fn sanitize_rect(rect: &mut Option<CardRect>) {
+pub(crate) fn sanitize_rect(rect: &mut Option<UiRect>) {
     if let Some(r) = rect.take() {
         *rect = Some(r.clamp());
     }
@@ -52,15 +52,15 @@ pub(crate) fn sanitize_common(common: &mut NodeCommon) {
     }
 }
 
-pub(crate) fn sanitize_action_map(on: &mut HashMap<String, CardActionRef>) {
+pub(crate) fn sanitize_action_map(on: &mut HashMap<String, UiActionRef>) {
     for r in on.values_mut() {
-        if let CardActionRef::Inline(spec) = r {
+        if let UiActionRef::Inline(spec) = r {
             spec.clamp();
         }
     }
 }
 
-pub(crate) fn sanitize_select_options(options: &mut Vec<CardSelectOption>) {
+pub(crate) fn sanitize_select_options(options: &mut Vec<UiSelectOption>) {
     const MAX_SELECT_OPTIONS: usize = 256;
     if options.len() > MAX_SELECT_OPTIONS {
         options.truncate(MAX_SELECT_OPTIONS);
@@ -71,7 +71,7 @@ pub(crate) fn sanitize_select_options(options: &mut Vec<CardSelectOption>) {
     }
 }
 
-pub(crate) fn sanitize_menu_items(items: &mut Vec<CardMenuItem>) {
+pub(crate) fn sanitize_menu_items(items: &mut Vec<UiMenuItem>) {
     const MAX_MENU_ITEMS: usize = 32;
     if items.len() > MAX_MENU_ITEMS {
         items.truncate(MAX_MENU_ITEMS);
@@ -81,7 +81,7 @@ pub(crate) fn sanitize_menu_items(items: &mut Vec<CardMenuItem>) {
             continue;
         }
         clamp_text(&mut item.label);
-        let shorthand = CardActionSpec {
+        let shorthand = UiActionSpec {
             copy: item.copy.take(),
             paste: item.paste.take(),
             speak: item.speak.take(),
@@ -101,7 +101,7 @@ pub(crate) fn sanitize_menu_items(items: &mut Vec<CardMenuItem>) {
         if !shorthand.is_empty() {
             item.on
                 .entry("press".to_owned())
-                .or_insert_with(|| CardActionRef::Inline(Box::new(shorthand)));
+                .or_insert_with(|| UiActionRef::Inline(Box::new(shorthand)));
         }
         sanitize_action_map(&mut item.on);
     }
@@ -235,12 +235,12 @@ pub fn interpolate_template(
 }
 
 /// Backward-compatible wrapper replacing `{{values.<key>}}` placeholders.
-pub fn interpolate_card_values(template: &str, values: &HashMap<String, Value>) -> String {
+pub fn interpolate_ui_values(template: &str, values: &HashMap<String, Value>) -> String {
     interpolate_template(template, values, &Value::Null)
 }
 
 pub(crate) fn sanitize_node(
-    node: &mut CardNode,
+    node: &mut UiNode,
     depth: usize,
     count: &mut usize,
 ) -> Result<(), String> {
@@ -255,18 +255,18 @@ pub(crate) fn sanitize_node(
         sanitize_common(common);
     }
     match node {
-        CardNode::Row { children, .. } => {
+        UiNode::Row { children, .. } => {
             for ch in children {
                 sanitize_node(ch, depth + 1, count)?;
             }
         }
-        CardNode::Col { on, children, .. } => {
+        UiNode::Col { on, children, .. } => {
             sanitize_action_map(on);
             for ch in children {
                 sanitize_node(ch, depth + 1, count)?;
             }
         }
-        CardNode::Group {
+        UiNode::Group {
             title,
             on,
             children,
@@ -278,7 +278,7 @@ pub(crate) fn sanitize_node(
                 sanitize_node(ch, depth + 1, count)?;
             }
         }
-        CardNode::Tabs {
+        UiNode::Tabs {
             value, tabs, on, ..
         } => {
             if value.is_empty()
@@ -294,7 +294,7 @@ pub(crate) fn sanitize_node(
                 }
             }
         }
-        CardNode::ListItem {
+        UiNode::ListItem {
             title,
             subtitle,
             trailing,
@@ -321,7 +321,7 @@ pub(crate) fn sanitize_node(
             if let Some(st) = search_text {
                 clamp_text(st);
             }
-            let shorthand = CardActionSpec {
+            let shorthand = UiActionSpec {
                 copy: copy.take(),
                 paste: paste.take(),
                 speak: speak.take(),
@@ -335,11 +335,11 @@ pub(crate) fn sanitize_node(
             };
             if !shorthand.is_empty() {
                 on.entry("press".to_owned())
-                    .or_insert_with(|| CardActionRef::Inline(Box::new(shorthand)));
+                    .or_insert_with(|| UiActionRef::Inline(Box::new(shorthand)));
             }
             sanitize_action_map(on);
         }
-        CardNode::Canvas {
+        UiNode::Canvas {
             width,
             height,
             children,
@@ -355,9 +355,10 @@ pub(crate) fn sanitize_node(
                 sanitize_node(ch, depth + 1, count)?;
             }
         }
-        CardNode::Scroll {
+        UiNode::Scroll {
             height,
             max_height,
+            estimated_item_height,
             on,
             children,
             ..
@@ -368,18 +369,21 @@ pub(crate) fn sanitize_node(
             *max_height = max_height
                 .filter(|x| x.is_finite())
                 .map(|x| x.clamp(24.0, 640.0));
+            *estimated_item_height = estimated_item_height
+                .filter(|x| x.is_finite())
+                .map(|x| x.clamp(16.0, 600.0));
             sanitize_action_map(on);
             for ch in children {
                 sanitize_node(ch, depth + 1, count)?;
             }
         }
-        CardNode::Text { text, .. } | CardNode::Markdown { text, .. } => {
+        UiNode::Text { text, .. } | UiNode::Markdown { text, .. } => {
             clamp_text(text);
         }
-        CardNode::Icon { size, .. } => {
+        UiNode::Icon { size, .. } => {
             *size = size.filter(|x| x.is_finite()).map(|x| x.clamp(10.0, 64.0));
         }
-        CardNode::Image {
+        UiNode::Image {
             src,
             svg,
             data_uri,
@@ -406,17 +410,17 @@ pub(crate) fn sanitize_node(
                 resolve_image_into_fields(src, svg, data_uri, file_path, remote_url);
             }
         }
-        CardNode::Progress { value, label, .. } => {
+        UiNode::Progress { value, label, .. } => {
             *value = value.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0));
             if let Some(lbl) = label {
                 clamp_text(lbl);
             }
         }
-        CardNode::Divider { .. } => {}
-        CardNode::Spacer { size, .. } => {
+        UiNode::Divider { .. } => {}
+        UiNode::Spacer { size, .. } => {
             *size = size.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 240.0));
         }
-        CardNode::Button {
+        UiNode::Button {
             label,
             tooltip,
             copy,
@@ -440,7 +444,7 @@ pub(crate) fn sanitize_node(
             if let Some(tip) = tooltip {
                 clamp_text(tip);
             }
-            let shorthand = CardActionSpec {
+            let shorthand = UiActionSpec {
                 copy: copy.take(),
                 paste: paste.take(),
                 speak: speak.take(),
@@ -457,11 +461,11 @@ pub(crate) fn sanitize_node(
             };
             if !shorthand.is_empty() {
                 on.entry("press".to_owned())
-                    .or_insert_with(|| CardActionRef::Inline(Box::new(shorthand)));
+                    .or_insert_with(|| UiActionRef::Inline(Box::new(shorthand)));
             }
             sanitize_action_map(on);
         }
-        CardNode::Menu {
+        UiNode::Menu {
             label,
             tooltip,
             placement,
@@ -497,17 +501,17 @@ pub(crate) fn sanitize_node(
                 .map(|x| x.clamp(120.0, 360.0));
             sanitize_menu_items(items);
         }
-        CardNode::Select { options, on, .. } => {
+        UiNode::Select { options, on, .. } => {
             sanitize_select_options(options);
             sanitize_action_map(on);
         }
-        CardNode::Toggle { label, on, .. } => {
+        UiNode::Toggle { label, on, .. } => {
             if let Some(lbl) = label {
                 clamp_text(lbl);
             }
             sanitize_action_map(on);
         }
-        CardNode::Input {
+        UiNode::Input {
             value,
             input_type,
             max_length,
@@ -527,7 +531,7 @@ pub(crate) fn sanitize_node(
             );
             sanitize_action_map(on);
         }
-        CardNode::Unknown => {}
+        UiNode::Unknown => {}
     }
     Ok(())
 }
@@ -557,22 +561,22 @@ pub(crate) fn resolve_image_into_fields(
     }
 }
 
-pub(crate) fn collect_defaults_from_node(node: &CardNode, out: &mut HashMap<String, Value>) {
+pub(crate) fn collect_defaults_from_node(node: &UiNode, out: &mut HashMap<String, Value>) {
     match node {
-        CardNode::Select { common, value, .. } | CardNode::Input { common, value, .. } => {
+        UiNode::Select { common, value, .. } | UiNode::Input { common, value, .. } => {
             if let Some(id) = common.id.as_deref().filter(|s| !s.is_empty()) {
                 out.entry(id.to_owned())
                     .or_insert_with(|| Value::String(value.clone()));
             }
         }
-        CardNode::Toggle {
+        UiNode::Toggle {
             common, checked, ..
         } => {
             if let Some(id) = common.id.as_deref().filter(|s| !s.is_empty()) {
                 out.entry(id.to_owned()).or_insert(Value::Bool(*checked));
             }
         }
-        CardNode::Tabs {
+        UiNode::Tabs {
             common,
             value,
             tabs,
@@ -593,11 +597,11 @@ pub(crate) fn collect_defaults_from_node(node: &CardNode, out: &mut HashMap<Stri
                 }
             }
         }
-        CardNode::Row { children, .. }
-        | CardNode::Col { children, .. }
-        | CardNode::Canvas { children, .. }
-        | CardNode::Scroll { children, .. }
-        | CardNode::Group { children, .. } => {
+        UiNode::Row { children, .. }
+        | UiNode::Col { children, .. }
+        | UiNode::Canvas { children, .. }
+        | UiNode::Scroll { children, .. }
+        | UiNode::Group { children, .. } => {
             for ch in children {
                 collect_defaults_from_node(ch, out);
             }
@@ -610,7 +614,7 @@ pub(crate) fn json_byte_size(v: &Value) -> usize {
     serde_json::to_vec(v).map_or(usize::MAX, |b| b.len())
 }
 
-impl ResultCardDoc {
+impl UiDoc {
     /// Validates and clamps dimensions, styles, depth, node count, state budget, and image sources.
     pub fn sanitize(mut self) -> Result<Self, String> {
         self.width = self
@@ -655,10 +659,10 @@ impl ResultCardDoc {
     }
 
     /// Resolves a named or inline action reference against `self.actions`.
-    pub fn resolve_action<'a>(&'a self, r: &'a CardActionRef) -> Option<&'a CardActionSpec> {
+    pub fn resolve_action<'a>(&'a self, r: &'a UiActionRef) -> Option<&'a UiActionSpec> {
         match r {
-            CardActionRef::Inline(spec) => Some(spec),
-            CardActionRef::Named(name) => self.actions.get(name),
+            UiActionRef::Inline(spec) => Some(spec),
+            UiActionRef::Named(name) => self.actions.get(name),
         }
     }
 

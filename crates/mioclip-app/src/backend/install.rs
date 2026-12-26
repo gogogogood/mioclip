@@ -316,7 +316,7 @@ pub fn finish(key: &str, confirm: bool) -> Result<()> {
         return Err(error);
     }
     if old.is_some() {
-        crate::backend::revoke_extension_cards(&mut model, &id);
+        crate::backend::revoke_extension_uis(&mut model, &id);
     }
     Ok(())
 }
@@ -403,7 +403,7 @@ pub fn install_from_store(
         return Err(error);
     }
     if updated {
-        crate::backend::revoke_extension_cards(&mut model, &id);
+        crate::backend::revoke_extension_uis(&mut model, &id);
     }
 
     Ok(crate::backend::types::StoreInstallResult {
@@ -635,7 +635,7 @@ pub fn finish_update_all(ticket: &str, confirm: bool, selected_ids: &[String]) -
 
         match step {
             Ok(()) => {
-                crate::backend::revoke_extension_cards(&mut model, &id);
+                crate::backend::revoke_extension_uis(&mut model, &id);
                 updated += 1;
             }
             Err(e) => failed.push(json!({
@@ -702,7 +702,7 @@ pub fn uninstall(id: &str) -> Result<()> {
         model.prefs = before;
         return Err(err);
     }
-    super::revoke_extension_cards(&mut model, id);
+    super::revoke_extension_uis(&mut model, id);
     mioclip_exec::storage::purge_extension_storage(
         settings::extension_data_dir().as_deref(),
         settings::extension_cache_dir().as_deref(),

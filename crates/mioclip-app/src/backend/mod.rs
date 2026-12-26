@@ -2,8 +2,8 @@
 
 mod api;
 pub mod backup;
-mod card_streams;
 mod clipboard_media;
+pub mod event_bus;
 pub mod extensions;
 pub mod iconify;
 pub mod install;
@@ -19,6 +19,7 @@ pub mod sub_bridge;
 #[cfg(test)]
 mod tests;
 mod types;
+mod ui_streams;
 mod window_positions;
 
 use std::sync::{Arc, atomic::Ordering};
@@ -33,9 +34,6 @@ use mioclip_runtime::{
 use nsh_core::prelude::blocking;
 
 pub use api::{AppBackend, LocalBoxFuture};
-pub use card_streams::CardStreamEvent;
-pub(crate) use card_streams::revoke_extension_cards;
-use card_streams::*;
 use clipboard_media::is_gif_file;
 pub(crate) use clipboard_media::{
     decode_gif_data_uri, rasterize_image_for_clipboard, stage_gif_for_clipboard,
@@ -52,5 +50,8 @@ pub(crate) use model::{
 use model::{MAX_PENDING_UI_BYTES, MAX_PENDING_UI_ENVELOPES, UI_QUEUE_CV};
 use preview_deliver::*;
 pub use types::*;
+pub use ui_streams::UiStreamEvent;
+pub(crate) use ui_streams::revoke_extension_uis;
+use ui_streams::*;
 pub use window_positions::RememberedWindowBounds;
 use window_positions::{MAX_WINDOW_POSITIONS, load_window_positions, save_window_positions};

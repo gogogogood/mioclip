@@ -165,7 +165,7 @@ pub fn read_text() -> Option<String> {
 ///
 /// `super::ole` sidesteps that entirely and is tried first. This is the
 /// fallback, so the timing stays: if it is ever slow, this says so.
-pub(super) fn read_text_locked() -> Option<String> {
+pub(crate) fn read_text_locked() -> Option<String> {
     let started = std::time::Instant::now();
     let text = read_text_inner();
     let elapsed = started.elapsed().as_millis() as u64;
@@ -272,6 +272,7 @@ pub fn write_text(text: &str) -> bool {
 
 /// Put transient plain text on the clipboard (delegates to [`write_text`] on Windows).
 pub fn write_transient_text(text: &str) -> bool {
+    let _internal = crate::clipboard_monitor::begin_internal_write();
     write_text(text)
 }
 

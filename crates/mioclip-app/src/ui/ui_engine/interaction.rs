@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use mioclip_exec::ui::{CardActionSpec, CardEventPayload, ViewId, interpolate_template};
+use mioclip_exec::ui::{UiActionSpec, UiEventPayload, ViewId, interpolate_template};
 use nsh_base::{button, dialog, theme};
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -12,23 +12,23 @@ use crate::{
     i18n::t_owned,
     ui::{
         surface::{text_muted, text_primary},
-        ui_engine::{CardCallbacks, store::CardSessionHandle},
+        ui_engine::{UiCallbacks, store::UiSessionHandle},
     },
 };
 
 #[derive(Clone)]
 pub(crate) struct ViewCtx {
-    pub session: CardSessionHandle,
+    pub session: UiSessionHandle,
     pub view_id: ViewId,
     pub source_text: String,
     pub pinned: bool,
-    pub cbs: CardCallbacks,
+    pub cbs: UiCallbacks,
 }
 
 impl ViewCtx {
     pub fn execute_spec_immediate(
         &self,
-        spec: &CardActionSpec,
+        spec: &UiActionSpec,
         event_name: &str,
         component: &str,
         id: &str,
@@ -87,7 +87,7 @@ impl ViewCtx {
             (self.cbs.on_close)();
         }
         if spec.has_callback() || fallback_callback {
-            let ev = CardEventPayload {
+            let ev = UiEventPayload {
                 event: event_name.to_owned(),
                 component: component.to_owned(),
                 id: id.to_owned(),
@@ -97,6 +97,7 @@ impl ViewCtx {
                 values: vals,
                 state,
                 text: self.source_text.clone(),
+                window_pinned: self.pinned,
             };
             let target_vid = if popped {
                 self.session.top_view_id()
@@ -112,7 +113,7 @@ impl ViewCtx {
 
     pub fn dispatch_spec(
         &self,
-        spec: &CardActionSpec,
+        spec: &UiActionSpec,
         event_name: &str,
         component: &str,
         id: &str,
@@ -153,7 +154,7 @@ impl ViewCtx {
 ///
 /// NSH automatically suppresses these bindings during active IME composition
 /// (`input.composition.is_some()` in headless and OS IME on desktop platforms).
-pub(crate) fn mount_card_keybindings(root_ctx: ViewCtx) -> AnyElement {
+pub(crate) fn mount_ui_keybindings(root_ctx: ViewCtx) -> AnyElement {
     use nsh_core::keymap::{Keystroke, OverFocused, When};
 
     fn safe_bind(stroke: &str, options: KeyOptions, handler: impl Fn(&str) + 'static) {
@@ -289,6 +290,8 @@ pub(crate) fn mount_card_keybindings(root_ctx: ViewCtx) -> AnyElement {
             let Some(spec) = meta.resolve_action(act_ref).cloned() else {
                 continue;
             };
+            let is_vertical_nav = matches!(norm.as_str(), "up" | "down" | "arrowup" | "arrowdown");
+            let is_explicit_tab = matches!(norm.as_str(), "tab" | "shift+tab");
             let is_edit_reserved = matches!(
                 norm.as_str(),
                 "mod+c" | "mod+v" | "mod+x" | "mod+a" | "mod+z"
@@ -297,10 +300,14 @@ pub(crate) fn mount_card_keybindings(root_ctx: ViewCtx) -> AnyElement {
                 || norm.contains("ctrl+")
                 || norm.contains("cmd+")
                 || norm.contains("alt+");
-            let (when, over_focused) = if is_edit_reserved || !has_mod_prefix {
-                (When::NotEditing, OverFocused::Never)
+            let (when, over_focused, repeat) = if is_vertical_nav {
+                (When::Always, OverFocused::Always, true)
+            } else if is_explicit_tab {
+                (When::Always, OverFocused::Always, false)
+            } else if is_edit_reserved || !has_mod_prefix {
+                (When::NotEditing, OverFocused::Never, false)
             } else {
-                (When::Always, OverFocused::Always)
+                (When::Always, OverFocused::Always, false)
             };
             let ctx_sc = ViewCtx {
                 session: s.clone(),
@@ -309,16 +316,21 @@ pub(crate) fn mount_card_keybindings(root_ctx: ViewCtx) -> AnyElement {
                 pinned: root_ctx.pinned,
                 cbs: root_ctx.cbs.clone(),
             };
+            let s_sc = s.clone();
             let norm_cb = norm.clone();
             safe_bind(
                 &norm,
                 KeyOptions {
                     scope: KeyScope::Window,
                     when,
+                    repeat,
                     over_focused,
                     ..Default::default()
                 },
                 move |_| {
+                    if is_vertical_nav && s_sc.focused_info(top_vid).2 {
+                        return;
+                    }
                     ctx_sc.dispatch_spec(&spec, "shortcut", "doc", &norm_cb, None, false);
                 },
             );
@@ -330,7 +342,7 @@ pub(crate) fn mount_card_keybindings(root_ctx: ViewCtx) -> AnyElement {
 }
 
 /// Renders the native non-blocking Toast pill overlay anchored at the bottom of the card.
-pub(crate) fn render_toast_overlay(session: CardSessionHandle) -> AnyElement {
+pub(crate) fn render_toast_overlay(session: UiSessionHandle) -> AnyElement {
     let s_chk = session.clone();
     when(
         move || s_chk.toast_sig.get().is_some(),
@@ -384,7 +396,7 @@ pub(crate) fn render_toast_overlay(session: CardSessionHandle) -> AnyElement {
 /// Renders the native Confirm modal overlay using NSH's semantic `dialog()` so
 /// focus is scoped strictly inside the modal while open (blocking clicks and
 /// Enter/Space presses on controls underneath).
-pub(crate) fn render_confirm_overlay(session: CardSessionHandle) -> AnyElement {
+pub(crate) fn render_confirm_overlay(session: UiSessionHandle) -> AnyElement {
     let s_chk = session.clone();
     when(
         move || s_chk.confirm_sig.get().is_some(),

@@ -14,11 +14,14 @@
 //! event loop.
 
 pub mod builtin;
-pub mod ui;
-pub use ui as card;
 pub mod fs_ops;
+pub mod host_bridge;
 pub mod http;
 pub mod javascript;
+pub mod ui;
+pub use javascript::event_host::{
+    EventExtSpec, ExtensionEvent, ExtensionEventHost, event_requires_entitlement,
+};
 pub mod media;
 pub mod module_rt;
 pub mod shell;
@@ -99,6 +102,8 @@ pub enum RememberPosition {
     Key(String),
 }
 
+pub use mioclip_ext::WindowPositionMode;
+
 /// Orthogonal window behavior and host top-bar button visibility options
 /// shared by `showText`, `showImage`, and `showUI` under `window: { ... }`.
 ///
@@ -115,6 +120,10 @@ pub struct BubbleWindowOpts {
     pub always_on_top: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remember_position: Option<RememberPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_mode: Option<WindowPositionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_position_mode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_copy: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,12 +144,46 @@ impl BubbleWindowOpts {
             && self.close_on_blur.is_none()
             && self.always_on_top.is_none()
             && self.remember_position.is_none()
+            && self.position_mode.is_none()
+            && self.lock_position_mode.is_none()
             && self.show_copy.is_none()
             && self.show_pin.is_none()
             && self.show_settings.is_none()
             && self.resizable.is_none()
             && self.min_width.is_none()
             && self.min_height.is_none()
+    }
+
+    /// Resolves the effective window position mode using:
+    /// `window lock > extension lock > user override > window default > extension default > rememberPosition fallback > cursor`.
+    pub fn resolve_position_mode(
+        &self,
+        ext_default: Option<WindowPositionMode>,
+        ext_locked: bool,
+        user_override: Option<WindowPositionMode>,
+    ) -> WindowPositionMode {
+        let legacy_fallback = || {
+            if self.remember_position_key().is_some() {
+                WindowPositionMode::Remember
+            } else {
+                WindowPositionMode::Cursor
+            }
+        };
+        if self.lock_position_mode == Some(true) {
+            return self.position_mode.unwrap_or_else(legacy_fallback);
+        }
+        if ext_locked {
+            return self
+                .position_mode
+                .or(ext_default)
+                .unwrap_or_else(legacy_fallback);
+        }
+        if let Some(u) = user_override {
+            return u;
+        }
+        self.position_mode
+            .or(ext_default)
+            .unwrap_or_else(legacy_fallback)
     }
 
     /// Sanitizes persistence slot keys and resizable min dimensions.
@@ -244,7 +287,7 @@ pub enum Effect {
         window: BubbleWindowOpts,
     },
     /// Show a declarative structured UI panel (`mioclip.showUI`).
-    ShowCard(Box<card::ResultCardDoc>),
+    ShowUi(Box<ui::UiDoc>),
     /// A tick or a cross.
     ShowStatus {
         ok: bool,
@@ -274,7 +317,7 @@ struct PerformOutcome {
     show_preview: bool,
     show_window: BubbleWindowOpts,
     show_image: Option<ImagePayload>,
-    show_card: Option<card::ResultCardDoc>,
+    show_ui: Option<ui::UiDoc>,
     show_settings: bool,
     failure_status: bool,
 }
@@ -323,7 +366,7 @@ pub type LiveShowCallback =
 
 /// Callback invoked when JS calls declarative UI APIs (`showUI`, `patchUI`, `setUIState`, `toast`, `pushUI`, `popUI`).
 /// The second argument is `single_entry_ignore_missing` for V1 single-node `patchUI(id, patch)` compat.
-pub type LiveCardCallback = std::sync::Arc<dyn Fn(ui::UiUpdate, bool) + Send + Sync>;
+pub type LiveUiCallback = std::sync::Arc<dyn Fn(ui::UiUpdate, bool) + Send + Sync>;
 
 #[derive(Clone)]
 struct ExtensionScope {
@@ -340,7 +383,7 @@ std::thread_local! {
         const { std::cell::RefCell::new(None) };
     static ACTIVE_LIVE_SHOW: std::cell::RefCell<Option<LiveShowCallback>> =
         const { std::cell::RefCell::new(None) };
-    static ACTIVE_LIVE_CARD: std::cell::RefCell<Option<LiveCardCallback>> =
+    static ACTIVE_LIVE_UI: std::cell::RefCell<Option<LiveUiCallback>> =
         const { std::cell::RefCell::new(None) };
     static ACTIVE_EXTENSION_SCOPE: std::cell::RefCell<Option<ExtensionScope>> =
         const { std::cell::RefCell::new(None) };
@@ -376,26 +419,26 @@ pub(crate) fn emit_live_show(
 }
 
 /// Runs `f` with a live structured-card update callback active on the current worker thread.
-pub fn with_live_card<R>(cb: LiveCardCallback, f: impl FnOnce() -> R) -> R {
-    struct Guard(Option<LiveCardCallback>);
+pub fn with_live_ui<R>(cb: LiveUiCallback, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<LiveUiCallback>);
     impl Drop for Guard {
         fn drop(&mut self) {
-            ACTIVE_LIVE_CARD.with(|slot| {
+            ACTIVE_LIVE_UI.with(|slot| {
                 *slot.borrow_mut() = self.0.take();
             });
         }
     }
-    let prev = ACTIVE_LIVE_CARD.with(|slot| slot.replace(Some(cb)));
+    let prev = ACTIVE_LIVE_UI.with(|slot| slot.replace(Some(cb)));
     let _guard = Guard(prev);
     f()
 }
 
 pub(crate) fn has_live_card() -> bool {
-    ACTIVE_LIVE_CARD.with(|slot| slot.borrow().is_some())
+    ACTIVE_LIVE_UI.with(|slot| slot.borrow().is_some())
 }
 
 pub(crate) fn emit_live_card(update: ui::UiUpdate, single_entry_ignore_missing: bool) {
-    ACTIVE_LIVE_CARD.with(|slot| {
+    ACTIVE_LIVE_UI.with(|slot| {
         if let Some(cb) = slot.borrow().as_ref() {
             cb(update, single_entry_ignore_missing);
         }
@@ -613,8 +656,8 @@ pub fn run(action: &CompiledAction, inv: &Invocation<'_>) -> Result<Effect, Exec
     if outcome.failure_status {
         return Ok(Effect::ShowStatus { ok: false });
     }
-    if let Some(doc) = outcome.show_card {
-        return Ok(Effect::ShowCard(Box::new(doc)));
+    if let Some(doc) = outcome.show_ui {
+        return Ok(Effect::ShowUi(Box::new(doc)));
     }
     if let Some(img) = outcome.show_image {
         return Ok(Effect::ShowImage {
@@ -716,7 +759,7 @@ fn perform(action: &CompiledAction, inv: &Invocation<'_>) -> Result<PerformOutco
                 show_preview: out.show_preview,
                 show_window: out.show_window,
                 show_image: out.show_image,
-                show_card: out.show_card,
+                show_ui: out.show_ui,
                 show_settings: out.show_settings,
                 failure_status: out.failure_status,
             })
@@ -745,8 +788,8 @@ fn perform(action: &CompiledAction, inv: &Invocation<'_>) -> Result<PerformOutco
                     show_window: window,
                     ..Default::default()
                 }),
-                Effect::ShowCard(doc) => Ok(PerformOutcome {
-                    show_card: Some(*doc),
+                Effect::ShowUi(doc) => Ok(PerformOutcome {
+                    show_ui: Some(*doc),
                     ..Default::default()
                 }),
                 Effect::ShowImage {
@@ -969,6 +1012,72 @@ mod tests {
         assert!(
             matches!(res, Ok(Effect::None) | Err(ExecError::ClipboardWrite)),
             "module action must not fail with NoResult, got {res:?}"
+        );
+    }
+
+    #[test]
+    fn resolve_position_mode_honors_lock_and_precedence() {
+        let base = BubbleWindowOpts::default();
+        assert_eq!(
+            base.resolve_position_mode(None, false, None),
+            WindowPositionMode::Cursor
+        );
+        let legacy_rem = BubbleWindowOpts {
+            remember_position: Some(RememberPosition::Bool(true)),
+            ..Default::default()
+        };
+        assert_eq!(
+            legacy_rem.resolve_position_mode(None, false, None),
+            WindowPositionMode::Remember
+        );
+        assert_eq!(
+            legacy_rem.resolve_position_mode(Some(WindowPositionMode::PerScreen), false, None),
+            WindowPositionMode::PerScreen
+        );
+        assert_eq!(
+            base.resolve_position_mode(
+                Some(WindowPositionMode::PerScreen),
+                false,
+                Some(WindowPositionMode::Cursor)
+            ),
+            WindowPositionMode::Cursor
+        );
+        let win_override = BubbleWindowOpts {
+            position_mode: Some(WindowPositionMode::Remember),
+            ..Default::default()
+        };
+        assert_eq!(
+            win_override.resolve_position_mode(Some(WindowPositionMode::PerScreen), false, None),
+            WindowPositionMode::Remember
+        );
+        assert_eq!(
+            win_override.resolve_position_mode(
+                Some(WindowPositionMode::PerScreen),
+                false,
+                Some(WindowPositionMode::Cursor)
+            ),
+            WindowPositionMode::Cursor
+        );
+        assert_eq!(
+            base.resolve_position_mode(
+                Some(WindowPositionMode::Remember),
+                true,
+                Some(WindowPositionMode::Cursor)
+            ),
+            WindowPositionMode::Remember
+        );
+        let win_locked = BubbleWindowOpts {
+            position_mode: Some(WindowPositionMode::Cursor),
+            lock_position_mode: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            win_locked.resolve_position_mode(
+                Some(WindowPositionMode::PerScreen),
+                true,
+                Some(WindowPositionMode::Remember)
+            ),
+            WindowPositionMode::Cursor
         );
     }
 }

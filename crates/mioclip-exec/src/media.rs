@@ -15,6 +15,7 @@ use base64::Engine as _;
 
 pub const MAX_SHOW_SVG_BYTES: usize = 128 * 1024;
 pub const MAX_SHOW_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_SHOW_LOCAL_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_SHOW_IMAGE_DIMENSION: u32 = 4096;
 const REMOTE_IMG_CACHE_MAX_ENTRIES: usize = 64;
 const REMOTE_IMG_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -579,9 +580,9 @@ pub fn resolve_image_source(src: &str) -> Result<ResolvedImage, String> {
             std::fs::read_to_string(path).map_err(|e| format!("failed to read SVG file: {e}"))?;
         return validate_safe_svg(&svg_text).map(ResolvedImage::Svg);
     }
-    if meta.len() > MAX_SHOW_IMAGE_BYTES as u64 {
+    if meta.len() > MAX_SHOW_LOCAL_IMAGE_BYTES as u64 {
         return Err(format!(
-            "image file exceeds {MAX_SHOW_IMAGE_BYTES} bytes limit"
+            "image file exceeds {MAX_SHOW_LOCAL_IMAGE_BYTES} bytes limit"
         ));
     }
     let (mime, dims) = read_file_header_and_dimensions(path)?;

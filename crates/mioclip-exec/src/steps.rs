@@ -95,6 +95,11 @@ pub fn paste_chord(shortcut: PasteShortcut) -> KeyStep {
     }
 }
 
+/// Synthesizes the configured paste shortcut directly (used for pasting images/text from history).
+pub fn send_paste(shortcut: PasteShortcut) {
+    send::play(&[paste_chord(shortcut)]);
+}
+
 fn paste_settle_delay(inv: &Invocation<'_>) -> Duration {
     inv.paste_settle_ms
         .map(|ms| Duration::from_millis(ms.clamp(10, 2_000) as u64))

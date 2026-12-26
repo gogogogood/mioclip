@@ -67,6 +67,7 @@ mod bindings_os;
 mod bindings_storage;
 mod bindings_ui;
 mod download;
+pub mod event_host;
 mod http;
 mod polyfills;
 mod process;
@@ -83,7 +84,7 @@ pub(super) struct JsOutcome {
     pub show_preview: bool,
     pub show_window: crate::BubbleWindowOpts,
     pub show_image: Option<crate::ImagePayload>,
-    pub show_card: Option<crate::card::ResultCardDoc>,
+    pub show_ui: Option<crate::ui::UiDoc>,
     pub show_settings: bool,
     pub failure_status: bool,
 }
@@ -98,11 +99,11 @@ fn parse_window_opts(raw: &str) -> crate::BubbleWindowOpts {
 }
 
 /// Runs a non-module JS script with a declarative UI event injected at `mioclip.input.uiEvent`.
-pub fn run_card_event(
+pub fn run_ui_event(
     source: &ScriptSource,
     base: Option<&Path>,
     identifier: Option<&str>,
-    event: &crate::card::CardEventPayload,
+    event: &crate::ui::UiEventPayload,
     inv: &Invocation<'_>,
 ) -> Result<crate::Effect, ExecError> {
     let raw_script = match source {
@@ -123,8 +124,8 @@ pub fn run_card_event(
     if outcome.failure_status {
         return Ok(crate::Effect::ShowStatus { ok: false });
     }
-    if let Some(doc) = outcome.show_card {
-        return Ok(crate::Effect::ShowCard(Box::new(doc)));
+    if let Some(doc) = outcome.show_ui {
+        return Ok(crate::Effect::ShowUi(Box::new(doc)));
     }
     if let Some(img) = outcome.show_image {
         return Ok(crate::Effect::ShowImage {
@@ -296,6 +297,30 @@ pub(crate) fn build_modifiers_json(inv: &Invocation<'_>) -> serde_json::Value {
         "command": command,
         "primary": primary,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn tests_net_ui_inv_helper<'a>(
+    options: &'a std::collections::HashMap<String, String>,
+) -> Invocation<'a> {
+    Invocation {
+        full_text: "",
+        matched: "",
+        html: None,
+        markdown: None,
+        options,
+        boolean_options: None,
+        number_options: None,
+        item: None,
+        modifiers: mioclip_ext::keycombo::Modifiers::default(),
+        can_paste: true,
+        can_cut: false,
+        app_name: "",
+        process: "",
+        copy_shortcut: mioclip_core::manifest::CopyShortcut::default(),
+        paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
+        paste_settle_ms: None,
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -596,8 +621,8 @@ pub(super) fn run_outcome(
             show_window: show_window.borrow().clone(),
             show_image: show_image.borrow().clone(),
             // Single-authority commit (RFC §5.4): when live updates were emitted on the
-            // active channel, do NOT emit a duplicate final Effect::ShowCard snapshot.
-            show_card: if *live_ui_emitted.borrow() {
+            // active channel, do NOT emit a duplicate final Effect::ShowUi snapshot.
+            show_ui: if *live_ui_emitted.borrow() {
                 None
             } else {
                 offline_ui_model.borrow().as_ref().map(crate::ui::UiModel::to_doc)

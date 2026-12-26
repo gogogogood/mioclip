@@ -84,3 +84,110 @@ fn clamp_bubble_origin_keeps_window_inside_work_area() {
     assert!(ox + 440.0 - BAR_PAD_X <= 1920.0);
     assert!(oy + BAR_PAD_TOP >= 0.0);
 }
+
+#[test]
+fn parse_toolbar_event_deserializes_ui_doc_field() {
+    let raw = serde_json::json!({
+        "kind": "result",
+        "x": 320.0,
+        "y": 240.0,
+        "rev": 7,
+        "place": "below",
+        "text": "",
+        "ok": true,
+        "preview": true,
+        "uiDoc": {
+            "title": "Clipboard History",
+            "width": 500.0,
+            "maxHeight": 620.0,
+            "blocks": []
+        }
+    })
+    .to_string();
+    let ToolbarEvent::Result(res) = parse_toolbar_event(&raw) else {
+        panic!("expected ToolbarEvent::Result");
+    };
+    let doc = res.ui_doc.expect("uiDoc should deserialize");
+    assert_eq!(doc.title.as_deref(), Some("Clipboard History"));
+    assert_eq!(doc.width, Some(500.0));
+    assert_eq!(doc.max_height, Some(620.0));
+
+    let raw_legacy = serde_json::json!({
+        "kind": "result",
+        "x": 100.0,
+        "y": 100.0,
+        "rev": 8,
+        "text": "",
+        "ok": true,
+        "card": {
+            "title": "Legacy",
+            "blocks": []
+        }
+    })
+    .to_string();
+    let ToolbarEvent::Result(res_legacy) = parse_toolbar_event(&raw_legacy) else {
+        panic!("expected ToolbarEvent::Result for legacy card alias");
+    };
+    assert_eq!(
+        res_legacy.ui_doc.and_then(|d| d.title).as_deref(),
+        Some("Legacy")
+    );
+}
+
+#[test]
+fn result_bubble_frame_clamps_resizable_panel_on_negative_x_secondary_monitor() {
+    let wa = [-2048.0, 0.0, 0.0, 1104.0];
+    let state = ResultBubbleState {
+        x: -20.0,
+        y: 1090.0,
+        rev: 1,
+        place: BarPlace::Below,
+        text: String::new(),
+        ok: true,
+        pastable: false,
+        large: false,
+        preview: true,
+        image_svg: None,
+        image_data_uri: None,
+        image_file_path: None,
+        image_size: None,
+        bubble_id: 1,
+        window: mioclip_exec::BubbleWindowOpts {
+            resizable: Some(true),
+            min_width: Some(420),
+            min_height: Some(420),
+            ..Default::default()
+        },
+        ui_doc: Some(mioclip_exec::ui::UiDoc {
+            width: Some(500.0),
+            max_height: Some(620.0),
+            ..Default::default()
+        }),
+        work_area: Some(wa),
+    };
+    let (wx, wy, tw, th) = result_bubble_frame_scaled_for(&state, 1, 1.0, true);
+    let visible_left = wx + BAR_PAD_X;
+    let visible_right = wx + tw - BAR_PAD_X;
+    let visible_top = wy + BAR_PAD_TOP;
+    let visible_bottom = wy + th - BAR_PAD_BOTTOM;
+    assert!(
+        visible_left >= wa[0],
+        "left {visible_left} < work_left {}",
+        wa[0]
+    );
+    assert!(
+        visible_right <= wa[2],
+        "right {visible_right} > work_right {}",
+        wa[2]
+    );
+    assert!(
+        visible_top >= wa[1],
+        "top {visible_top} < work_top {}",
+        wa[1]
+    );
+    assert!(
+        visible_bottom <= wa[3],
+        "bottom {visible_bottom} > work_bottom {}",
+        wa[3]
+    );
+}

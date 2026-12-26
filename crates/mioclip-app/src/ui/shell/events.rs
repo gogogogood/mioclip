@@ -105,7 +105,7 @@ pub(crate) fn parse_toolbar_event(raw: &str) -> ToolbarEvent {
                     .map(|(w, h)| (w as f32, h as f32)),
                 bubble_id: res.bubble_id,
                 window: res.window,
-                card: res.card,
+                ui_doc: res.ui_doc,
                 work_area: res.work_area,
             }));
         }
@@ -140,15 +140,20 @@ pub(crate) fn clamp_bubble_origin(
     work_area: Option<[f32; 4]>,
 ) -> (f32, f32) {
     if let Some([wl, wt, wr, wb]) = work_area {
-        let min_win_x = wl + 4.0 - BAR_PAD_X;
-        let max_win_x = wr - 4.0 - total_w + BAR_PAD_X;
+        const MARGIN: f32 = 12.0;
+        let min_win_x = wl + MARGIN - BAR_PAD_X;
+        let max_win_x = wr - MARGIN - total_w + BAR_PAD_X;
         if max_win_x >= min_win_x {
             win_x = win_x.clamp(min_win_x, max_win_x);
+        } else {
+            win_x = min_win_x;
         }
-        let min_win_y = wt + 4.0 - BAR_PAD_TOP;
-        let max_win_y = wb - 4.0 - total_h + BAR_PAD_BOTTOM;
+        let min_win_y = wt + MARGIN - BAR_PAD_TOP;
+        let max_win_y = wb - MARGIN - total_h + BAR_PAD_BOTTOM;
         if max_win_y >= min_win_y {
             win_y = win_y.clamp(min_win_y, max_win_y);
+        } else {
+            win_y = min_win_y;
         }
     }
     (win_x, win_y)
@@ -163,8 +168,17 @@ pub(crate) fn result_bubble_frame_scaled_for(
     let (raw_w, raw_h) = result_bubble_size_for(state, detached);
     let card_w = (raw_w * ui_scale).round();
     let card_h = (raw_h * ui_scale).round();
-    let total_w = (card_w + BAR_PAD_X * 2.0).max(CONFIRM_PILL_MIN_WIDTH + BAR_PAD_X * 2.0);
-    let total_h = card_h + BAR_PAD_TOP + BAR_PAD_BOTTOM;
+    let mut total_w = (card_w + BAR_PAD_X * 2.0).max(CONFIRM_PILL_MIN_WIDTH + BAR_PAD_X * 2.0);
+    let mut total_h = card_h + BAR_PAD_TOP + BAR_PAD_BOTTOM;
+    if detached && state.window.is_resizable() {
+        let min_w =
+            (state.window.min_width.unwrap_or(300) as f32 * ui_scale).round() + BAR_PAD_X * 2.0;
+        let min_h = (state.window.min_height.unwrap_or(200) as f32 * ui_scale).round()
+            + BAR_PAD_TOP
+            + BAR_PAD_BOTTOM;
+        total_w = total_w.max(min_w);
+        total_h = total_h.max(min_h);
+    }
     if state.large
         && let Some([wl, wt, wr, wb]) = state.work_area
     {

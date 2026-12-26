@@ -845,6 +845,12 @@ mod tests {
             description: None,
             fields: Vec::new(),
             has_settings_ui: false,
+            commands: Vec::new(),
+            events: Vec::new(),
+            entitlements: Vec::new(),
+            position_mode: None,
+            default_position_mode: None,
+            lock_position_mode: false,
             app_filter: None,
         })
     }

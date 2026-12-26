@@ -1,12 +1,10 @@
 //! Typed UI update protocol: `PatchField<T>`, `BatchMode`, `UiUpdate`, `UiOp`,
-//! `NodePropsPatch`, and V1-compatible `CardNodePatch`.
+//! `NodePropsPatch`, and V1-compatible `UiNodePatch`.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use crate::ui::schema::{
-    CardMenuItem, CardNode, CardSelectOption, NodeVisibility, ResultCardDoc, StyleRef,
-};
+use crate::ui::schema::{NodeVisibility, StyleRef, UiDoc, UiMenuItem, UiNode, UiSelectOption};
 
 /// Three-state patch field distinguishing absent (leave unchanged), explicit `null`
 /// (clear/reset to default), and explicit value (`Set(T)`).
@@ -82,7 +80,7 @@ fn default_true() -> bool {
 )]
 pub enum UiUpdate {
     Replace {
-        doc: Box<ResultCardDoc>,
+        doc: Box<UiDoc>,
     },
     Batch {
         ops: Vec<UiOp>,
@@ -92,7 +90,7 @@ pub enum UiUpdate {
 }
 
 impl UiUpdate {
-    pub fn replace(doc: ResultCardDoc) -> Self {
+    pub fn replace(doc: UiDoc) -> Self {
         Self::Replace { doc: Box::new(doc) }
     }
 
@@ -108,9 +106,6 @@ impl UiUpdate {
     }
 }
 
-/// Backward-compatible alias for legacy references.
-pub type LiveCardUpdate = UiUpdate;
-
 /// Atomic normalized UI operations. Unknown `op` tags are explicitly rejected.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,27 +117,27 @@ pub enum UiOp {
     },
     AppendChildren {
         id: String,
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     PrependChildren {
         id: String,
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     InsertChildren {
         id: String,
         index: usize,
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     RemoveNode {
         id: String,
     },
     ReplaceNode {
         id: String,
-        node: Box<CardNode>,
+        node: Box<UiNode>,
     },
     ReplaceChildren {
         id: String,
-        children: Vec<CardNode>,
+        children: Vec<UiNode>,
     },
     SetState {
         value: Value,
@@ -172,11 +167,11 @@ pub enum UiOp {
         to: String,
     },
     PushView {
-        doc: Box<ResultCardDoc>,
+        doc: Box<UiDoc>,
     },
     PopView,
     PopAndReplace {
-        doc: Box<ResultCardDoc>,
+        doc: Box<UiDoc>,
     },
     Close,
 }
@@ -225,9 +220,9 @@ pub struct NodePropsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<NodeVisibility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub options: Option<Vec<CardSelectOption>>,
+    pub options: Option<Vec<UiSelectOption>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<CardMenuItem>>,
+    pub items: Option<Vec<UiMenuItem>>,
     #[serde(default, skip_serializing_if = "PatchField::is_absent")]
     pub subtitle: PatchField<String>,
     #[serde(default, skip_serializing_if = "PatchField::is_absent")]
@@ -264,7 +259,7 @@ impl NodePropsPatch {
             && self.search_text.is_absent()
     }
 
-    pub fn from_v1_patch(p: &CardNodePatch) -> Self {
+    pub fn from_v1_patch(p: &UiNodePatch) -> Self {
         let opt_to_pf = |o: &Option<String>| match o {
             Some(s) => PatchField::Set(s.clone()),
             None => PatchField::Absent,
@@ -300,11 +295,11 @@ impl NodePropsPatch {
     }
 }
 
-/// V1-compatible combined patch structure retained for `ResultCardDoc::apply_patch`
+/// V1-compatible combined patch structure retained for `UiDoc::apply_patch`
 /// and existing Rust callers/tests.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CardNodePatch {
+pub struct UiNodePatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,9 +327,9 @@ pub struct CardNodePatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<NodeVisibility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub options: Option<Vec<CardSelectOption>>,
+    pub options: Option<Vec<UiSelectOption>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<CardMenuItem>>,
+    pub items: Option<Vec<UiMenuItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -342,7 +337,7 @@ pub struct CardNodePatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub children: Option<Vec<CardNode>>,
+    pub children: Option<Vec<UiNode>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replace: Option<Box<CardNode>>,
+    pub replace: Option<Box<UiNode>>,
 }

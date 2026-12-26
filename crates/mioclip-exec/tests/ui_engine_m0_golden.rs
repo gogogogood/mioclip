@@ -1,12 +1,12 @@
 //! M0-B Protocol Golden Tests (RFC v2.3 · Frozen).
 //!
-//! - G01–G04, G13–G14 anchor directly to the existing V1 `mioclip_exec::card` types.
+//! - G01–G04, G13–G14 anchor directly to the existing V1 `mioclip_exec::ui` types.
 //! - G05–G12 live in an isolated experimental module `proto` so formal `card.rs`
 //!   remains completely untouched during M0.
 
 use std::collections::HashMap;
 
-use mioclip_exec::card::{CardEventPayload, CardNode, ResultCardDoc};
+use mioclip_exec::ui::{UiDoc, UiEventPayload, UiNode};
 use serde_json::{Value, json};
 
 #[test]
@@ -59,7 +59,7 @@ fn g01_v1_full_doc_deserialization() {
         "copyText": "hello world"
     });
 
-    let doc = serde_json::from_value::<ResultCardDoc>(raw)
+    let doc = serde_json::from_value::<UiDoc>(raw)
         .expect("deserialize full doc")
         .sanitize()
         .expect("sanitize full doc");
@@ -106,29 +106,29 @@ fn g02_v1_all_17_node_variants() {
         ]
     });
 
-    let doc = serde_json::from_value::<ResultCardDoc>(raw)
+    let doc = serde_json::from_value::<UiDoc>(raw)
         .expect("deserialize 17 variants")
         .sanitize()
         .expect("sanitize 17 variants");
 
     assert_eq!(doc.blocks.len(), 17);
-    assert!(matches!(doc.blocks[0], CardNode::Row { .. }));
-    assert!(matches!(doc.blocks[1], CardNode::Col { .. }));
-    assert!(matches!(doc.blocks[2], CardNode::Canvas { .. }));
-    assert!(matches!(doc.blocks[3], CardNode::Scroll { .. }));
-    assert!(matches!(doc.blocks[4], CardNode::Group { .. }));
-    assert!(matches!(doc.blocks[5], CardNode::Tabs { .. }));
-    assert!(matches!(doc.blocks[6], CardNode::ListItem { .. }));
-    assert!(matches!(doc.blocks[7], CardNode::Text { .. }));
-    assert!(matches!(doc.blocks[8], CardNode::Markdown { .. }));
-    assert!(matches!(doc.blocks[9], CardNode::Icon { .. }));
-    assert!(matches!(doc.blocks[10], CardNode::Image { .. }));
-    assert!(matches!(doc.blocks[11], CardNode::Divider { .. }));
-    assert!(matches!(doc.blocks[12], CardNode::Spacer { .. }));
-    assert!(matches!(doc.blocks[13], CardNode::Button { .. }));
-    assert!(matches!(doc.blocks[14], CardNode::Select { .. }));
-    assert!(matches!(doc.blocks[15], CardNode::Toggle { .. }));
-    assert!(matches!(doc.blocks[16], CardNode::Input { .. }));
+    assert!(matches!(doc.blocks[0], UiNode::Row { .. }));
+    assert!(matches!(doc.blocks[1], UiNode::Col { .. }));
+    assert!(matches!(doc.blocks[2], UiNode::Canvas { .. }));
+    assert!(matches!(doc.blocks[3], UiNode::Scroll { .. }));
+    assert!(matches!(doc.blocks[4], UiNode::Group { .. }));
+    assert!(matches!(doc.blocks[5], UiNode::Tabs { .. }));
+    assert!(matches!(doc.blocks[6], UiNode::ListItem { .. }));
+    assert!(matches!(doc.blocks[7], UiNode::Text { .. }));
+    assert!(matches!(doc.blocks[8], UiNode::Markdown { .. }));
+    assert!(matches!(doc.blocks[9], UiNode::Icon { .. }));
+    assert!(matches!(doc.blocks[10], UiNode::Image { .. }));
+    assert!(matches!(doc.blocks[11], UiNode::Divider { .. }));
+    assert!(matches!(doc.blocks[12], UiNode::Spacer { .. }));
+    assert!(matches!(doc.blocks[13], UiNode::Button { .. }));
+    assert!(matches!(doc.blocks[14], UiNode::Select { .. }));
+    assert!(matches!(doc.blocks[15], UiNode::Toggle { .. }));
+    assert!(matches!(doc.blocks[16], UiNode::Input { .. }));
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn g03_v1_defaults_and_omitted_fields() {
             { "type": "input", "id": "i1" }
         ]
     });
-    let doc = serde_json::from_value::<ResultCardDoc>(raw)
+    let doc = serde_json::from_value::<UiDoc>(raw)
         .expect("deserialize defaults")
         .sanitize()
         .expect("sanitize defaults");
@@ -151,7 +151,7 @@ fn g03_v1_defaults_and_omitted_fields() {
     assert!(doc.window.is_close_on_blur());
     assert!(!doc.window.is_always_on_top());
 
-    let CardNode::Group {
+    let UiNode::Group {
         common,
         collapsible,
         collapsed,
@@ -162,13 +162,13 @@ fn g03_v1_defaults_and_omitted_fields() {
     };
     assert!(!*collapsible && !*collapsed && !common.hidden.is_hidden());
 
-    let CardNode::Tabs { value, common, .. } = &doc.blocks[1] else {
+    let UiNode::Tabs { value, common, .. } = &doc.blocks[1] else {
         panic!("expected tabs");
     };
     assert_eq!(value, "first");
     assert!(!common.hidden.is_hidden());
 
-    let CardNode::Input {
+    let UiNode::Input {
         common,
         value,
         disabled,
@@ -190,14 +190,14 @@ fn g04_unknown_node_graceful_fallback() {
             { "type": "text", "id": "ok", "text": "still renders" }
         ]
     });
-    let doc = serde_json::from_value::<ResultCardDoc>(raw)
+    let doc = serde_json::from_value::<UiDoc>(raw)
         .expect("deserialize with unknown node")
         .sanitize()
         .expect("sanitize with unknown node");
 
-    assert!(matches!(doc.blocks[0], CardNode::Unknown));
+    assert!(matches!(doc.blocks[0], UiNode::Unknown));
     assert!(!doc.blocks[0].is_hidden());
-    assert!(matches!(doc.blocks[1], CardNode::Text { .. }));
+    assert!(matches!(doc.blocks[1], UiNode::Text { .. }));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn g13_existing_multi_engine_translate_doc_and_mixed_patch_compat() {
         ]
     });
 
-    let mut doc = serde_json::from_value::<ResultCardDoc>(raw)
+    let mut doc = serde_json::from_value::<UiDoc>(raw)
         .expect("deserialize stranslate doc")
         .sanitize()
         .expect("sanitize stranslate doc");
@@ -263,7 +263,7 @@ fn g13_existing_multi_engine_translate_doc_and_mixed_patch_compat() {
     }))
     .expect("deserialize mixed patch");
     assert!(doc.apply_patch("google", mixed_patch));
-    let CardNode::Group {
+    let UiNode::Group {
         common,
         status,
         collapsed,
@@ -305,7 +305,7 @@ fn g13_existing_multi_engine_translate_doc_and_mixed_patch_compat() {
 #[test]
 fn g14_existing_event_payload_and_hidden_field_snapshot_compat() {
     // Hidden form fields remain present in defaults/event snapshots (RFC v2.3 §4.2).
-    let doc = serde_json::from_value::<ResultCardDoc>(json!({
+    let doc = serde_json::from_value::<UiDoc>(json!({
         "blocks": [
             { "type": "input", "id": "token", "value": "secret-val", "hidden": true },
             { "type": "input", "id": "visible", "value": "hello" }
@@ -322,7 +322,7 @@ fn g14_existing_event_payload_and_hidden_field_snapshot_compat() {
     values.insert("from".to_owned(), json!("auto"));
     values.insert("to".to_owned(), json!("en"));
     values.insert("token".to_owned(), json!("secret-val"));
-    let ev = CardEventPayload {
+    let ev = UiEventPayload {
         event: "change".to_owned(),
         component: "select".to_owned(),
         id: "to".to_owned(),
@@ -332,6 +332,7 @@ fn g14_existing_event_payload_and_hidden_field_snapshot_compat() {
         values,
         state: json!({ "turn": 2 }),
         text: "hello".to_owned(),
+        window_pinned: false,
     };
 
     let encoded = serde_json::to_value(&ev).expect("serialize event payload");
@@ -345,7 +346,7 @@ fn g14_existing_event_payload_and_hidden_field_snapshot_compat() {
     assert_eq!(encoded["state"]["turn"], 2);
     assert_eq!(encoded["text"], "hello");
 
-    let round_trip: CardEventPayload =
+    let round_trip: UiEventPayload =
         serde_json::from_value(encoded).expect("deserialize event payload");
     assert_eq!(round_trip, ev);
 }

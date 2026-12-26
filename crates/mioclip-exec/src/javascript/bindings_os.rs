@@ -67,13 +67,29 @@ pub(super) fn register_os_and_process_bindings<'js>(
         .set("__mioclip_native_press_key", press_key_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
-    // 4. Native clipboard write & read
+    // 4. Native clipboard write & read (guarded against self-echo monitor events)
     let clip_write_fn = Function::new(ctx.clone(), |text: String| -> bool {
+        let _internal = mioclip_core::clipboard_monitor::begin_internal_write();
         mioclip_core::capture::clipboard::write_text(&text)
     })
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_clip_write", clip_write_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let clip_write_image_fn = Function::new(ctx.clone(), |raw_path: String| -> bool {
+        let Ok(path) = crate::fs_ops::resolve_path(&raw_path) else {
+            return false;
+        };
+        if crate::fs_ops::guard_not_protected_secret_path(&path).is_err() {
+            return false;
+        }
+        crate::host_bridge::current_host_action_bridge()
+            .is_some_and(|bridge| bridge.write_clipboard_image(&path))
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_clip_write_image", clip_write_image_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     let clip_read_fn = Function::new(ctx.clone(), || -> String {
@@ -84,11 +100,25 @@ pub(super) fn register_os_and_process_bindings<'js>(
         .set("__mioclip_native_clip_read", clip_read_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
-    // 5. Native paste honoring rule-configured paste shortcut
+    // 5. Native paste honoring rule-configured paste shortcut and optional target window focus restore
     let paste_shortcut = inv.paste_shortcut;
     let paste_fn = Function::new(ctx.clone(), move |text: String| -> bool {
         if !text.is_empty() {
+            let _internal = mioclip_core::clipboard_monitor::begin_internal_write();
             mioclip_core::capture::clipboard::write_text(&text);
+        }
+        let target_hwnd = crate::host_bridge::current_target_hwnd();
+        if target_hwnd != 0
+            && let Some(bridge) = crate::host_bridge::current_host_action_bridge()
+        {
+            return bridge.focus_and_paste(target_hwnd, paste_shortcut);
+        }
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if target_hwnd == 0
+            && mioclip_core::win::foreground_window()
+                .is_some_and(mioclip_core::win::is_current_process_window)
+        {
+            return false;
         }
         let chord = crate::steps::paste_chord(paste_shortcut);
         let unresolved = send::play(&[chord]);
@@ -97,6 +127,20 @@ pub(super) fn register_os_and_process_bindings<'js>(
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_paste", paste_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    // 5b. Generic hand-off to the MioClip selection action bar
+    let trigger_actions_fn = Function::new(ctx.clone(), |text: String| -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        let target_hwnd = crate::host_bridge::current_target_hwnd();
+        crate::host_bridge::current_host_action_bridge()
+            .is_some_and(|bridge| bridge.trigger_actions(text, target_hwnd))
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_trigger_actions", trigger_actions_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     // 6. Native run: executes command with concurrent pipe reading to prevent buffer deadlock

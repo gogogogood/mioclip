@@ -402,7 +402,7 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                                 image_size: None,
                                 bubble_id: 0,
                                 window: Default::default(),
-                                card: None,
+                                ui_doc: None,
                                 work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
                             }));
                         })
@@ -428,7 +428,7 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                                 image_size: None,
                                 bubble_id: 0,
                                 window: Default::default(),
-                                card: None,
+                                ui_doc: None,
                                 work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
                             }));
                         })
@@ -454,7 +454,7 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                                 image_size: None,
                                 bubble_id: 0,
                                 window: Default::default(),
-                                card: None,
+                                ui_doc: None,
                                 work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
                             }));
                         })
@@ -483,7 +483,7 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                                     show_pin: Some(true),
                                     ..Default::default()
                                 },
-                                card: None,
+                                ui_doc: None,
                                 work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
                             }));
                         })
@@ -535,6 +535,9 @@ pub fn TooltipFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> impl IntoEleme
 
 pub fn app_capabilities() -> nsh_core::access::Capabilities {
     let mut caps = nsh_core::access::Capabilities::all();
+    // Local image previews (e.g. clipboard thumbnails) are validated by `mioclip-exec::media`.
+    // In NSH, `"/"` expands to local drives only (never network shares) on Windows.
+    caps.fs.read = vec!["/".into()];
     let mut win = nsh_core::access::WindowsGrant::default();
     win.overlay = true;
     caps.windows = Some(win);
@@ -629,5 +632,42 @@ mod tests {
             .expect("app_icon_uri must decode as valid base64");
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(!crate::ui::sidebar::app_icon().is_empty());
+    }
+
+    #[test]
+    fn app_capabilities_allow_local_image_media_url() {
+        let tmp = std::env::temp_dir().join(format!(
+            "mioclip-media-cap-test-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        std::fs::write(&tmp, b"\x89PNG\r\n\x1a\n").unwrap();
+        let _cleanup = Cleanup(tmp.clone());
+
+        let access = Access {
+            declared: app_capabilities(),
+            granted: None,
+        };
+        let media_files = nsh_core::access::MediaFiles::new(
+            &access,
+            None,
+            &nsh_core::access::TrustedPaths::default(),
+            true,
+        );
+        assert!(
+            access
+                .media_url(tmp.to_str().unwrap(), None, Some(&media_files))
+                .is_some(),
+            "local image path must be allowed by app_capabilities()"
+        );
     }
 }

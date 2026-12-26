@@ -183,8 +183,8 @@ pub(super) fn register_ui_and_log_bindings<'js>(
     };
 
     let dispatch_show = Rc::clone(&dispatch_ui);
-    let show_card_fn = Function::new(ctx.clone(), move |json_str: String| -> bool {
-        match crate::ui::parse_card_doc_json(&json_str) {
+    let show_ui_fn = Function::new(ctx.clone(), move |json_str: String| -> bool {
+        match crate::ui::parse_ui_doc_json(&json_str) {
             Ok(doc) => dispatch_show(crate::ui::UiUpdate::replace(doc), false),
             Err(e) => {
                 tracing::warn!(error = %e, "mioclip.showUI rejected UI document");
@@ -194,7 +194,7 @@ pub(super) fn register_ui_and_log_bindings<'js>(
     })
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
-        .set("__mioclip_native_show_ui", show_card_fn)
+        .set("__mioclip_native_show_ui", show_ui_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     let dispatch_patch = Rc::clone(&dispatch_ui);
@@ -285,7 +285,7 @@ pub(super) fn register_ui_and_log_bindings<'js>(
 
     let dispatch_push = Rc::clone(&dispatch_ui);
     let push_ui_fn = Function::new(ctx.clone(), move |json_str: String| -> bool {
-        match crate::ui::parse_card_doc_json(&json_str) {
+        match crate::ui::parse_ui_doc_json(&json_str) {
             Ok(doc) => dispatch_push(
                 crate::ui::UiUpdate::single_op(crate::ui::UiOp::PushView { doc: Box::new(doc) }),
                 false,
@@ -315,7 +315,7 @@ pub(super) fn register_ui_and_log_bindings<'js>(
 
     let dispatch_pop_replace = Rc::clone(&dispatch_ui);
     let pop_ui_replace_fn = Function::new(ctx.clone(), move |json_str: String| -> bool {
-        match crate::ui::parse_card_doc_json(&json_str) {
+        match crate::ui::parse_ui_doc_json(&json_str) {
             Ok(doc) => dispatch_pop_replace(
                 crate::ui::UiUpdate::single_op(crate::ui::UiOp::PopAndReplace {
                     doc: Box::new(doc),
@@ -331,6 +331,32 @@ pub(super) fn register_ui_and_log_bindings<'js>(
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_pop_ui_replace", pop_ui_replace_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let dispatch_close = Rc::clone(&dispatch_ui);
+    let close_ui_fn = Function::new(ctx.clone(), move || -> bool {
+        dispatch_close(
+            crate::ui::UiUpdate::single_op(crate::ui::UiOp::Close),
+            false,
+        )
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_close_ui", close_ui_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let notify_ui_fn = Function::new(ctx.clone(), |payload_json: String| -> bool {
+        let Some(ext_id) = crate::current_extension_id() else {
+            return false;
+        };
+        let payload: serde_json::Value =
+            serde_json::from_str(&payload_json).unwrap_or(serde_json::Value::Null);
+        crate::host_bridge::current_host_action_bridge()
+            .is_some_and(|bridge| bridge.notify_ui(&ext_id, payload))
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_notify_ui", notify_ui_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     let settings_slot = Rc::clone(&show_settings);
