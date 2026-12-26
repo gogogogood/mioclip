@@ -90,7 +90,12 @@ pub(crate) fn rasterize_image_for_clipboard(
     size: Option<(f32, f32)>,
 ) -> Option<RasterizedImage> {
     if let Some(markup) = svg.filter(|s| !s.trim().is_empty()) {
-        let tree = resvg::usvg::Tree::from_str(markup, &resvg::usvg::Options::default()).ok()?;
+        let tree = resvg::usvg::Tree::from_str(
+            markup,
+            &resvg::usvg::Options::default(),
+            &resvg::usvg::Resolvers::default(),
+        )
+        .ok()?;
         let svg_size = tree.size();
         if svg_size.width() <= 0.0 || svg_size.height() <= 0.0 {
             return None;

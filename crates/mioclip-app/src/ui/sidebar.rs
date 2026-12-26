@@ -556,9 +556,12 @@ mod tests {
     #[test]
     fn macos_tray_svg_parses_and_renders_visible_alpha_pixels() {
         let _ = macos_tray_icon();
-        let tree =
-            resvg::usvg::Tree::from_str(MACOS_TRAY_ICON_SVG, &resvg::usvg::Options::default())
-                .expect("tray_macos.svg should parse");
+        let tree = resvg::usvg::Tree::from_str(
+            MACOS_TRAY_ICON_SVG,
+            &resvg::usvg::Options::default(),
+            &resvg::usvg::Resolvers::default(),
+        )
+        .expect("tray_macos.svg should parse");
         let svg_size = tree.size();
         assert!(svg_size.width() > 0.0 && svg_size.height() > 0.0);
 

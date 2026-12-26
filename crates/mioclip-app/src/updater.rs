@@ -194,7 +194,7 @@ impl UpdateDriver for NshUpdaterDriver {
     fn shell_info(&self) -> ShellInfo {
         ShellInfo {
             version: self.packaged_version.clone(),
-            nsh_version: "0.11.0".to_owned(),
+            nsh_version: "0.11.1".to_owned(),
             packages: self.packaged_version.is_some(),
         }
     }
@@ -760,7 +760,7 @@ mod tests {
         fn shell_info(&self) -> ShellInfo {
             ShellInfo {
                 version: Some("0.1.0".into()),
-                nsh_version: "0.11.0".into(),
+                nsh_version: "0.11.1".into(),
                 packages: false,
             }
         }
