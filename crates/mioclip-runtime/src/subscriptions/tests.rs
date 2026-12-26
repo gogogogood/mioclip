@@ -20,13 +20,13 @@ fn seed_official_manifest_parses_cleanly_with_zero_incompatibilities() {
     let manifest = &mgr.manifests[OFFICIAL_SUBSCRIPTION_ID];
     #[cfg(target_os = "linux")]
     {
-        assert_eq!(manifest.version, "1.3.4");
+        assert_eq!(manifest.version, "1.3.5");
         assert!(manifest.items.is_empty());
     }
     #[cfg(target_os = "macos")]
     {
-        assert_eq!(manifest.version, "1.3.4");
-        assert_eq!(manifest.items.len(), 6);
+        assert_eq!(manifest.version, "1.3.5");
+        assert_eq!(manifest.items.len(), 9);
         assert!(manifest.items.iter().all(|i| i.status
             == mioclip_core::manifest::RuleSupportStatus::Supported
             && i.enabled));
@@ -135,8 +135,8 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
         RulePlatform::Macos,
     )
     .expect("seed_official.json should parse cleanly for macOS");
-    assert_eq!(parsed.version, "1.3.4");
-    assert_eq!(parsed.items.len(), 6);
+    assert_eq!(parsed.version, "1.3.5");
+    assert_eq!(parsed.items.len(), 9);
     assert!(
         parsed
             .items
@@ -145,7 +145,7 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
     );
 
     let compiled = CompiledRules::compile(&[], &[], &parsed.items);
-    assert_eq!(compiled.active_rule_count(), 6);
+    assert_eq!(compiled.active_rule_count(), 9);
 
     let finder = WindowSnapshot {
         process: "finder".to_owned(),
@@ -229,6 +229,71 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
             .resolve_capture_profile(&uuremote, None, None, None, None)
             .mode,
         Some(AppCaptureMode::Disabled)
+    );
+
+    let numbers = WindowSnapshot {
+        process: "numbers".to_owned(),
+        class_name: Some("com.apple.iwork.numbers".to_owned()),
+        ..Default::default()
+    };
+    let numbers_profile = compiled.resolve_capture_profile(&numbers, None, None, None, None);
+    assert!(numbers_profile.suppress_non_ibeam);
+    assert_eq!(
+        numbers_profile.prefer_place,
+        mioclip_core::manifest::BarPlacePolicy::Below
+    );
+    assert_eq!(numbers_profile.editable, EditablePolicy::ClientCursors);
+    assert!(numbers_profile.client_area_only);
+
+    let vscode = WindowSnapshot {
+        process: "electron".to_owned(),
+        class_name: Some("com.microsoft.vscode".to_owned()),
+        ..Default::default()
+    };
+    let vscode_profile = compiled.resolve_capture_profile(&vscode, None, None, None, None);
+    assert_eq!(vscode_profile.editable, EditablePolicy::Always);
+    assert_eq!(vscode_profile.client_insets.top, 40);
+
+    let goland = WindowSnapshot {
+        process: "goland".to_owned(),
+        class_name: Some("com.jetbrains.goland".to_owned()),
+        ..Default::default()
+    };
+    let goland_profile = compiled.resolve_capture_profile(&goland, None, None, None, None);
+    assert_eq!(goland_profile.editable, EditablePolicy::Always);
+    assert_eq!(goland_profile.client_insets.top, 40);
+
+    let figma = WindowSnapshot {
+        process: "figma".to_owned(),
+        class_name: Some("com.figma.desktop".to_owned()),
+        ..Default::default()
+    };
+    assert!(
+        compiled
+            .resolve_capture_profile(&figma, None, None, None, None)
+            .suppress_non_ibeam
+    );
+
+    let pixelmator = WindowSnapshot {
+        process: "pixelmator pro".to_owned(),
+        class_name: Some("com.pixelmatorteam.pixelmator.x".to_owned()),
+        ..Default::default()
+    };
+    assert!(
+        compiled
+            .resolve_capture_profile(&pixelmator, None, None, None, None)
+            .suppress_non_ibeam
+    );
+
+    let adobe_reader = WindowSnapshot {
+        process: "adobe reader".to_owned(),
+        class_name: Some("com.adobe.reader".to_owned()),
+        ..Default::default()
+    };
+    assert!(
+        !compiled
+            .resolve_capture_profile(&adobe_reader, None, None, None, None)
+            .suppress_non_ibeam
     );
 }
 
@@ -366,7 +431,7 @@ fn seed_upgrade_replaces_older_cached_official_and_blocks_remote_downgrade() {
 
     let mut mgr = SubscriptionManager::load_in(Some(dir.clone()));
     let manifest = &mgr.manifests[OFFICIAL_SUBSCRIPTION_ID];
-    assert_eq!(manifest.version, "1.3.4");
+    assert_eq!(manifest.version, "1.3.5");
     #[cfg(windows)]
     {
         assert!(manifest.items.iter().any(|i| i.id == "fork-git-client"));
@@ -392,7 +457,7 @@ fn seed_upgrade_replaces_older_cached_official_and_blocks_remote_downgrade() {
     }]);
 
     let after = SubscriptionManager::load_in(Some(dir.clone()));
-    assert_eq!(after.manifests[OFFICIAL_SUBSCRIPTION_ID].version, "1.3.4");
+    assert_eq!(after.manifests[OFFICIAL_SUBSCRIPTION_ID].version, "1.3.5");
     #[cfg(windows)]
     assert!(
         after.manifests[OFFICIAL_SUBSCRIPTION_ID]
