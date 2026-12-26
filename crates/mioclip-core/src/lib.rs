@@ -41,17 +41,9 @@ pub use types::{Anchor, CaptureMethod, Place, Point, PosLevel, Rect, Selection};
 
 /// Read the current clipboard plain text without simulating copy or mutating the clipboard.
 pub fn read_clipboard_text() -> Option<String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     {
         capture::clipboard::read_text()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        macos::clipboard::read_text()
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::clipboard::read_text()
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
@@ -61,17 +53,9 @@ pub fn read_clipboard_text() -> Option<String> {
 
 /// Read the current clipboard HTML fragment without simulating copy or mutating the clipboard.
 pub fn read_clipboard_html() -> Option<String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     {
         capture::clipboard::read_html()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        macos::clipboard::read_html()
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::clipboard::read_html()
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {

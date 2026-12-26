@@ -22,3 +22,9 @@
 3. **i18n**：禁止硬编码单语言文案，使用 [`i18n.rs`](crates/mioclip-app/src/i18n.rs) 的 `t` / `t_owned` / `tr`。
 4. **NSH 状态样式（`FnOnce` 陷阱）**：`.hover`/`.active`/`.focus`/`.focus_visible`/`.disabled_style` 只在挂载时执行一次；严禁外层直接 `if sig.get()` 分支，必须放进属性闭包 `s.bg(move || if sig.get() { ... } else { ... })`（或 `style_when`/`style_with`）。涉及选中/hover/对比度时，用 `nsh_testing::Headless` 在浅色模式（`snapshot.appearance = 2`）下以 `app.hover` + `view_style` 断言。
 5. **验证标准**：完成前执行 `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`nsh check`、`nsh test`。
+6. **跨平台编译红线（Windows 开发必查，避免破坏 macOS / Linux CI）**：
+   - **模块挂载路径**：`mioclip-core` 三端统一挂载为 `crate::win` 与 `crate::capture::clipboard`（严禁写 `crate::macos::win`、`crate::macos::clipboard`、`crate::linux::win`、`crate::linux::clipboard`）。
+   - **共享结构体字段**：给 `Selection` 等共享结构体增删字段时，必须同步检查 `capture/mod.rs`、`macos/capture.rs`、`linux/capture.rs` 全部构造点（优先带 `..Default::default()`）。
+   - **句柄类型差异**：`h.0` 在 Windows 是 `*mut c_void`，在 macOS/Linux 是 `isize`；写 `h.0 as isize` 必须配 `#[allow(clippy::unnecessary_cast)]`，`tracing` 日志用 `Debug` 格式（`?fg`）。
+   - **平台私有辅助函数**：共享文件里仅在 Windows 或测试中调用的辅助函数必须加 `#[cfg(any(windows, test))]`，避免非 Windows 下触发 `clippy -D warnings` 的 `dead_code`。
+   - **Keyring 测试隔离**：依赖 OS Keyring（`secret_set` / `protect_scoped_secret`）的 round-trip 测试加 `#[cfg(target_os = "windows")]`（Linux CI 无 `secret-tool`，macOS 共享全局 Keychain 会串扰并污染本机条目）。

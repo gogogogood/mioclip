@@ -1061,6 +1061,7 @@ fn capture_via_ax(
         trigger_kind: Some(trigger.kind),
         is_editable,
         prefer_place,
+        ..Default::default()
     })
 }
 
