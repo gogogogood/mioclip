@@ -811,10 +811,20 @@ pub fn build_tools_bar_payload(
 }
 
 fn ensure_top_order_seeded(entries: &[ExtensionEntry], prefs: &mut Settings) {
-    let items = describe_tools_items(entries, prefs);
+    let in_folder: HashSet<String> = prefs
+        .tools_folders
+        .iter()
+        .flat_map(|f| f.items.iter().cloned())
+        .collect();
     let mut top = Vec::new();
-    for item in items {
-        if item.parent_folder.is_none() {
+    let mut seen = HashSet::new();
+    for id in &prefs.tools_order {
+        if !in_folder.contains(id) && seen.insert(id.clone()) {
+            top.push(id.clone());
+        }
+    }
+    for item in describe_tools_items(entries, prefs) {
+        if item.parent_folder.is_none() && seen.insert(item.id.clone()) {
             top.push(item.id);
         }
     }
@@ -1097,6 +1107,15 @@ pub fn tree_move(
     let req: ToolsTreeMoveRequest =
         serde_json::from_str(payload).map_err(|_| "移动参数格式无效")?;
     ensure_top_order_seeded(entries, prefs);
+
+    let known = describe_tools_items(entries, prefs)
+        .iter()
+        .any(|item| item.id == req.id)
+        || prefs.tools_folders.iter().any(|f| f.id == req.id)
+        || (is_tools_separator(&req.id) && all_known_layout_ids(prefs).contains(&req.id));
+    if !known {
+        return Err("找不到要移动的工具项".into());
+    }
 
     let target_parent = req.target_parent.filter(|s| !s.is_empty());
     if let Some(pid) = target_parent.as_deref() {

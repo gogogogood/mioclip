@@ -957,13 +957,13 @@ return JSON.stringify(sanitizeItems(__raw, 0));
 }})"#
     );
 
-    let started = Instant::now();
     let budget = timeout_ms.max(10);
+    let started = Instant::now();
     runtime.set_interrupt_handler(Some(Box::new(move || {
         started.elapsed().as_millis() as u64 > budget
     })));
 
-    context.with(|ctx| -> Result<Vec<DynamicCommandItem>, ExecError> {
+    let res = context.with(|ctx| -> Result<Vec<DynamicCommandItem>, ExecError> {
         let globals = ctx.globals();
         let st_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
             let (dir, ext_id) = crate::current_storage_target()?;
@@ -1023,7 +1023,9 @@ return JSON.stringify(sanitizeItems(__raw, 0));
             .map_err(|e| ExecError::JavaScript(e.to_string()))?;
         serde_json::from_str::<Vec<DynamicCommandItem>>(&json_str)
             .map_err(|e| ExecError::JavaScript(format!("invalid populateCommand output: {e}")))
-    })
+    });
+    runtime.set_interrupt_handler(None);
+    res
 }
 
 /// Statelessly executes a declared extension command (`exports.commands[id]`,
@@ -1033,17 +1035,13 @@ pub fn execute_module_command(
     base: Option<&Path>,
     command_id: &str,
     item_id: Option<&str>,
-    secret_options: Option<&std::collections::HashSet<String>>,
+    _secret_options: Option<&std::collections::HashSet<String>>,
     inv: &Invocation<'_>,
 ) -> Result<Effect, ExecError> {
     let transformed = prepare_module_source(source, base)?;
     let module_json = serde_json::to_string(&transformed).unwrap_or_else(|_| "\"\"".into());
     let cmd_json = serde_json::to_string(command_id).unwrap_or_else(|_| "\"open\"".into());
     let item_json = serde_json::to_string(&item_id).unwrap_or_else(|_| "null".into());
-    let secret_keys: Vec<&str> = secret_options
-        .map(|s| s.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    let secret_keys_json = serde_json::to_string(&secret_keys).unwrap_or_else(|_| "[]".into());
 
     let wrapper = format!(
         r#"
@@ -1055,17 +1053,14 @@ eval({module_json});
 var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
 var __cmdId = {cmd_json};
 var __itemId = {item_json};
-var __secretKeys = {secret_keys_json};
-var __mioclip_pop_options = Object.assign({{}}, mioclip.options);
-for (var __sk = 0; __sk < __secretKeys.length; __sk++) {{
-    delete __mioclip_pop_options[__secretKeys[__sk]];
-}}
 var __shown = false;
 var __origShow = mioclip.showUI;
-mioclip.showUI = function(d) {{
+var __wrappedShow = function(d) {{
     __shown = true;
     return __origShow(d);
 }};
+mioclip.showUI = __wrappedShow;
+if (typeof popclip === "object" && popclip) popclip.showUI = __wrappedShow;
 var __ret = null;
 if (__def && __def.commands && typeof __def.commands[__cmdId] === "function") {{
     __ret = await __def.commands[__cmdId](mioclip.options, mioclip.context, __itemId);
@@ -1109,7 +1104,7 @@ pub fn execute_module_settings_ui(
     source: &ScriptSource,
     base: Option<&Path>,
     event: Option<&crate::ui::UiEventPayload>,
-    secret_options: Option<&std::collections::HashSet<String>>,
+    _secret_options: Option<&std::collections::HashSet<String>>,
     inv: &Invocation<'_>,
 ) -> Result<Effect, ExecError> {
     let transformed = prepare_module_source(source, base)?;
@@ -1117,10 +1112,6 @@ pub fn execute_module_settings_ui(
     let event_json = event
         .map(|ev| serde_json::to_string(ev).unwrap_or_else(|_| "null".into()))
         .unwrap_or_else(|| "null".into());
-    let secret_keys: Vec<&str> = secret_options
-        .map(|s| s.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    let secret_keys_json = serde_json::to_string(&secret_keys).unwrap_or_else(|_| "[]".into());
 
     let wrapper = format!(
         r#"
@@ -1131,23 +1122,24 @@ globalThis.defineExtension = function(def) {{ module.exports = def; return def; 
 eval({module_json});
 var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
 var __ev = {event_json};
-var __secretKeys = {secret_keys_json};
-var __mioclip_pop_options = Object.assign({{}}, mioclip.options);
-for (var __sk = 0; __sk < __secretKeys.length; __sk++) {{
-    delete __mioclip_pop_options[__secretKeys[__sk]];
-}}
 var __shown = false;
 var __patched = false;
 var __origShow = mioclip.showUI;
 var __origPatch = mioclip.patchUI;
-mioclip.showUI = function(d) {{
+var __wrappedShow = function(d) {{
     __shown = true;
     return __origShow(d);
 }};
-mioclip.patchUI = function() {{
+var __wrappedPatch = function() {{
     __patched = true;
     return __origPatch.apply(mioclip, arguments);
 }};
+mioclip.showUI = __wrappedShow;
+mioclip.patchUI = __wrappedPatch;
+if (typeof popclip === "object" && popclip) {{
+    popclip.showUI = __wrappedShow;
+    popclip.patchUI = __wrappedPatch;
+}}
 if (__ev === null) {{
     if (!__def || typeof __def.settingsUI !== "function") {{
         return null;

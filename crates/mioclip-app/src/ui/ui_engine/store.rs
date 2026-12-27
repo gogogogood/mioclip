@@ -333,6 +333,218 @@ struct SessionInner {
     pub on_close: Option<Rc<dyn Fn()>>,
 }
 
+#[derive(Default)]
+struct SignalFlushBatch {
+    node_sets: Vec<(Signal<UiNode>, UiNode)>,
+    bool_sets: Vec<(Signal<bool>, bool)>,
+    usize_sets: Vec<(Signal<usize>, usize)>,
+    u64_sets: Vec<(Signal<u64>, u64)>,
+    opt_key_sets: Vec<(Signal<Option<NodeKey>>, Option<NodeKey>)>,
+    vec_key_sets: Vec<(Signal<Vec<NodeKey>>, Vec<NodeKey>)>,
+    meta_sets: Vec<(Signal<ViewMeta>, ViewMeta)>,
+    state_sets: Vec<(Signal<Value>, Value)>,
+    form_bumps: Vec<Signal<u64>>,
+    top_meta: Option<ViewMeta>,
+    blur_targets: Vec<ElementRef>,
+    auto_scroll_targets: Vec<ElementRef>,
+    clear_confirm: bool,
+}
+
+impl SignalFlushBatch {
+    fn collect_view(
+        &mut self,
+        vsigs: &mut ViewRenderSignals,
+        owner: Owner,
+        model: &UiModel,
+        res: Option<&ApplyResult>,
+        full_sync: bool,
+        set_top_meta: bool,
+    ) {
+        if let Some(r) = res {
+            vsigs.drop_detached(&r.detached_keys);
+        }
+        if full_sync {
+            owner.run(|| {
+                for (&k, node) in &model.nodes {
+                    vsigs.ensure_node_signals(k, node, model);
+                    if let Some(sig) = vsigs.node_sigs.get(&k) {
+                        self.node_sets.push((*sig, node.clone()));
+                    }
+                }
+            });
+            for (&k, &c) in &model.collapsed {
+                if let Some(sig) = vsigs.collapsed_sigs.get(&k) {
+                    self.bool_sets.push((*sig, c));
+                }
+            }
+            for (&k, &t) in &model.active_tab {
+                if let Some(sig) = vsigs.active_tab_sigs.get(&k) {
+                    self.usize_sets.push((*sig, t));
+                }
+            }
+            for (&k, &rev) in &model.external_value_revs {
+                if let Some(sig) = vsigs.ext_value_rev_sigs.get(&k) {
+                    self.u64_sets.push((*sig, rev));
+                }
+            }
+            for (&ck, list) in &model.children {
+                if let Some(sig) = vsigs.children_sigs.get(&ck) {
+                    self.vec_key_sets.push((*sig, list.clone()));
+                }
+            }
+            for (&tk, list) in &model.tab_children {
+                if let Some(sig) = vsigs.tab_children_sigs.get(&tk) {
+                    self.vec_key_sets.push((*sig, list.clone()));
+                }
+            }
+            self.opt_key_sets
+                .push((vsigs.root_header_sig, model.root_header));
+            self.vec_key_sets
+                .push((vsigs.root_blocks_sig, model.root_blocks.clone()));
+            self.opt_key_sets
+                .push((vsigs.root_footer_sig, model.root_footer));
+            for (&ck, &sig) in &vsigs.active_list_key_sigs {
+                let val = model.active_list_key.get(&ck).copied().flatten();
+                self.opt_key_sets.push((sig, val));
+            }
+        } else if let Some(r) = res {
+            owner.run(|| {
+                for &k in &r.attached_keys {
+                    if let Some(node) = model.nodes.get(&k) {
+                        vsigs.ensure_node_signals(k, node, model);
+                    }
+                }
+            });
+            for &k in &r.dirty_nodes {
+                if let (Some(node), Some(sig)) = (model.nodes.get(&k), vsigs.node_sigs.get(&k)) {
+                    self.node_sets.push((*sig, node.clone()));
+                }
+                if let (Some(&c), Some(sig)) =
+                    (model.collapsed.get(&k), vsigs.collapsed_sigs.get(&k))
+                {
+                    self.bool_sets.push((*sig, c));
+                }
+                if let (Some(&t), Some(sig)) =
+                    (model.active_tab.get(&k), vsigs.active_tab_sigs.get(&k))
+                {
+                    self.usize_sets.push((*sig, t));
+                }
+            }
+            for &k in &r.external_value_keys {
+                if let (Some(&rev), Some(sig)) = (
+                    model.external_value_revs.get(&k),
+                    vsigs.ext_value_rev_sigs.get(&k),
+                ) {
+                    self.u64_sets.push((*sig, rev));
+                }
+            }
+            for &ck in &r.dirty_containers {
+                if let (Some(list), Some(sig)) =
+                    (model.children.get(&ck), vsigs.children_sigs.get(&ck))
+                {
+                    self.vec_key_sets.push((*sig, list.clone()));
+                }
+                if let Some(&active_sig) = vsigs.active_list_key_sigs.get(&ck) {
+                    let val = model.active_list_key.get(&ck).copied().flatten();
+                    self.opt_key_sets.push((active_sig, val));
+                }
+            }
+            for &(tk, tidx) in &r.dirty_tab_panels {
+                if let (Some(list), Some(sig)) = (
+                    model.tab_children.get(&(tk, tidx)),
+                    vsigs.tab_children_sigs.get(&(tk, tidx)),
+                ) {
+                    self.vec_key_sets.push((*sig, list.clone()));
+                }
+            }
+        }
+
+        if full_sync || res.is_some_and(|r| r.meta_dirty) {
+            self.meta_sets.push((vsigs.meta_sig, model.meta.clone()));
+            if set_top_meta {
+                self.top_meta = Some(model.meta.clone());
+            }
+        }
+        if full_sync || res.is_some_and(|r| r.state_dirty) {
+            self.state_sets.push((vsigs.state_sig, model.state.clone()));
+        }
+        if full_sync || res.is_some_and(|r| r.form_dirty) {
+            self.form_bumps.push(vsigs.form_rev_sig);
+        }
+
+        if let Some(r) = res {
+            if let Some(fk) = vsigs.focused_node {
+                let should_blur = r
+                    .hidden_keys
+                    .iter()
+                    .any(|&hk| model.is_same_or_descendant(hk, fk));
+                if should_blur && let Some(el_ref) = vsigs.elem_refs.get(&fk) {
+                    self.blur_targets.push(*el_ref);
+                }
+            }
+            for &sk in &r.appended_scrolls {
+                let enabled = matches!(
+                    model.nodes.get(&sk),
+                    Some(UiNode::Scroll {
+                        auto_scroll_bottom: true,
+                        ..
+                    })
+                );
+                let at_bottom = vsigs.scroll_at_bottom.get(&sk).copied().unwrap_or(true);
+                if enabled
+                    && at_bottom
+                    && let Some(el_ref) = vsigs.elem_refs.get(&sk)
+                {
+                    self.auto_scroll_targets.push(*el_ref);
+                }
+            }
+        }
+    }
+
+    fn flush(
+        self,
+        top_meta_sig: Signal<ViewMeta>,
+        confirm_sig: Signal<Option<PendingConfirm>>,
+    ) -> (Vec<ElementRef>, Vec<ElementRef>) {
+        for (sig, val) in self.node_sets {
+            let _ = sig.try_set(val);
+        }
+        for (sig, val) in self.bool_sets {
+            let _ = sig.try_set(val);
+        }
+        for (sig, val) in self.usize_sets {
+            let _ = sig.try_set(val);
+        }
+        for (sig, val) in self.u64_sets {
+            let _ = sig.try_set(val);
+        }
+        for (sig, val) in self.opt_key_sets {
+            let _ = sig.try_set(val);
+        }
+        for (sig, val) in self.vec_key_sets {
+            let _ = sig.try_set(val);
+        }
+        for (sig, val) in self.meta_sets {
+            let _ = sig.try_set(val);
+        }
+        for (sig, val) in self.state_sets {
+            let _ = sig.try_set(val);
+        }
+        for sig in self.form_bumps {
+            if let Some(cur) = untracked(|| sig.try_get()) {
+                let _ = sig.try_set(cur.wrapping_add(1));
+            }
+        }
+        if let Some(meta) = self.top_meta {
+            let _ = top_meta_sig.try_set(meta);
+        }
+        if self.clear_confirm {
+            let _ = confirm_sig.try_set(None);
+        }
+        (self.blur_targets, self.auto_scroll_targets)
+    }
+}
+
 /// Cheaply cloneable reactive handle owning a window's `UiSession` and per-view NSH signals.
 #[derive(Clone)]
 pub struct UiSessionHandle {
@@ -450,28 +662,9 @@ impl UiSessionHandle {
     /// Applies a typed `UiEnvelope` synchronously to `UiSession`, flushes only dirty
     /// NSH signals, and executes post-commit side effects (`Toast`, `Focus`, `ScrollTo`, `Close`).
     pub fn apply_envelope(&self, env: UiEnvelope) {
-        let mut node_sets: Vec<(Signal<UiNode>, UiNode)> = Vec::new();
-        let mut bool_sets: Vec<(Signal<bool>, bool)> = Vec::new();
-        let mut usize_sets: Vec<(Signal<usize>, usize)> = Vec::new();
-        let mut u64_sets: Vec<(Signal<u64>, u64)> = Vec::new();
-        let mut vec_key_sets: Vec<(Signal<Vec<NodeKey>>, Vec<NodeKey>)> = Vec::new();
-        let mut opt_key_sets: Vec<(Signal<Option<NodeKey>>, Option<NodeKey>)> = Vec::new();
-        let mut meta_set: Option<(Signal<ViewMeta>, ViewMeta)> = None;
-        let mut state_set: Option<(Signal<Value>, Value)> = None;
-        let mut form_bump: Option<Signal<u64>> = None;
+        let mut batch = SignalFlushBatch::default();
 
-        let (
-            effects,
-            close_cb,
-            auto_scroll_targets,
-            blur_targets,
-            push_toast,
-            stack_ids,
-            stack_depth,
-            top_id,
-            top_meta,
-            clear_confirm,
-        ) = {
+        let (effects, close_cb, push_toast, stack_ids, stack_depth, top_id, top_meta) = {
             let mut inner = self.inner.borrow_mut();
             inner.session.ensure_execution_for_envelope(&env);
             let outcome = inner.session.apply_envelope(env);
@@ -488,158 +681,25 @@ impl UiSessionHandle {
             else {
                 return;
             };
-            let clear_confirm = result.root_replaced
+            batch.clear_confirm = result.root_replaced
                 || popped_view.is_some()
                 || replaced_parent_view.is_some()
                 || closed;
 
-            let mut auto_scroll_targets = Vec::new();
-            let mut blur_targets = Vec::new();
-
             // Capture owner and split struct borrow for disjoint access to `session` & `views`.
             let inner_ref = &mut *inner;
             let owner = inner_ref.owner;
-            if let Some(view_inst) = inner_ref.session.view_by_id(view_id) {
-                let model = &view_inst.model;
-                if let Some(vsigs) = inner_ref.views.get_mut(&view_id) {
-                    if result.root_replaced {
-                        vsigs.drop_detached(&result.detached_keys);
-                        owner.run(|| {
-                            for (&k, node) in &model.nodes {
-                                vsigs.ensure_node_signals(k, node, model);
-                                if let Some(sig) = vsigs.node_sigs.get(&k) {
-                                    node_sets.push((*sig, node.clone()));
-                                }
-                            }
-                        });
-                        for (&k, &c) in &model.collapsed {
-                            if let Some(sig) = vsigs.collapsed_sigs.get(&k) {
-                                bool_sets.push((*sig, c));
-                            }
-                        }
-                        for (&k, &t) in &model.active_tab {
-                            if let Some(sig) = vsigs.active_tab_sigs.get(&k) {
-                                usize_sets.push((*sig, t));
-                            }
-                        }
-                        for &k in &result.external_value_keys {
-                            if let (Some(&rev), Some(sig)) = (
-                                model.external_value_revs.get(&k),
-                                vsigs.ext_value_rev_sigs.get(&k),
-                            ) {
-                                u64_sets.push((*sig, rev));
-                            }
-                        }
-                        for (&ck, list) in &model.children {
-                            if let Some(sig) = vsigs.children_sigs.get(&ck) {
-                                vec_key_sets.push((*sig, list.clone()));
-                            }
-                        }
-                        for (&tk, list) in &model.tab_children {
-                            if let Some(sig) = vsigs.tab_children_sigs.get(&tk) {
-                                vec_key_sets.push((*sig, list.clone()));
-                            }
-                        }
-                        opt_key_sets.push((vsigs.root_header_sig, model.root_header));
-                        vec_key_sets.push((vsigs.root_blocks_sig, model.root_blocks.clone()));
-                        opt_key_sets.push((vsigs.root_footer_sig, model.root_footer));
-                        for (&ck, &sig) in &vsigs.active_list_key_sigs {
-                            let val = model.active_list_key.get(&ck).copied().flatten();
-                            opt_key_sets.push((sig, val));
-                        }
-                    } else {
-                        vsigs.drop_detached(&result.detached_keys);
-                        owner.run(|| {
-                            for &k in &result.attached_keys {
-                                if let Some(node) = model.nodes.get(&k) {
-                                    vsigs.ensure_node_signals(k, node, model);
-                                }
-                            }
-                        });
-                        for &k in &result.dirty_nodes {
-                            if let (Some(node), Some(sig)) =
-                                (model.nodes.get(&k), vsigs.node_sigs.get(&k))
-                            {
-                                node_sets.push((*sig, node.clone()));
-                            }
-                            if let (Some(&c), Some(sig)) =
-                                (model.collapsed.get(&k), vsigs.collapsed_sigs.get(&k))
-                            {
-                                bool_sets.push((*sig, c));
-                            }
-                            if let (Some(&t), Some(sig)) =
-                                (model.active_tab.get(&k), vsigs.active_tab_sigs.get(&k))
-                            {
-                                usize_sets.push((*sig, t));
-                            }
-                        }
-                        for &k in &result.external_value_keys {
-                            if let (Some(&rev), Some(sig)) = (
-                                model.external_value_revs.get(&k),
-                                vsigs.ext_value_rev_sigs.get(&k),
-                            ) {
-                                u64_sets.push((*sig, rev));
-                            }
-                        }
-                        for &ck in &result.dirty_containers {
-                            if let (Some(list), Some(sig)) =
-                                (model.children.get(&ck), vsigs.children_sigs.get(&ck))
-                            {
-                                vec_key_sets.push((*sig, list.clone()));
-                            }
-                            if let Some(&active_sig) = vsigs.active_list_key_sigs.get(&ck) {
-                                let val = model.active_list_key.get(&ck).copied().flatten();
-                                opt_key_sets.push((active_sig, val));
-                            }
-                        }
-                        for &(tk, tidx) in &result.dirty_tab_panels {
-                            if let (Some(list), Some(sig)) = (
-                                model.tab_children.get(&(tk, tidx)),
-                                vsigs.tab_children_sigs.get(&(tk, tidx)),
-                            ) {
-                                vec_key_sets.push((*sig, list.clone()));
-                            }
-                        }
-                    }
-                    if result.meta_dirty {
-                        meta_set = Some((vsigs.meta_sig, model.meta.clone()));
-                    }
-                    if result.state_dirty {
-                        state_set = Some((vsigs.state_sig, model.state.clone()));
-                    }
-                    if result.form_dirty {
-                        form_bump = Some(vsigs.form_rev_sig);
-                    }
-
-                    // Check if any newly hidden node currently holds focus (or contains it).
-                    if let Some(fk) = vsigs.focused_node {
-                        let should_blur = result
-                            .hidden_keys
-                            .iter()
-                            .any(|&hk| model.is_same_or_descendant(hk, fk));
-                        if should_blur && let Some(r) = vsigs.elem_refs.get(&fk) {
-                            blur_targets.push(*r);
-                        }
-                    }
-
-                    // Check autoScrollBottom targets.
-                    for &sk in &result.appended_scrolls {
-                        let enabled = matches!(
-                            model.nodes.get(&sk),
-                            Some(UiNode::Scroll {
-                                auto_scroll_bottom: true,
-                                ..
-                            })
-                        );
-                        let at_bottom = vsigs.scroll_at_bottom.get(&sk).copied().unwrap_or(true);
-                        if enabled
-                            && at_bottom
-                            && let Some(r) = vsigs.elem_refs.get(&sk)
-                        {
-                            auto_scroll_targets.push(*r);
-                        }
-                    }
-                }
+            if let Some(view_inst) = inner_ref.session.view_by_id(view_id)
+                && let Some(vsigs) = inner_ref.views.get_mut(&view_id)
+            {
+                batch.collect_view(
+                    vsigs,
+                    owner,
+                    &view_inst.model,
+                    Some(&result),
+                    result.root_replaced,
+                    false,
+                );
             }
 
             if let Some(new_vid) = pushed_view
@@ -656,56 +716,17 @@ impl UiSessionHandle {
             if let Some(pvid) = replaced_parent_view {
                 let inner_ref = &mut *inner;
                 let owner = inner_ref.owner;
-                if let Some(parent_inst) = inner_ref.session.view_by_id(pvid) {
-                    let pmodel = &parent_inst.model;
-                    if let Some(pvsigs) = inner_ref.views.get_mut(&pvid) {
-                        if let Some(p_res) = &replaced_parent_result {
-                            pvsigs.drop_detached(&p_res.detached_keys);
-                        }
-                        owner.run(|| {
-                            for (&k, node) in &pmodel.nodes {
-                                pvsigs.ensure_node_signals(k, node, pmodel);
-                                if let Some(sig) = pvsigs.node_sigs.get(&k) {
-                                    node_sets.push((*sig, node.clone()));
-                                }
-                            }
-                        });
-                        for (&k, &c) in &pmodel.collapsed {
-                            if let Some(sig) = pvsigs.collapsed_sigs.get(&k) {
-                                bool_sets.push((*sig, c));
-                            }
-                        }
-                        for (&k, &t) in &pmodel.active_tab {
-                            if let Some(sig) = pvsigs.active_tab_sigs.get(&k) {
-                                usize_sets.push((*sig, t));
-                            }
-                        }
-                        for (&k, &rev) in &pmodel.external_value_revs {
-                            if let Some(sig) = pvsigs.ext_value_rev_sigs.get(&k) {
-                                u64_sets.push((*sig, rev));
-                            }
-                        }
-                        for (&ck, &sig) in &pvsigs.active_list_key_sigs {
-                            let val = pmodel.active_list_key.get(&ck).copied().flatten();
-                            opt_key_sets.push((sig, val));
-                        }
-                        for (&k, list) in &pmodel.children {
-                            if let Some(sig) = pvsigs.children_sigs.get(&k) {
-                                vec_key_sets.push((*sig, list.clone()));
-                            }
-                        }
-                        for (&tk, list) in &pmodel.tab_children {
-                            if let Some(sig) = pvsigs.tab_children_sigs.get(&tk) {
-                                vec_key_sets.push((*sig, list.clone()));
-                            }
-                        }
-                        opt_key_sets.push((pvsigs.root_header_sig, pmodel.root_header));
-                        vec_key_sets.push((pvsigs.root_blocks_sig, pmodel.root_blocks.clone()));
-                        opt_key_sets.push((pvsigs.root_footer_sig, pmodel.root_footer));
-                        meta_set = Some((pvsigs.meta_sig, pmodel.meta.clone()));
-                        state_set = Some((pvsigs.state_sig, pmodel.state.clone()));
-                        form_bump = Some(pvsigs.form_rev_sig);
-                    }
+                if let Some(parent_inst) = inner_ref.session.view_by_id(pvid)
+                    && let Some(pvsigs) = inner_ref.views.get_mut(&pvid)
+                {
+                    batch.collect_view(
+                        pvsigs,
+                        owner,
+                        &parent_inst.model,
+                        replaced_parent_result.as_deref(),
+                        true,
+                        false,
+                    );
                 }
             }
 
@@ -742,58 +763,24 @@ impl UiSessionHandle {
             (
                 focus_scroll,
                 close_cb,
-                auto_scroll_targets,
-                blur_targets,
                 toast_to_show,
                 ids,
                 depth,
                 top_id,
                 top_meta,
-                clear_confirm,
             )
         };
 
         // Apply all reactive signal writes strictly AFTER dropping `self.inner.borrow_mut()`
         // so synchronous NSH observers (`each`, `dynamic`, `style_with`) can safely borrow `self.inner`.
-        for (sig, val) in node_sets {
-            let _ = sig.try_set(val);
+        if let Some(meta) = top_meta {
+            batch.top_meta = Some(meta);
         }
-        for (sig, val) in bool_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in usize_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in u64_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in opt_key_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in vec_key_sets {
-            let _ = sig.try_set(val);
-        }
-        if let Some((sig, val)) = meta_set {
-            let _ = sig.try_set(val);
-        }
-        if let Some((sig, val)) = state_set {
-            let _ = sig.try_set(val);
-        }
-        if let Some(sig) = form_bump
-            && let Some(cur) = untracked(|| sig.try_get())
-        {
-            let _ = sig.try_set(cur.wrapping_add(1));
-        }
+        let (blur_targets, auto_scroll_targets) = batch.flush(self.top_meta_sig, self.confirm_sig);
         let _ = self.stack_view_ids_sig.try_set(stack_ids);
         let _ = self.stack_depth_sig.try_set(stack_depth);
         if let Some(id) = top_id {
             let _ = self.top_view_id_sig.try_set(id);
-        }
-        if let Some(meta) = top_meta {
-            let _ = self.top_meta_sig.try_set(meta);
-        }
-        if clear_confirm {
-            let _ = self.confirm_sig.try_set(None);
         }
 
         for r in blur_targets {
@@ -854,16 +841,7 @@ impl UiSessionHandle {
     /// *in place* when root shape matches, preserving focused inputs, selection,
     /// and collapsed siblings. Falls back to `replace_top_doc` if root shape changed.
     pub fn sync_top_doc_preserving_identity(&self, doc: UiDoc) {
-        let mut node_sets = Vec::new();
-        let mut bool_sets = Vec::new();
-        let mut usize_sets = Vec::new();
-        let mut u64_sets = Vec::new();
-        let mut opt_key_sets = Vec::new();
-        let mut vec_key_sets = Vec::new();
-        let mut meta_set = None;
-        let mut top_meta_set = None;
-        let mut state_set = None;
-        let mut form_bump = None;
+        let mut batch = SignalFlushBatch::default();
         {
             let mut inner = self.inner.borrow_mut();
             let inner_ref = &mut *inner;
@@ -876,116 +854,27 @@ impl UiSessionHandle {
                 self.replace_top_doc(doc);
                 return;
             };
-            let model = &top.model;
             let owner = inner_ref.owner;
             if let Some(vsigs) = inner_ref.views.get_mut(&vid) {
-                vsigs.drop_detached(&res.detached_keys);
-                owner.run(|| {
-                    for &k in &res.attached_keys {
-                        if let Some(node) = model.nodes.get(&k) {
-                            vsigs.ensure_node_signals(k, node, model);
-                        }
-                    }
-                });
-                for &k in &res.dirty_nodes {
-                    if let (Some(node), Some(sig)) = (model.nodes.get(&k), vsigs.node_sigs.get(&k))
-                    {
-                        node_sets.push((*sig, node.clone()));
-                    }
-                    if let (Some(&c), Some(sig)) =
-                        (model.collapsed.get(&k), vsigs.collapsed_sigs.get(&k))
-                    {
-                        bool_sets.push((*sig, c));
-                    }
-                    if let (Some(&t), Some(sig)) =
-                        (model.active_tab.get(&k), vsigs.active_tab_sigs.get(&k))
-                    {
-                        usize_sets.push((*sig, t));
-                    }
-                }
-                for &k in &res.external_value_keys {
-                    if let (Some(&rev), Some(sig)) = (
-                        model.external_value_revs.get(&k),
-                        vsigs.ext_value_rev_sigs.get(&k),
-                    ) {
-                        u64_sets.push((*sig, rev));
-                    }
-                }
-                for &ck in &res.dirty_containers {
-                    if let (Some(list), Some(sig)) =
-                        (model.children.get(&ck), vsigs.children_sigs.get(&ck))
-                    {
-                        vec_key_sets.push((*sig, list.clone()));
-                    }
-                    if let Some(&active_sig) = vsigs.active_list_key_sigs.get(&ck) {
-                        let val = model.active_list_key.get(&ck).copied().flatten();
-                        opt_key_sets.push((active_sig, val));
-                    }
-                }
-                for &(tk, tidx) in &res.dirty_tab_panels {
-                    if let (Some(list), Some(sig)) = (
-                        model.tab_children.get(&(tk, tidx)),
-                        vsigs.tab_children_sigs.get(&(tk, tidx)),
-                    ) {
-                        vec_key_sets.push((*sig, list.clone()));
-                    }
-                }
-                if res.meta_dirty {
-                    meta_set = Some((vsigs.meta_sig, model.meta.clone()));
-                    top_meta_set = Some(model.meta.clone());
-                }
-                if res.state_dirty {
-                    state_set = Some((vsigs.state_sig, model.state.clone()));
-                }
-                if res.form_dirty {
-                    form_bump = Some(vsigs.form_rev_sig);
-                }
+                batch.collect_view(vsigs, owner, &top.model, Some(&res), false, true);
             }
         }
-        for (sig, val) in node_sets {
-            let _ = sig.try_set(val);
+        let (blur_targets, auto_scroll_targets) = batch.flush(self.top_meta_sig, self.confirm_sig);
+        for r in blur_targets {
+            r.blur();
         }
-        for (sig, val) in bool_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in usize_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in u64_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in vec_key_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in opt_key_sets {
-            let _ = sig.try_set(val);
-        }
-        if let Some((sig, val)) = meta_set {
-            let _ = sig.try_set(val);
-        }
-        if let Some(meta) = top_meta_set {
-            let _ = self.top_meta_sig.try_set(meta);
-        }
-        if let Some((sig, val)) = state_set {
-            let _ = sig.try_set(val);
-        }
-        if let Some(sig) = form_bump
-            && let Some(cur) = untracked(|| sig.try_get())
-        {
-            let _ = sig.try_set(cur.wrapping_add(1));
+        for r in auto_scroll_targets {
+            r.scroll_to_end(false);
         }
     }
 
     /// Replaces the current top view document directly (used by legacy `Signal<UiDoc>` wrappers)
     /// without allocating an `ExecutionId` that could collide with `MODEL.next_exec_id`.
     pub fn replace_top_doc(&self, doc: UiDoc) {
-        let mut node_sets = Vec::new();
-        let mut opt_key_sets: Vec<(Signal<Option<NodeKey>>, Option<NodeKey>)> = Vec::new();
-        let mut vec_key_sets = Vec::new();
-        let mut meta_set = None;
-        let mut top_meta_set = None;
-        let mut state_set = None;
-        let mut form_bump = None;
+        let mut batch = SignalFlushBatch {
+            clear_confirm: true,
+            ..Default::default()
+        };
         {
             let mut inner = self.inner.borrow_mut();
             let Ok((vid, res)) = inner.session.replace_top_local(doc) else {
@@ -993,61 +882,15 @@ impl UiSessionHandle {
             };
             let inner_ref = &mut *inner;
             let owner = inner_ref.owner;
-            if let Some(view_inst) = inner_ref.session.view_by_id(vid) {
-                let model = &view_inst.model;
-                if let Some(vsigs) = inner_ref.views.get_mut(&vid) {
-                    vsigs.drop_detached(&res.detached_keys);
-                    owner.run(|| {
-                        for (&k, node) in &model.nodes {
-                            vsigs.ensure_node_signals(k, node, model);
-                            if let Some(sig) = vsigs.node_sigs.get(&k) {
-                                node_sets.push((*sig, node.clone()));
-                            }
-                        }
-                    });
-                    opt_key_sets.push((vsigs.root_header_sig, model.root_header));
-                    vec_key_sets.push((vsigs.root_blocks_sig, model.root_blocks.clone()));
-                    opt_key_sets.push((vsigs.root_footer_sig, model.root_footer));
-                    for (&ck, &sig) in &vsigs.active_list_key_sigs {
-                        let val = model.active_list_key.get(&ck).copied().flatten();
-                        opt_key_sets.push((sig, val));
-                    }
-                    if res.meta_dirty {
-                        meta_set = Some((vsigs.meta_sig, model.meta.clone()));
-                        top_meta_set = Some(model.meta.clone());
-                    }
-                    if res.state_dirty {
-                        state_set = Some((vsigs.state_sig, model.state.clone()));
-                    }
-                    if res.form_dirty {
-                        form_bump = Some(vsigs.form_rev_sig);
-                    }
-                }
+            if let Some(view_inst) = inner_ref.session.view_by_id(vid)
+                && let Some(vsigs) = inner_ref.views.get_mut(&vid)
+            {
+                batch.collect_view(vsigs, owner, &view_inst.model, Some(&res), true, true);
             }
         }
-        let _ = self.confirm_sig.try_set(None);
-        for (sig, val) in node_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in opt_key_sets {
-            let _ = sig.try_set(val);
-        }
-        for (sig, val) in vec_key_sets {
-            let _ = sig.try_set(val);
-        }
-        if let Some((sig, val)) = meta_set {
-            let _ = sig.try_set(val);
-        }
-        if let Some(meta) = top_meta_set {
-            let _ = self.top_meta_sig.try_set(meta);
-        }
-        if let Some((sig, val)) = state_set {
-            let _ = sig.try_set(val);
-        }
-        if let Some(sig) = form_bump
-            && let Some(cur) = untracked(|| sig.try_get())
-        {
-            let _ = sig.try_set(cur.wrapping_add(1));
+        let (blur_targets, _) = batch.flush(self.top_meta_sig, self.confirm_sig);
+        for r in blur_targets {
+            r.blur();
         }
     }
 

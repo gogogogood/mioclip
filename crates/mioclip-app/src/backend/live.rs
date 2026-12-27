@@ -2471,9 +2471,13 @@ pub(super) fn sync_tools_extra_trigger(
             {
                 if guard.is_none() {
                     match mioclip_core::tools_trigger::ToolsTriggerMonitor::start(|| {
-                        let _ = trigger_tools_bar_with_source(
-                            mioclip_core::manifest::ToolsBarTriggerSource::Extra,
-                        );
+                        let _ = std::thread::Builder::new()
+                            .name("mioclip-tools-trigger".into())
+                            .spawn(|| {
+                                let _ = trigger_tools_bar_with_source(
+                                    mioclip_core::manifest::ToolsBarTriggerSource::Extra,
+                                );
+                            });
                     }) {
                         Ok(mon) => *guard = Some(mon),
                         Err(e) => {
@@ -2506,50 +2510,59 @@ pub(super) fn trigger_tools_bar_with_source(
         .map(|(cx, cy)| (cx as f64, cy as f64))
         .unwrap_or((320.0, 220.0));
     let work_area = LiveBackend.cursor_work_area_dip();
-    let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
-    if m.is_tools_bar && !m.buttons.is_empty() {
-        m.dismiss();
-        return true;
-    }
-
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let actual_fg = win::foreground_window();
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    if let Some(h) = actual_fg
-        && !win::is_current_process_window(h)
-    {
-        let snap = win::window_snapshot(h, None);
-        if m.compiled_rules
-            .is_tools_bar_trigger_disabled(&snap, source)
-        {
-            tracing::debug!(
-                process = %snap.process,
-                ?source,
-                "tools bar trigger suppressed by rule"
-            );
-            return false;
+    let (entries, prefs) = {
+        let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        if m.is_tools_bar && !m.buttons.is_empty() {
+            m.dismiss();
+            return true;
         }
-    }
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if let Some(h) = actual_fg
+            && !win::is_current_process_window(h)
+        {
+            let snap = win::window_snapshot(h, None);
+            if m.compiled_rules
+                .is_tools_bar_trigger_disabled(&snap, source)
+            {
+                tracing::debug!(
+                    process = %snap.process,
+                    ?source,
+                    "tools bar trigger suppressed by rule"
+                );
+                return false;
+            }
+        }
+        (m.entries.clone(), m.prefs.clone())
+    };
 
-    let Some((buttons, button_roots, labels, place)) = m.build_tools_bar_payload(x, y, work_area)
+    // Run `populateCommand` sandboxes strictly outside `MODEL.lock()`.
+    let Some((buttons, button_roots, labels, place)) =
+        crate::backend::tools_layout::build_tools_bar_payload(&entries, &prefs, x, y, work_area)
     else {
         return false;
     };
+
+    let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     #[allow(clippy::unnecessary_cast)]
-    let (target_hwnd, remember_hwnd) = match actual_fg {
-        Some(h) => (h.0 as isize, !win::is_current_process_window(h)),
-        None => (m.last_source, false),
+    let (target_hwnd, remember_hwnd, poll_source) = match actual_fg {
+        Some(h) => {
+            let raw = h.0 as isize;
+            (raw, !win::is_current_process_window(h), raw)
+        }
+        None => (m.last_source, false, 0),
     };
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    let (target_hwnd, remember_hwnd) = (m.last_source, false);
+    let (target_hwnd, remember_hwnd, poll_source) = (m.last_source, false, 0);
 
     let rev = m.revision.wrapping_add(1);
     m.revision = rev;
     m.buttons = buttons;
     m.button_roots = button_roots;
     m.current_labels = labels.clone();
-    m.source = target_hwnd;
+    m.source = poll_source;
     if remember_hwnd && target_hwnd != 0 {
         m.last_source = target_hwnd;
     }

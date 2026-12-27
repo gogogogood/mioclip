@@ -963,10 +963,10 @@ impl UiModel {
                     self.collapsed.insert(key, *nc);
                 }
                 (
+                    UiNode::Tabs { value: ov, .. },
                     UiNode::Tabs {
-                        value: ov, tabs, ..
+                        value: nv, tabs, ..
                     },
-                    UiNode::Tabs { value: nv, .. },
                 ) if ov != nv || bumped => {
                     if let Some(idx) = tabs.iter().position(|t| t.id == *nv) {
                         self.active_tab.insert(key, idx);

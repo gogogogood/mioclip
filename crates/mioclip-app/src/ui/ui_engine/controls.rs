@@ -1284,7 +1284,7 @@ pub(crate) fn render_control_node(
                 .on_blur(move || {
                     ctx_blur
                         .session
-                        .set_focused(ctx_blur.view_id, None, false, false);
+                        .set_focused(ctx_blur.view_id, Some(key), false, false);
                     if let Some(spec) = &blur_spec {
                         let cur = Value::String(
                             ctx_blur

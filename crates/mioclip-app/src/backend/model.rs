@@ -1156,6 +1156,8 @@ impl Model {
                 | "folderDelete"
                 | "folderItems"
                 | "treeMove"
+                | "undoLayout"
+                | "redoLayout"
         ) {
             let (entries, actions) = catalog::load_all(&next);
             self.options = Arc::new(catalog::flatten_options(
@@ -1167,7 +1169,10 @@ impl Model {
         }
         self.prefs = next;
         #[cfg(not(test))]
-        if matches!(key, "extension" | "options" | "refresh" | "language") {
+        if matches!(
+            key,
+            "extension" | "options" | "refresh" | "language" | "undoLayout" | "redoLayout"
+        ) {
             event_bus::sync_extensions(&self.entries, &self.prefs);
         }
         #[cfg(not(test))]
@@ -1360,6 +1365,7 @@ impl Model {
     }
 
     /// Builds the horizontal Tools Bar items from `tools_layout` (`tools_order` & `tools_folders`).
+    #[cfg(test)]
     pub(crate) fn build_tools_bar_payload(
         &self,
         x: f64,

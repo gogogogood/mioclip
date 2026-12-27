@@ -136,19 +136,20 @@ fn render_single_view(
 
     let ctx_hdr = ctx.clone();
     let ctx_blk = ctx.clone();
-    let ctx_blk_flex = ctx_blk.clone();
     let ctx_ftr = ctx.clone();
 
-    let blocks_view = view()
-        .w_full()
-        .min_w(px(0.0))
-        .gap(px(8.0))
-        .pb(px(4.0))
-        .child(each(
-            blocks_sig,
-            |k| *k,
-            move |k_sig, _idx_sig| render_node_by_key(k_sig.get_untracked(), &ctx_blk, false, None),
-        ));
+    let build_blocks_view = move |c: interaction::ViewCtx| {
+        view()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(8.0))
+            .pb(px(4.0))
+            .child(each(
+                blocks_sig,
+                |k| *k,
+                move |k_sig, _idx_sig| render_node_by_key(k_sig.get_untracked(), &c, false, None),
+            ))
+    };
 
     let sess_flex = session.clone();
     let blocks_el: AnyElement = match height_mode {
@@ -158,7 +159,7 @@ fn render_single_view(
             .min_w(px(0.0))
             .min_h(px(0.0))
             .flex_shrink_1()
-            .child(blocks_view)
+            .child(build_blocks_view(ctx_blk))
             .into_element(),
         UiHeightMode::FillParent => {
             let has_flex_block = computed(move || {
@@ -167,6 +168,9 @@ fn render_single_view(
                 keys.iter().any(|&k| {
                     sess_flex.node_sig(view_id, k).is_some_and(|ns| {
                         let node = ns.get();
+                        if node.visibility() == mioclip_exec::ui::NodeVisibility::Collapse {
+                            return false;
+                        }
                         node.common()
                             .and_then(|c| style::resolve_node_style(&meta, &c.style))
                             .and_then(|s| s.flex)
@@ -175,19 +179,7 @@ fn render_single_view(
                 })
             });
             dynamic(move || {
-                let c_b = ctx_blk_flex.clone();
-                let inner_blocks = view()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .gap(px(8.0))
-                    .pb(px(4.0))
-                    .child(each(
-                        blocks_sig,
-                        |k| *k,
-                        move |k_sig, _idx_sig| {
-                            render_node_by_key(k_sig.get_untracked(), &c_b, false, None)
-                        },
-                    ));
+                let inner_blocks = build_blocks_view(ctx_blk.clone());
                 if has_flex_block.get() {
                     inner_blocks
                         .test_id("card-blocks-flex")
@@ -206,7 +198,7 @@ fn render_single_view(
                 }
             })
         }
-        UiHeightMode::Unbounded => blocks_view.into_element(),
+        UiHeightMode::Unbounded => build_blocks_view(ctx_blk).into_element(),
     };
 
     let mut page = view()

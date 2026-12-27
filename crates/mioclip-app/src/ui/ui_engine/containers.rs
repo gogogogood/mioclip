@@ -343,7 +343,7 @@ pub(crate) fn render_container_node(
             if height.is_none() && max_height.is_none() {
                 if st
                     .as_ref()
-                    .is_some_and(|s| s.flex.is_some() || s.height.is_some())
+                    .is_some_and(|s| s.flex.is_some_and(|f| f >= 1.0) || s.height.is_some())
                 {
                     sc = sc.flex_1();
                 } else if let Some(mh) = st.as_ref().and_then(|s| s.max_height) {
