@@ -355,10 +355,14 @@ pub(super) fn run_outcome(
 
     let started = Instant::now();
     let deadline_ms = Arc::new(AtomicU64::new(SCRIPT_TIMEOUT.as_millis() as u64));
+    let pending_dialogs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let interrupt_deadline = Arc::clone(&deadline_ms);
+    let interrupt_dialogs = Arc::clone(&pending_dialogs);
     runtime.set_interrupt_handler(Some(Box::new(move || {
         crate::is_cancelled()
-            || started.elapsed().as_millis() as u64 > interrupt_deadline.load(Ordering::Relaxed)
+            || (interrupt_dialogs.load(Ordering::Acquire) == 0
+                && started.elapsed().as_millis() as u64
+                    > interrupt_deadline.load(Ordering::Relaxed))
     })));
 
     let context = Context::full(&runtime).map_err(|e| ExecError::JavaScript(e.to_string()))?;
@@ -389,6 +393,7 @@ pub(super) fn run_outcome(
         let async_ctx = bindings_async::AsyncBindingsCtx {
             async_tx,
             pending_async: Rc::clone(&pending_async),
+            pending_dialogs: Arc::clone(&pending_dialogs),
             next_async_id,
             async_cancel: Arc::clone(&async_cancel),
             ext_cancel,
@@ -504,6 +509,9 @@ pub(super) fn run_outcome(
 
         // If returned a Promise, drive QuickJS microtasks + Rust async task channel until resolved.
         let resolved_val = if let Some(promise) = val.as_promise() {
+            const MAX_DIALOG_WAIT: Duration = Duration::from_secs(1800);
+            let mut dialog_wait_started: Option<Instant> = None;
+            let mut dialog_paused_ms: u64 = 0;
             let resolve_fn: Function = ctx
                 .globals()
                 .get("__mioclip_resolve_task")
@@ -520,24 +528,59 @@ pub(super) fn run_outcome(
                     async_cancel.store(true, Ordering::Release);
                     return Err(ExecError::Cancelled);
                 }
-                if started.elapsed() >= MAX_TOTAL_SCRIPT_TIMEOUT {
-                    async_cancel.store(true, Ordering::Release);
-                    return Err(ExecError::JavaScript(
-                        "Execution deadline exceeded while awaiting async operation".into(),
-                    ));
+                let waiting_dialog = pending_dialogs.load(Ordering::Acquire) > 0;
+                if waiting_dialog {
+                    let ws = *dialog_wait_started.get_or_insert_with(Instant::now);
+                    if ws.elapsed() >= MAX_DIALOG_WAIT {
+                        async_cancel.store(true, Ordering::Release);
+                        return Err(ExecError::JavaScript(
+                            "File dialog timed out after 30 minutes".into(),
+                        ));
+                    }
+                } else {
+                    if let Some(ws) = dialog_wait_started.take() {
+                        dialog_paused_ms =
+                            dialog_paused_ms.saturating_add(ws.elapsed().as_millis() as u64);
+                        let resumed_deadline = started
+                            .elapsed()
+                            .as_millis()
+                            .saturating_add(SCRIPT_TIMEOUT.as_millis())
+                            as u64;
+                        deadline_ms.fetch_max(resumed_deadline, Ordering::Relaxed);
+                    }
+                    if started.elapsed().as_millis() as u64
+                        >= (MAX_TOTAL_SCRIPT_TIMEOUT.as_millis() as u64)
+                            .saturating_add(dialog_paused_ms)
+                    {
+                        async_cancel.store(true, Ordering::Release);
+                        return Err(ExecError::JavaScript(
+                            "Execution deadline exceeded while awaiting async operation".into(),
+                        ));
+                    }
                 }
                 match async_rx.recv_timeout(HTTP_CANCEL_POLL) {
                     Ok(task_res) => {
                         let mut p = pending_async.borrow_mut();
                         *p = p.saturating_sub(1);
                         drop(p);
+                        if matches!(task_res, AsyncTaskResult::Dialog(..))
+                            && pending_dialogs.load(Ordering::Acquire) == 0
+                            && let Some(ws) = dialog_wait_started.take()
+                        {
+                            dialog_paused_ms =
+                                dialog_paused_ms.saturating_add(ws.elapsed().as_millis() as u64);
+                        }
                         let step_deadline_ms = (started.elapsed() + SCRIPT_TIMEOUT)
-                            .min(MAX_TOTAL_SCRIPT_TIMEOUT)
-                            .as_millis() as u64;
+                            .as_millis()
+                            .min(
+                                MAX_TOTAL_SCRIPT_TIMEOUT.as_millis()
+                                    + u128::from(dialog_paused_ms),
+                            ) as u64;
                         deadline_ms.fetch_max(step_deadline_ms, Ordering::Relaxed);
                         let (id, kind, payload) = match task_res {
                             AsyncTaskResult::Fetch(id, v) => (id, "fetch", v.to_string()),
                             AsyncTaskResult::Download(id, v) => (id, "download", v.to_string()),
+                            AsyncTaskResult::Dialog(id, v) => (id, "dialog", v.to_string()),
                             AsyncTaskResult::Sleep(id) => (id, "sleep", String::new()),
                         };
                         if let Err(e) = resolve_fn.call::<_, Value>((id as f64, kind, payload)) {

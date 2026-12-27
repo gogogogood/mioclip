@@ -377,6 +377,11 @@ globalThis.mioclip = {{
     fetch: function() {{ throw new Error("network disabled during populate"); }},
     download: function() {{ throw new Error("network disabled during populate"); }},
     downloadAll: function() {{ throw new Error("network disabled during populate"); }},
+    dialog: {{
+        openFile: function() {{ throw new Error("dialog disabled during populate"); }},
+        openFolder: function() {{ throw new Error("dialog disabled during populate"); }},
+        saveFile: function() {{ throw new Error("dialog disabled during populate"); }}
+    }},
     storage: {{
         get: function() {{ return null; }},
         set: noop,
@@ -1496,6 +1501,95 @@ exports.onSettingsAction = function(ev) {
             items[0]
                 .title
                 .contains("secret storage disabled during populate")
+        );
+    }
+
+    #[test]
+    fn populate_module_blocks_dialog_apis() {
+        let opts = HashMap::new();
+        let inv = test_inv("hi", &opts);
+        for call in [
+            "mioclip.dialog.openFile()",
+            "mioclip.dialog.openFolder()",
+            "mioclip.dialog.saveFile()",
+        ] {
+            let src = ScriptSource::Inline(format!(
+                "exports.actions = () => {{ {call}; return [{{ title: 'x', code: () => {{}} }}]; }};"
+            ));
+            assert!(
+                populate_module(&src, None, &inv, 200).is_err(),
+                "expected populate_module to reject {call}"
+            );
+            let caught_src = ScriptSource::Inline(format!(
+                "exports.actions = () => {{ try {{ {call}; return [{{ title: 'no-err', code: () => {{}} }}]; }} catch (e) {{ return [{{ title: String(e && e.message ? e.message : e), code: () => {{}} }}]; }} }};"
+            ));
+            let items = populate_module(&caught_src, None, &inv, 200).unwrap();
+            assert!(
+                items[0].title.contains("dialog disabled during populate"),
+                "expected dialog disabled error for {call}, got: {}",
+                items[0].title
+            );
+        }
+    }
+
+    #[test]
+    fn module_ui_card_event_awaits_dialog_and_patches_ui() {
+        use crate::dialog::{FileDialogResponse, with_file_dialog_handler};
+        use crate::ui::{UiEventPayload, UiUpdate};
+        use std::sync::{Arc, Mutex};
+
+        let src = ScriptSource::Inline(
+            r#"
+exports.actions = () => [{
+  title: "Demo",
+  code: () => {
+    mioclip.showUI({ blocks: [{ type: "text", id: "out", text: "none" }] });
+  }
+}];
+exports.onUIAction = async (ev) => {
+  if (ev.action === "pick") {
+    const p = await mioclip.dialog.openFile({ title: "Pick Notes" });
+    mioclip.patchUI("out", { text: p || "cancelled" });
+  }
+};
+"#
+            .into(),
+        );
+        let opts = HashMap::new();
+        let inv = test_inv("", &opts);
+        let updates = Arc::new(Mutex::new(Vec::<UiUpdate>::new()));
+        let updates_c = Arc::clone(&updates);
+        let ui_cb: crate::LiveUiCallback = Arc::new(move |u, _| {
+            updates_c.lock().unwrap().push(u);
+        });
+        let handler = Arc::new(
+            |_req: crate::dialog::FileDialogRequest, done: crate::dialog::FileDialogDone| {
+                done(FileDialogResponse::ok(vec!["/vault/notes".into()]));
+            },
+        );
+        let ev = UiEventPayload {
+            event: "press".into(),
+            component: "button".into(),
+            id: "pick".into(),
+            action: Some("pick".into()),
+            payload: None,
+            value: None,
+            values: HashMap::new(),
+            state: serde_json::json!({}),
+            text: String::new(),
+            window_pinned: false,
+        };
+        let res = with_file_dialog_handler(handler, || {
+            crate::with_live_ui(ui_cb, || {
+                execute_module_card_event(&src, None, &ev, None, &inv)
+            })
+        });
+        assert!(res.is_ok(), "unexpected error: {res:?}");
+        let got = updates.lock().unwrap();
+        assert!(
+            got.iter()
+                .any(|u| format!("{u:?}").contains("/vault/notes")),
+            "expected patchUI containing /vault/notes, got {got:?}"
         );
     }
 

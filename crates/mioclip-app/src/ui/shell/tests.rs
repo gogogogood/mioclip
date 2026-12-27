@@ -191,3 +191,48 @@ fn result_bubble_frame_clamps_resizable_panel_on_negative_x_secondary_monitor() 
         wa[3]
     );
 }
+
+#[test]
+fn build_nsh_file_dialog_maps_options_and_omits_folder_filters() {
+    use mioclip_exec::dialog::{DialogFileFilter, FileDialogKind, FileDialogRequest};
+
+    let save_req = FileDialogRequest {
+        kind: FileDialogKind::SaveFile,
+        title: Some("Export".into()),
+        button_label: Some("Save".into()),
+        directory: Some("C:\\tmp".into()),
+        file_name: Some("report.md".into()),
+        filters: vec![DialogFileFilter {
+            name: "Markdown".into(),
+            extensions: vec!["md".into(), "markdown".into()],
+        }],
+        multiple: false,
+    };
+    let save_dlg = super::build_nsh_file_dialog(&save_req);
+    assert_eq!(save_dlg.title.as_deref(), Some("Export"));
+    assert_eq!(save_dlg.button_label.as_deref(), Some("Save"));
+    assert_eq!(
+        save_dlg.directory.as_deref(),
+        Some(std::path::Path::new("C:\\tmp"))
+    );
+    assert_eq!(save_dlg.file_name.as_deref(), Some("report.md"));
+    assert_eq!(save_dlg.filters.len(), 1);
+    assert_eq!(save_dlg.filters[0].extensions, ["md", "markdown"]);
+
+    let folder_req = FileDialogRequest {
+        kind: FileDialogKind::OpenFolder,
+        title: Some("Pick Dir".into()),
+        button_label: None,
+        directory: None,
+        file_name: Some("ignored.txt".into()),
+        filters: vec![DialogFileFilter {
+            name: "Images".into(),
+            extensions: vec!["png".into()],
+        }],
+        multiple: false,
+    };
+    let folder_dlg = super::build_nsh_file_dialog(&folder_req);
+    assert_eq!(folder_dlg.title.as_deref(), Some("Pick Dir"));
+    assert_eq!(folder_dlg.file_name, None);
+    assert!(folder_dlg.filters.is_empty());
+}

@@ -14,6 +14,7 @@
 //! event loop.
 
 pub mod builtin;
+pub mod dialog;
 pub mod fs_ops;
 pub mod host_bridge;
 pub mod http;

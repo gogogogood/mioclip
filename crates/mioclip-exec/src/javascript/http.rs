@@ -64,6 +64,7 @@ impl AsyncSemaphore {
 pub(super) enum AsyncTaskResult {
     Fetch(u64, serde_json::Value),
     Download(u64, serde_json::Value),
+    Dialog(u64, serde_json::Value),
     Sleep(u64),
 }
 

@@ -1163,3 +1163,208 @@ return JSON.stringify({ fulfilled, rejectedCount: rejected.length, sampleError }
             .contains("Too many pending async tasks (limit: 64)")
     );
 }
+
+#[test]
+fn dialog_open_file_single_multiple_and_cancel() {
+    use crate::dialog::{FileDialogKind, FileDialogResponse, with_file_dialog_handler};
+    use std::sync::{Arc, Mutex};
+
+    let calls = Arc::new(Mutex::new(Vec::<(FileDialogKind, bool)>::new()));
+    let calls_c = Arc::clone(&calls);
+    let handler = Arc::new(
+        move |req: crate::dialog::FileDialogRequest, done: crate::dialog::FileDialogDone| {
+            calls_c.lock().unwrap().push((req.kind, req.multiple));
+            let resp = match req.title.as_deref() {
+                Some("single") => FileDialogResponse::ok(vec!["/a/one.txt".into()]),
+                Some("multi") => FileDialogResponse::ok(vec!["/a/1.png".into(), "/a/2.png".into()]),
+                _ => FileDialogResponse::ok(Vec::new()),
+            };
+            done(resp);
+        },
+    );
+
+    let opts = HashMap::new();
+    let inv = test_inv("", "", &opts);
+    let code = ScriptSource::Inline(
+        r#"
+const single = await mioclip.dialog.openFile({ title: "single", filters: ["txt"] });
+const multi = await popclip.dialog.openFile({ title: "multi", multiple: true, filters: [{ name: "Images", extensions: ["png"] }] });
+const cancelled = await mioclip.dialog.openFile({ title: "cancel" });
+return JSON.stringify({ single, multi, cancelled });
+"#
+        .to_owned(),
+    );
+
+    let out = with_file_dialog_handler(handler, || run_outcome(&code, None, None, &inv)).unwrap();
+    let val: serde_json::Value = serde_json::from_str(out.text.as_deref().unwrap()).unwrap();
+    assert_eq!(val["single"], "/a/one.txt");
+    assert_eq!(val["multi"], serde_json::json!(["/a/1.png", "/a/2.png"]));
+    assert!(val["cancelled"].is_null());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            (FileDialogKind::OpenFile, false),
+            (FileDialogKind::OpenFile, true),
+            (FileDialogKind::OpenFile, false),
+        ]
+    );
+}
+
+#[test]
+fn dialog_open_folder_and_save_file_pass_sanitized_options() {
+    use crate::dialog::{FileDialogKind, FileDialogResponse, with_file_dialog_handler};
+    use std::sync::{Arc, Mutex};
+
+    let seen = Arc::new(Mutex::new(Vec::<crate::dialog::FileDialogRequest>::new()));
+    let seen_c = Arc::clone(&seen);
+    let handler = Arc::new(
+        move |req: crate::dialog::FileDialogRequest, done: crate::dialog::FileDialogDone| {
+            let out = match req.kind {
+                FileDialogKind::OpenFolder => "/work/notes".to_owned(),
+                FileDialogKind::SaveFile => "/work/notes/export.md".to_owned(),
+                FileDialogKind::OpenFile => "/unused".to_owned(),
+            };
+            seen_c.lock().unwrap().push(req);
+            done(FileDialogResponse::ok(vec![out]));
+        },
+    );
+
+    let opts = HashMap::new();
+    let inv = test_inv("", "", &opts);
+    let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+    let code = ScriptSource::Inline(format!(
+        r#"
+const dir = await mioclip.dialog.openFolder({{ title: "Select Dir", defaultPath: {}, filters: ["png"] }});
+const save = await mioclip.dialog.saveFile({{ title: "Export", defaultName: "a/b\\export.md", filters: [{{ name: "MD", extensions: [".MD", "bad!"] }}] }});
+return JSON.stringify({{ dir, save }});
+"#,
+        serde_json::to_string(&tmp).unwrap()
+    ));
+
+    let out = with_file_dialog_handler(handler, || run_outcome(&code, None, None, &inv)).unwrap();
+    let val: serde_json::Value = serde_json::from_str(out.text.as_deref().unwrap()).unwrap();
+    assert_eq!(val["dir"], "/work/notes");
+    assert_eq!(val["save"], "/work/notes/export.md");
+
+    let reqs = seen.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].kind, FileDialogKind::OpenFolder);
+    assert!(reqs[0].directory.is_some());
+    assert!(reqs[0].filters.is_empty());
+    assert_eq!(reqs[1].kind, FileDialogKind::SaveFile);
+    assert_eq!(reqs[1].file_name.as_deref(), Some("abexport.md"));
+    assert_eq!(reqs[1].filters[0].extensions, vec!["md"]);
+}
+
+#[test]
+fn dialog_single_flight_rejects_parallel_and_recovers() {
+    use crate::dialog::{FileDialogResponse, with_file_dialog_handler};
+    use std::sync::Arc;
+
+    let handler = Arc::new(
+        |_req: crate::dialog::FileDialogRequest, done: crate::dialog::FileDialogDone| {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                done(FileDialogResponse::ok(vec!["/ok.txt".into()]));
+            });
+        },
+    );
+
+    let opts = HashMap::new();
+    let inv = test_inv("", "", &opts);
+    let code = ScriptSource::Inline(
+        r#"
+const [a, b] = await Promise.allSettled([
+  mioclip.dialog.openFile({ title: "first" }),
+  mioclip.dialog.openFile({ title: "second" }),
+]);
+const after = await mioclip.dialog.openFile({ title: "after" });
+return JSON.stringify({
+  aStatus: a.status,
+  aVal: a.status === "fulfilled" ? a.value : null,
+  bStatus: b.status,
+  bErr: b.status === "rejected" ? String(b.reason && b.reason.message || b.reason) : "",
+  after,
+});
+"#
+        .to_owned(),
+    );
+
+    let out = with_file_dialog_handler(handler, || run_outcome(&code, None, None, &inv)).unwrap();
+    let val: serde_json::Value = serde_json::from_str(out.text.as_deref().unwrap()).unwrap();
+    assert_eq!(val["aStatus"], "fulfilled");
+    assert_eq!(val["aVal"], "/ok.txt");
+    assert_eq!(val["bStatus"], "rejected");
+    assert!(val["bErr"].as_str().unwrap_or("").contains("already open"));
+    assert_eq!(val["after"], "/ok.txt");
+}
+
+#[test]
+fn dialog_wait_honors_cancel_and_does_not_leak_lock() {
+    use crate::dialog::{FileDialogDone, FileDialogResponse, with_file_dialog_handler};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let held: Arc<Mutex<Option<FileDialogDone>>> = Arc::new(Mutex::new(None));
+    let held_c = Arc::clone(&held);
+    let handler = Arc::new(
+        move |_req: crate::dialog::FileDialogRequest, done: FileDialogDone| {
+            *held_c.lock().unwrap() = Some(done);
+        },
+    );
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_t = Arc::clone(&cancel);
+    let canceler = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        cancel_t.store(true, Ordering::Release);
+    });
+
+    let opts = HashMap::new();
+    let inv = test_inv("", "", &opts);
+    let code = ScriptSource::Inline(
+        r#"return await mioclip.dialog.openFile({ title: "wait" });"#.to_owned(),
+    );
+    let res = with_file_dialog_handler(handler.clone(), || {
+        let first = crate::with_cancel(cancel, || run_outcome(&code, None, None, &inv));
+        assert!(matches!(first, Err(crate::ExecError::Cancelled)));
+
+        // Drop the stale callback; subsequent call must succeed immediately.
+        drop(held.lock().unwrap().take());
+
+        let ok_handler = Arc::new(
+            |_req: crate::dialog::FileDialogRequest, done: FileDialogDone| {
+                done(FileDialogResponse::ok(vec!["/recovered.txt".into()]));
+            },
+        );
+        with_file_dialog_handler(ok_handler, || run_outcome(&code, None, None, &inv))
+    })
+    .unwrap();
+    canceler.join().unwrap();
+    assert_eq!(res.text.as_deref(), Some("/recovered.txt"));
+}
+
+#[test]
+fn dialog_unavailable_without_handler_rejects_cleanly() {
+    let opts = HashMap::new();
+    let inv = test_inv("", "", &opts);
+    let code = ScriptSource::Inline(
+        r#"
+try {
+  await mioclip.dialog.openFile({});
+  return "unexpected";
+} catch (e) {
+  return String(e && e.message || e);
+}
+"#
+        .to_owned(),
+    );
+    let out = run_outcome(&code, None, None, &inv).unwrap();
+    assert!(
+        out.text
+            .as_deref()
+            .is_some_and(|m| m.contains("unavailable"))
+    );
+}

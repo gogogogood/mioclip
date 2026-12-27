@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     mpsc::Sender,
 };
 use std::time::{Duration, Instant};
@@ -24,6 +24,7 @@ use super::{MAX_FETCH_TIMEOUT, MAX_PENDING_ASYNC_TASKS, MAX_TOTAL_SCRIPT_TIMEOUT
 pub(super) struct AsyncBindingsCtx {
     pub async_tx: Sender<AsyncTaskResult>,
     pub pending_async: Rc<RefCell<usize>>,
+    pub pending_dialogs: Arc<AtomicUsize>,
     pub next_async_id: Rc<Cell<u64>>,
     pub async_cancel: Arc<AtomicBool>,
     pub ext_cancel: Option<Arc<AtomicBool>>,
@@ -411,6 +412,80 @@ pub(super) fn register_async_bindings<'js>(
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_download_async", download_async_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    // Async native file/folder dialog launcher (dispatched to host UI main thread).
+    let dlg_tx = async_tx;
+    let dlg_pending = Rc::clone(&pending_async);
+    let dlg_count = Arc::clone(&state.pending_dialogs);
+    let dlg_next = Rc::clone(&next_async_id);
+    let dlg_cancel = Arc::clone(&async_cancel);
+    let dlg_ext = ext_cancel;
+    let dialog_async_fn =
+        Function::new(ctx.clone(), move |kind: String, opts_json: String| -> f64 {
+            if *dlg_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+                return -1.0;
+            }
+            let id = dlg_next.get();
+            dlg_next.set(id + 1);
+            *dlg_pending.borrow_mut() += 1;
+
+            let dialog_kind = match kind.as_str() {
+                "openFile" => crate::dialog::FileDialogKind::OpenFile,
+                "openFolder" => crate::dialog::FileDialogKind::OpenFolder,
+                "saveFile" => crate::dialog::FileDialogKind::SaveFile,
+                _ => {
+                    let _ = dlg_tx.send(AsyncTaskResult::Dialog(
+                        id,
+                        serde_json::json!({
+                            "paths": [],
+                            "multiple": false,
+                            "error": format!("Unknown dialog kind: {kind}")
+                        }),
+                    ));
+                    return id as f64;
+                }
+            };
+
+            let req = crate::dialog::parse_dialog_request(dialog_kind, &opts_json);
+            let multiple = req.multiple;
+            dlg_count.fetch_add(1, Ordering::AcqRel);
+
+            struct DialogPendingGuard(Option<Arc<AtomicUsize>>);
+            impl Drop for DialogPendingGuard {
+                fn drop(&mut self) {
+                    if let Some(c) = self.0.take() {
+                        c.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+            }
+
+            let tx_w = dlg_tx.clone();
+            let ac_w = Arc::clone(&dlg_cancel);
+            let ec_w = dlg_ext.clone();
+            let guard = DialogPendingGuard(Some(Arc::clone(&dlg_count)));
+            crate::dialog::invoke_file_dialog(
+                req,
+                Box::new(move |resp| {
+                    let _guard = guard;
+                    if ac_w.load(Ordering::Acquire)
+                        || ec_w.as_ref().is_some_and(|f| f.load(Ordering::Acquire))
+                    {
+                        return;
+                    }
+                    let val = serde_json::json!({
+                        "paths": resp.paths,
+                        "multiple": multiple,
+                        "error": resp.error,
+                    });
+                    let _ = tx_w.send(AsyncTaskResult::Dialog(id, val));
+                }),
+            );
+            id as f64
+        })
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_dialog_async", dialog_async_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     Ok(())

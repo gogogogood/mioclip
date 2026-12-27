@@ -735,6 +735,17 @@ globalThis.mioclip = {{
             __mioclip_pending_tasks[id] = {{ resolve: resolve, reject: reject }};
         }});
     }},
+    dialog: {{
+        openFile: function(opts) {{
+            return __mioclip_call_dialog("openFile", opts);
+        }},
+        openFolder: function(opts) {{
+            return __mioclip_call_dialog("openFolder", opts);
+        }},
+        saveFile: function(opts) {{
+            return __mioclip_call_dialog("saveFile", opts);
+        }}
+    }},
     downloadAll: function(tasks, onEach, opts) {{
         var cb = typeof onEach === "function" ? onEach : null;
         var options = (opts && typeof opts === "object")
@@ -819,6 +830,7 @@ globalThis.popclip = {{
     spawn: globalThis.mioclip.spawn,
     fs: globalThis.mioclip.fs,
     storage: globalThis.mioclip.storage,
+    dialog: globalThis.mioclip.dialog,
     fetch: globalThis.mioclip.fetch,
     readClipboard: globalThis.mioclip.readClipboard,
     copy: globalThis.mioclip.copy,
@@ -988,8 +1000,23 @@ globalThis.__mioclip_resolve_task = function(id, kind, rawJson) {{
             contentType: res.contentType || "",
             cached: !!res.cached
         }});
+    }} else if (kind === "dialog") {{
+        var paths = Array.isArray(res.paths) ? res.paths : [];
+        if (res.multiple) {{
+            entry.resolve(paths);
+        }} else {{
+            entry.resolve(paths.length > 0 ? paths[0] : null);
+        }}
     }}
 }};
+
+function __mioclip_call_dialog(kind, opts) {{
+    return new Promise(function(resolve, reject) {{
+        var id = __mioclip_native_dialog_async(String(kind || ""), JSON.stringify(opts || {{}}));
+        if (id < 0) {{ reject(new Error("Too many pending async tasks (limit: 64)")); return; }}
+        __mioclip_pending_tasks[id] = {{ resolve: resolve, reject: reject }};
+    }});
+}}
 
 globalThis.sleep = function(ms) {{
     return new Promise(function(resolve, reject) {{

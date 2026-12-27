@@ -15,10 +15,13 @@ use nsh_core::{
         WindowFrame, WindowFrameStyle, WindowKind, WindowLevel, WindowPointerEvents,
         WindowPosition,
     },
-    element::desktop::{
-        MenuItem, WindowRef, current_window, on_reopen, open_window, quit,
-        register_global_shortcut, set_dock_menu, set_quit_mode, set_tray, title_bar, tray,
-        unregister_all_global_shortcuts, unregister_global_shortcut, window as app_window,
+    element::{
+        desktop::{
+            MenuItem, WindowRef, current_window, on_reopen, open_window, quit,
+            register_global_shortcut, set_dock_menu, set_quit_mode, set_tray, title_bar, tray,
+            unregister_all_global_shortcuts, unregister_global_shortcut, window as app_window,
+        },
+        file_dialog,
     },
     prelude::*,
 };
@@ -1301,6 +1304,107 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             show_main: Rc::clone(&show_main),
             close_selection_bar_immediate: close_selection_bar_immediate.clone(),
         });
+
+        // Bridge `mioclip.dialog.*` calls from JS worker threads to NSH's main-thread file_dialog().
+        let (dlg_tx, dlg_rx) = async_channel::bounded::<(
+            mioclip_exec::dialog::FileDialogRequest,
+            mioclip_exec::dialog::FileDialogDone,
+        )>(4);
+        mioclip_exec::dialog::set_file_dialog_handler(Arc::new(move |req, done| {
+            if let Err(err) = dlg_tx.try_send((req, done)) {
+                let (_, cb) = err.into_inner();
+                cb(mioclip_exec::dialog::FileDialogResponse::err(
+                    "File dialog queue is busy or closed",
+                ));
+            }
+        }));
+        cleanup(|| {
+            mioclip_exec::dialog::clear_file_dialog_handler();
+        });
+        spawn(async move {
+            use mioclip_exec::dialog::{FileDialogKind, FileDialogResponse};
+            while let Ok((req, done)) = dlg_rx.recv().await {
+                // Temporarily lower floating detached windows and pause `close_on_blur`
+                // so the OS dialog stays in front and never dismisses the caller panel.
+                let shielded_ids: Vec<u64> = pinned_windows
+                    .try_with(|wins| {
+                        let mut ids = Vec::with_capacity(wins.len());
+                        for e in wins.iter() {
+                            let mut attrs = WindowAttributes::default();
+                            attrs.level = Some(WindowLevel::Normal);
+                            attrs.close_on_blur = Some(false);
+                            e.win.set(attrs);
+                            ids.push(e.pin_id);
+                        }
+                        ids
+                    })
+                    .unwrap_or_default();
+
+                let dlg = build_nsh_file_dialog(&req);
+                let resp = match (req.kind, req.multiple) {
+                    (FileDialogKind::OpenFile, false) => match dlg.open_file().await {
+                        Ok(Some(p)) => {
+                            FileDialogResponse::ok(vec![p.to_string_lossy().into_owned()])
+                        }
+                        Ok(None) => FileDialogResponse::ok(Vec::new()),
+                        Err(e) => FileDialogResponse::err(e),
+                    },
+                    (FileDialogKind::OpenFile, true) => match dlg.open_files().await {
+                        Ok(paths) => FileDialogResponse::ok(
+                            paths
+                                .into_iter()
+                                .map(|p| p.to_string_lossy().into_owned())
+                                .collect(),
+                        ),
+                        Err(e) => FileDialogResponse::err(e),
+                    },
+                    (FileDialogKind::OpenFolder, false) => match dlg.open_folder().await {
+                        Ok(Some(p)) => {
+                            FileDialogResponse::ok(vec![p.to_string_lossy().into_owned()])
+                        }
+                        Ok(None) => FileDialogResponse::ok(Vec::new()),
+                        Err(e) => FileDialogResponse::err(e),
+                    },
+                    (FileDialogKind::OpenFolder, true) => match dlg.open_folders().await {
+                        Ok(paths) => FileDialogResponse::ok(
+                            paths
+                                .into_iter()
+                                .map(|p| p.to_string_lossy().into_owned())
+                                .collect(),
+                        ),
+                        Err(e) => FileDialogResponse::err(e),
+                    },
+                    (FileDialogKind::SaveFile, _) => match dlg.save_file().await {
+                        Ok(Some(p)) => {
+                            FileDialogResponse::ok(vec![p.to_string_lossy().into_owned()])
+                        }
+                        Ok(None) => FileDialogResponse::ok(Vec::new()),
+                        Err(e) => FileDialogResponse::err(e),
+                    },
+                };
+
+                if !shielded_ids.is_empty() {
+                    let _ = pinned_windows.try_with(|wins| {
+                        for e in wins.iter() {
+                            if !shielded_ids.contains(&e.pin_id) {
+                                continue;
+                            }
+                            let top = e.always_on_top.get_untracked();
+                            let mut attrs = WindowAttributes::default();
+                            attrs.level = Some(if top || e.auto_dismiss {
+                                WindowLevel::Floating
+                            } else {
+                                WindowLevel::Normal
+                            });
+                            attrs.close_on_blur = Some(e.auto_dismiss && !top);
+                            e.win.set(attrs);
+                        }
+                    });
+                }
+
+                done(resp);
+            }
+        });
         let pin_result_bubble: Rc<dyn Fn(ResultBubbleState)> = {
             let open_det = Rc::clone(&open_detached_bubble);
             Rc::new(move |res: ResultBubbleState| open_det(res, true, false))
@@ -2032,4 +2136,33 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
     });
 
     view().child(main_window_el).child(hud_el).into_element()
+}
+
+pub(crate) fn build_nsh_file_dialog(
+    req: &mioclip_exec::dialog::FileDialogRequest,
+) -> nsh_core::file_dialog::FileDialog {
+    let mut dlg = file_dialog();
+    if let Some(title) = req.title.as_deref() {
+        dlg = dlg.title(title);
+    }
+    if let Some(label) = req.button_label.as_deref() {
+        dlg = dlg.button_label(label);
+    }
+    if let Some(dir) = req.directory.as_deref() {
+        dlg = dlg.directory(dir);
+    }
+    if req.kind == mioclip_exec::dialog::FileDialogKind::SaveFile
+        && let Some(name) = req.file_name.as_deref()
+    {
+        dlg = dlg.file_name(name);
+    }
+    if req.kind != mioclip_exec::dialog::FileDialogKind::OpenFolder {
+        for f in &req.filters {
+            dlg = dlg.filter(nsh_core::file_dialog::FileFilter::new(
+                f.name.clone(),
+                f.extensions.clone(),
+            ));
+        }
+    }
+    dlg
 }
