@@ -184,6 +184,8 @@ pub struct NodeStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bg: Option<UiColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hover_bg: Option<UiColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_color: Option<UiColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<UiPadding>,
@@ -342,7 +344,10 @@ impl UiActionSpec {
             crate::ui::sanitize::clamp_text(&mut c.message);
         }
         if let Some(sc) = &mut self.scroll_to
-            && !matches!(sc.to.as_str(), "top" | "bottom")
+            && !matches!(
+                sc.to.as_str(),
+                "top" | "bottom" | "nearest" | "start" | "center" | "end"
+            )
         {
             sc.to = "bottom".to_owned();
         }
@@ -464,6 +469,8 @@ pub enum UiNode {
         wrap: bool,
         #[serde(default)]
         drag: bool,
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        on: HashMap<String, UiActionRef>,
         #[serde(default)]
         children: Vec<UiNode>,
     },

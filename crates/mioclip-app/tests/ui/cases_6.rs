@@ -2034,3 +2034,121 @@ fn preferences_process_clipboard_shortcut_records_and_updates_snapshot() -> Resu
     assert!(st.snapshot.clipboard_shortcut_enabled);
     Ok(())
 }
+
+#[test]
+fn ui_engine_virtualized_scroll_to_nearest_follows_selection_and_jumps_unmounted()
+-> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{ExecutionId, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId};
+    use nsh_core::prelude::*;
+
+    let rows: Vec<serde_json::Value> = (0..60)
+        .map(|i| {
+            serde_json::json!({
+                "type": "row",
+                "id": format!("clip-item-{i}"),
+                "style": { "padding": [8, 10], "radius": 8, "minHeight": 52 },
+                "children": [
+                    { "type": "text", "text": format!("Clip Row {i:02}") }
+                ]
+            })
+        })
+        .collect();
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
+        "blocks": [
+            {
+                "type": "scroll",
+                "id": "clipList",
+                "height": 240,
+                "virtualized": true,
+                "estimatedItemHeight": 52,
+                "gap": "xs",
+                "children": rows
+            }
+        ]
+    }))
+    .unwrap();
+
+    let next_target = Arc::new(Mutex::new(String::new()));
+    let next_seq = Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let target_cb = Arc::clone(&next_target);
+    let seq_cb = Arc::clone(&next_seq);
+
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(1), doc.clone());
+        let sess_btn = sess.clone();
+        let target_btn = Arc::clone(&target_cb);
+        let seq_btn = Arc::clone(&seq_cb);
+        view()
+            .p(px(12.0))
+            .w(px(460.0))
+            .h(px(320.0))
+            .gap(px(6.0))
+            .child(render_ui_session(
+                sess,
+                String::new(),
+                false,
+                None,
+                UiCallbacks::default(),
+            ))
+            .child(
+                nsh_base::button()
+                    .test_id("test-scroll-nearest")
+                    .h(px(20.0))
+                    .on_press(move || {
+                        let id = target_btn.lock().unwrap().clone();
+                        let s = seq_btn.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        sess_btn.apply_envelope(UiEnvelope {
+                            window_id: WindowId(1),
+                            view_id: ViewId(1),
+                            generation: 1,
+                            execution_id: ExecutionId(1),
+                            sequence: s,
+                            update: UiUpdate::single_op(UiOp::ScrollTo {
+                                id,
+                                to: "nearest".into(),
+                            }),
+                            single_entry_ignore_missing: false,
+                        });
+                    })
+                    .child(text("scroll")),
+            )
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(460.0), Points(320.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start scrollTo nearest test");
+
+    app.wait_for("Clip Row 00")?;
+
+    // 1. Target already inside viewport: Row 00 must remain visible.
+    *next_target.lock().unwrap() = "clip-item-2".into();
+    app.press("id:test-scroll-nearest")?;
+    app.settle();
+    app.wait_for("Clip Row 00")?;
+    app.wait_for("Clip Row 02")?;
+
+    // 2. Target just below viewport edge: scroll reveals Row 07.
+    *next_target.lock().unwrap() = "clip-item-7".into();
+    app.press("id:test-scroll-nearest")?;
+    app.settle();
+    app.wait_for("Clip Row 07")?;
+
+    // 3. Far unmounted target beyond overscan: falls back to list_ref.scroll_to_index.
+    *next_target.lock().unwrap() = "clip-item-45".into();
+    app.press("id:test-scroll-nearest")?;
+    app.settle();
+    app.wait_for("Clip Row 45")?;
+
+    // 4. Jump all the way back to top row.
+    *next_target.lock().unwrap() = "clip-item-0".into();
+    app.press("id:test-scroll-nearest")?;
+    app.settle();
+    app.wait_for("Clip Row 00")?;
+    Ok(())
+}

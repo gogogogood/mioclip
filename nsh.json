@@ -40,7 +40,12 @@
         "https"
       ]
     },
-    "picker": true
+    "picker": true,
+    "fs": {
+      "read": [
+        "/"
+      ]
+    }
   },
   "updater": {
     "source": "runtime",

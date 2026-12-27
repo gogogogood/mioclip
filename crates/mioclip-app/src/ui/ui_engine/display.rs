@@ -281,6 +281,10 @@ pub(crate) fn render_display_node(
                     ctx_r.dispatch_spec(&r_spec, "rightClick", "listItem", &item_id_r, None, false);
                 });
             }
+            if common.id.is_some() {
+                let el_ref = ctx.session.elem_ref(ctx.view_id, key);
+                row_el = row_el.element_ref(&el_ref);
+            }
             apply_reactive_style_and_visibility(
                 wrap_rect(row_el, common.rect),
                 meta_sig_opt,
@@ -603,7 +607,7 @@ pub(crate) fn render_display_node(
             let img_id_r = img_id.clone();
             let ctx_p = ctx.clone();
             let ctx_r = ctx.clone();
-            let mut wrap = view().flex_shrink_0().child(media);
+            let mut wrap = view().flex_shrink_0().overflow_hidden().child(media);
             if let Some(p_spec) = press_spec {
                 wrap = wrap.cursor_pointer().on_press(move || {
                     ctx_p.dispatch_spec(&p_spec, "press", "image", &img_id, None, false);

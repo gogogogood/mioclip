@@ -45,6 +45,7 @@ pub(crate) fn render_container_node(
             align,
             wrap,
             drag,
+            on,
             ..
         } => {
             let st = resolve_node_style(&meta, &common.style);
@@ -64,8 +65,29 @@ pub(crate) fn render_container_node(
                 Some("end") => row.items_end(),
                 _ => row.items_center(),
             };
+            let press_spec = ctx.session.resolve_action_ref(ctx.view_id, on.get("press"));
+            let right_spec = ctx
+                .session
+                .resolve_action_ref(ctx.view_id, on.get("rightClick"));
+            let row_id = common.id.clone().unwrap_or_default();
+            let row_id_r = row_id.clone();
+            let ctx_p = ctx.clone();
+            let ctx_r = ctx.clone();
+            if let Some(p_spec) = press_spec {
+                row = row.cursor_pointer().on_press(move || {
+                    ctx_p.dispatch_spec(&p_spec, "press", "row", &row_id, None, false);
+                });
+            }
+            if let Some(r_spec) = right_spec {
+                row = row.on_context_menu(move |_: &ContextMenuEvent| {
+                    ctx_r.dispatch_spec(&r_spec, "rightClick", "row", &row_id_r, None, false);
+                });
+            }
             if let Some(nid) = &common.id {
-                row = row.test_id(&format!("card-node-{nid}"));
+                let el_ref = ctx.session.elem_ref(ctx.view_id, key);
+                row = row
+                    .element_ref(&el_ref)
+                    .test_id(&format!("card-node-{nid}"));
             }
             if let Some(ch_sig) = ctx.session.children_sig(ctx.view_id, key) {
                 let ctx_c = ctx.clone();
@@ -895,6 +917,7 @@ fn render_vertical_children(
             } else {
                 computed(move || Rc::new(ch_sig.get()))
             };
+            let list_ref = ctx.session.list_ref(ctx.view_id, container_key);
             return list(
                 move || items_memo.with(|l| l.len()),
                 move |at| {
@@ -910,6 +933,7 @@ fn render_vertical_children(
                     })
                 },
             )
+            .element_ref(&list_ref)
             .viewport(ListViewport::Parent)
             .key_at(move |i| {
                 items_memo.with(|l| l.get(i).copied().map(|k| k.0).unwrap_or(u64::MAX))

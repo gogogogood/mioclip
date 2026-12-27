@@ -9,12 +9,12 @@ use crate::ui::schema::{
     UiSelectOption,
 };
 
-pub const MAX_NODES: usize = 512;
+pub const MAX_NODES: usize = 8_192;
 pub const MAX_DEPTH: usize = 8;
 pub const MAX_TEXT_CHARS: usize = 32_000;
 pub const MAX_VIEW_TEXT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_STATE_BYTES: usize = 256 * 1024;
-pub const MAX_UPDATE_JSON_BYTES: usize = 512 * 1024;
+pub const MAX_UPDATE_JSON_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_BATCH_OPS: usize = 128;
 pub const MAX_VIEW_STACK: usize = 4;
 pub const MAX_INTERP_DEPTH: usize = 4;
@@ -255,7 +255,8 @@ pub(crate) fn sanitize_node(
         sanitize_common(common);
     }
     match node {
-        UiNode::Row { children, .. } => {
+        UiNode::Row { on, children, .. } => {
+            sanitize_action_map(on);
             for ch in children {
                 sanitize_node(ch, depth + 1, count)?;
             }

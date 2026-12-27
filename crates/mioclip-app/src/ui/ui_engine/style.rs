@@ -183,12 +183,19 @@ pub(crate) fn apply_box_style_refinement(
 /// Applies NSH reactive `NodeStyle` (including `style: null` clear reverting cleanly
 /// to defaults) and 3-state `NodeVisibility` without remounting the underlying node.
 pub(crate) fn apply_reactive_style_and_visibility(
-    el: View,
+    mut el: View,
     meta_sig: Option<Signal<ViewMeta>>,
     node_sig: Option<Signal<mioclip_exec::ui::UiNode>>,
     fallback_style: Option<NodeStyle>,
     fallback_vis: NodeVisibility,
 ) -> View {
+    if let Some(hbg) = fallback_style
+        .as_ref()
+        .and_then(|s| s.hover_bg.as_ref())
+        .and_then(resolve_ui_color)
+    {
+        el = el.hover(move |s| s.bg(hbg));
+    }
     el.style_with(move |s| {
         let (st_opt, vis) = if let Some(ns) = node_sig
             && let Some(node) = ns.try_get()

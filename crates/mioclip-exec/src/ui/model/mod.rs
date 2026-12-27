@@ -731,7 +731,15 @@ impl UiModel {
                     .id_to_key
                     .get(&id)
                     .ok_or_else(|| UiTxError::MissingTarget(id.clone()))?;
-                let dir = if to == "top" { "top" } else { "bottom" }.to_owned();
+                let dir = match to.trim().to_ascii_lowercase().as_str() {
+                    "top" => "top",
+                    "nearest" => "nearest",
+                    "start" => "start",
+                    "center" => "center",
+                    "end" => "end",
+                    _ => "bottom",
+                }
+                .to_owned();
                 res.effects
                     .push(UiModelEffect::ScrollTo { id, key, to: dir });
                 Ok(())

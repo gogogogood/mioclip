@@ -5,10 +5,10 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use mioclip_exec::ui::{
-    ApplyResult, ConfirmSpec, EnvelopeOutcome, NodeKey, ToastSpec, UiActionSpec, UiDoc, UiEnvelope,
-    UiModel, UiModelEffect, UiNode, UiSession, ViewId, ViewMeta, WindowId,
+    ApplyResult, ConfirmSpec, EnvelopeOutcome, NodeKey, ParentSlot, ToastSpec, UiActionSpec, UiDoc,
+    UiEnvelope, UiModel, UiModelEffect, UiNode, UiSession, ViewId, ViewMeta, WindowId,
 };
-use nsh_core::prelude::*;
+use nsh_core::{geometry::Percentage, prelude::*};
 use serde_json::Value;
 
 pub(crate) type ViewRootSignals = (
@@ -55,6 +55,7 @@ pub(crate) struct ViewRenderSignals {
     pub active_list_key_sigs: HashMap<NodeKey, Signal<Option<NodeKey>>>,
     pub ext_value_rev_sigs: HashMap<NodeKey, Signal<u64>>,
     pub elem_refs: HashMap<NodeKey, ElementRef>,
+    pub list_refs: HashMap<NodeKey, ElementRef>,
     pub scroll_at_bottom: HashMap<NodeKey, bool>,
     pub focused_node: Option<NodeKey>,
     pub focused_is_input: bool,
@@ -78,6 +79,7 @@ impl ViewRenderSignals {
             active_list_key_sigs: HashMap::new(),
             ext_value_rev_sigs: HashMap::new(),
             elem_refs: HashMap::new(),
+            list_refs: HashMap::new(),
             scroll_at_bottom: HashMap::new(),
             focused_node: None,
             focused_is_input: false,
@@ -158,6 +160,10 @@ impl ViewRenderSignals {
         *self.elem_refs.entry(k).or_insert_with(element_ref)
     }
 
+    pub fn list_ref(&mut self, k: NodeKey) -> ElementRef {
+        *self.list_refs.entry(k).or_insert_with(element_ref)
+    }
+
     pub fn drop_detached(&mut self, detached: &[NodeKey]) {
         for &k in detached {
             self.node_sigs.remove(&k);
@@ -168,11 +174,151 @@ impl ViewRenderSignals {
             self.active_list_key_sigs.remove(&k);
             self.ext_value_rev_sigs.remove(&k);
             self.elem_refs.remove(&k);
+            self.list_refs.remove(&k);
             self.scroll_at_bottom.remove(&k);
             if self.focused_node == Some(k) {
                 self.focused_node = None;
                 self.focused_is_input = false;
                 self.focused_is_multiline = false;
+            }
+        }
+    }
+}
+
+enum ScrollTarget {
+    ScrollTop(ElementRef),
+    ScrollBottom(ElementRef),
+    Reveal {
+        item: Option<ElementRef>,
+        virtual_parent: Option<(ElementRef, u32)>,
+        alignment: ScrollAlignment,
+    },
+}
+
+fn filtered_children_in_model(
+    model: &UiModel,
+    container: NodeKey,
+    filter_by: Option<&str>,
+) -> Vec<NodeKey> {
+    let Some(raw_keys) = model.children.get(&container) else {
+        return Vec::new();
+    };
+    let query_terms: Vec<String> = filter_by
+        .and_then(|fid| model.form_values.get(fid))
+        .and_then(Value::as_str)
+        .map(|q| {
+            q.split_whitespace()
+                .map(|t| t.to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+    if query_terms.is_empty() {
+        return raw_keys.clone();
+    }
+    raw_keys
+        .iter()
+        .copied()
+        .filter(|k| {
+            let Some(UiNode::ListItem {
+                title,
+                subtitle,
+                search_text,
+                ..
+            }) = model.nodes.get(k)
+            else {
+                return true;
+            };
+            let haystack = if let Some(st) = search_text.as_deref().filter(|s| !s.is_empty()) {
+                st.to_ascii_lowercase()
+            } else {
+                format!("{} {}", title, subtitle.as_deref().unwrap_or("")).to_ascii_lowercase()
+            };
+            query_terms.iter().all(|term| haystack.contains(term))
+        })
+        .collect()
+}
+
+fn resolve_scroll_target(
+    inner: &SessionInner,
+    view_id: ViewId,
+    key: NodeKey,
+    to: &str,
+) -> Option<ScrollTarget> {
+    let v = inner.views.get(&view_id)?;
+    let model = &inner.session.view_by_id(view_id)?.model;
+    match to {
+        "top" => v.elem_refs.get(&key).copied().map(ScrollTarget::ScrollTop),
+        "bottom" => v
+            .elem_refs
+            .get(&key)
+            .copied()
+            .map(ScrollTarget::ScrollBottom),
+        "nearest" | "start" | "center" | "end" => {
+            let alignment = match to {
+                "start" => ScrollAlignment::Start,
+                "center" => ScrollAlignment::Center,
+                "end" => ScrollAlignment::End,
+                _ => ScrollAlignment::Nearest,
+            };
+            let item = v.elem_refs.get(&key).copied();
+            let virtual_parent = match model.parent_of.get(&key) {
+                Some(&ParentSlot::Container(parent_key)) => {
+                    v.list_refs.get(&parent_key).copied().and_then(|list_r| {
+                        let filter_by = match model.nodes.get(&parent_key) {
+                            Some(UiNode::Scroll { filter_by, .. }) => filter_by.as_deref(),
+                            _ => None,
+                        };
+                        let idx = filtered_children_in_model(model, parent_key, filter_by)
+                            .iter()
+                            .position(|&k| k == key)?;
+                        u32::try_from(idx).ok().map(|i| (list_r, i))
+                    })
+                }
+                _ => None,
+            };
+            if item.is_none() && virtual_parent.is_none() {
+                None
+            } else {
+                Some(ScrollTarget::Reveal {
+                    item,
+                    virtual_parent,
+                    alignment,
+                })
+            }
+        }
+        _ => v
+            .elem_refs
+            .get(&key)
+            .copied()
+            .map(ScrollTarget::ScrollBottom),
+    }
+}
+
+fn execute_scroll_target(target: ScrollTarget) {
+    match target {
+        ScrollTarget::ScrollTop(r) => {
+            r.scroll_to(point(px(0.0), px(0.0)), false);
+        }
+        ScrollTarget::ScrollBottom(r) => {
+            r.scroll_to_end(false);
+        }
+        ScrollTarget::Reveal {
+            item,
+            virtual_parent,
+            alignment,
+        } => {
+            if let Some(r) = item
+                && r.node().is_some()
+            {
+                r.reveal(RevealOptions::default().vertical(alignment).animated(false));
+            } else if let Some((list_r, idx)) = virtual_parent {
+                let view_pos = match alignment {
+                    ScrollAlignment::Start => Percentage(0.0),
+                    ScrollAlignment::End => Percentage(1.0),
+                    ScrollAlignment::Center | ScrollAlignment::Nearest => Percentage(0.5),
+                    _ => Percentage(0.5),
+                };
+                list_r.scroll_to_index(idx, view_pos, px(0.0), false);
             }
         }
     }
@@ -549,12 +695,8 @@ impl UiSessionHandle {
                         }
                     }
                     UiModelEffect::ScrollTo { key, to, .. } => {
-                        if let Some(r) = inner
-                            .views
-                            .get(&view_id)
-                            .and_then(|v| v.elem_refs.get(&key))
-                        {
-                            focus_scroll.push((None, Some((*r, to))));
+                        if let Some(target) = resolve_scroll_target(&inner, view_id, key, &to) {
+                            focus_scroll.push((None, Some(target)));
                         }
                     }
                     _ => {}
@@ -627,12 +769,8 @@ impl UiSessionHandle {
             if let Some(r) = focus_opt {
                 r.focus();
             }
-            if let Some((r, to)) = scroll_opt {
-                if to == "top" {
-                    r.scroll_to(point(px(0.0), px(0.0)), false);
-                } else {
-                    r.scroll_to_end(false);
-                }
+            if let Some(target) = scroll_opt {
+                execute_scroll_target(target);
             }
         }
         if let Some(t) = push_toast {
@@ -972,20 +1110,16 @@ impl UiSessionHandle {
     }
 
     pub fn scroll_node_to(&self, view_id: ViewId, id: &str, to: &str) {
-        let r = {
+        let target = {
             let inner = self.inner.borrow();
             inner
                 .session
                 .view_by_id(view_id)
                 .and_then(|v| v.model.id_to_key.get(id).copied())
-                .and_then(|key| inner.views.get(&view_id)?.elem_refs.get(&key).cloned())
+                .and_then(|key| resolve_scroll_target(&inner, view_id, key, to))
         };
-        if let Some(el) = r {
-            if to == "top" {
-                el.scroll_to(point(px(0.0), px(0.0)), false);
-            } else {
-                el.scroll_to_end(false);
-            }
+        if let Some(t) = target {
+            execute_scroll_target(t);
         }
     }
 
@@ -1125,6 +1259,15 @@ impl UiSessionHandle {
         let mut inner = self.inner.borrow_mut();
         if let Some(vs) = inner.views.get_mut(&view_id) {
             vs.elem_ref(key)
+        } else {
+            element_ref()
+        }
+    }
+
+    pub fn list_ref(&self, view_id: ViewId, key: NodeKey) -> ElementRef {
+        let mut inner = self.inner.borrow_mut();
+        if let Some(vs) = inner.views.get_mut(&view_id) {
+            vs.list_ref(key)
         } else {
             element_ref()
         }
@@ -1327,42 +1470,7 @@ impl UiSessionHandle {
         let Some(v) = inner.session.view_by_id(view_id) else {
             return Vec::new();
         };
-        let Some(raw_keys) = v.model.children.get(&container) else {
-            return Vec::new();
-        };
-        let query_terms: Vec<String> = filter_by
-            .and_then(|fid| v.model.form_values.get(fid))
-            .and_then(Value::as_str)
-            .map(|q| {
-                q.split_whitespace()
-                    .map(|t| t.to_ascii_lowercase())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if query_terms.is_empty() {
-            return raw_keys.clone();
-        }
-        raw_keys
-            .iter()
-            .copied()
-            .filter(|k| {
-                let Some(UiNode::ListItem {
-                    title,
-                    subtitle,
-                    search_text,
-                    ..
-                }) = v.model.nodes.get(k)
-                else {
-                    return true;
-                };
-                let haystack = if let Some(st) = search_text.as_deref().filter(|s| !s.is_empty()) {
-                    st.to_ascii_lowercase()
-                } else {
-                    format!("{} {}", title, subtitle.as_deref().unwrap_or("")).to_ascii_lowercase()
-                };
-                query_terms.iter().all(|term| haystack.contains(term))
-            })
-            .collect()
+        filtered_children_in_model(&v.model, container, filter_by)
     }
 
     /// Advances `activeKey` inside the first visible `keyboardNav: true` container on `view_id`.

@@ -1407,3 +1407,166 @@ fn scroll_virtualized_and_estimated_item_height_sanitize() {
         other => panic!("expected Scroll, got {other:?}"),
     }
 }
+
+#[test]
+fn row_supports_on_press_hover_bg_and_style_patch() {
+    use crate::ui::normalize::parse_ui_doc_json;
+
+    let raw = json!({
+        "blocks": [{
+            "type": "row",
+            "id": "r1",
+            "style": {
+                "padding": [8, 10],
+                "radius": 8,
+                "hoverBg": { "light": "#0000000D", "dark": "#FFFFFF14" }
+            },
+            "on": {
+                "press": { "action": "openItem", "payload": { "id": 42 } }
+            },
+            "children": [
+                { "type": "text", "id": "t1", "text": "Row label" }
+            ]
+        }]
+    })
+    .to_string();
+    let doc = parse_ui_doc_json(&raw).expect("valid clickable row doc");
+    let mut model = UiModel::from_doc(doc).expect("row model builds");
+    let row_key = model.id_to_key["r1"];
+    match &model.nodes[&row_key] {
+        UiNode::Row { common, on, .. } => {
+            assert!(on.contains_key("press"));
+            let Some(crate::ui::StyleRef::Inline(st)) = &common.style else {
+                panic!("expected inline style");
+            };
+            assert!(st.hover_bg.is_some());
+        }
+        other => panic!("expected Row, got {other:?}"),
+    }
+
+    model
+        .apply_update(
+            UiUpdate::single_op(UiOp::PatchNode {
+                id: "r1".into(),
+                patch: Box::new(
+                    serde_json::from_value(json!({
+                        "style": {
+                            "bg": { "light": "#007AFF1C", "dark": "#0A84FF33" },
+                            "hoverBg": { "light": "#0000000D", "dark": "#FFFFFF14" }
+                        }
+                    }))
+                    .unwrap(),
+                ),
+            }),
+            false,
+        )
+        .expect("patchNode style succeeds");
+    match &model.nodes[&row_key] {
+        UiNode::Row { common, .. } => {
+            let Some(crate::ui::StyleRef::Inline(st)) = &common.style else {
+                panic!("expected patched inline style");
+            };
+            assert!(st.bg.is_some());
+            assert!(st.hover_bg.is_some());
+        }
+        other => panic!("expected Row, got {other:?}"),
+    }
+}
+
+#[test]
+fn virtualized_list_with_100_rich_rows_passes_budget() {
+    use crate::ui::normalize::parse_ui_doc_json;
+
+    let rows: Vec<serde_json::Value> = (0..100)
+        .map(|i| {
+            json!({
+                "type": "row",
+                "id": format!("clip-item-{i}"),
+                "gap": "xs",
+                "align": "center",
+                "style": {
+                    "padding": [7, 10],
+                    "radius": 8,
+                    "minHeight": 52,
+                    "hoverBg": { "light": "#0000000D", "dark": "#FFFFFF14" }
+                },
+                "children": [
+                    {
+                        "type": "row",
+                        "id": format!("clip-main-{i}"),
+                        "gap": "sm",
+                        "align": "center",
+                        "style": { "flex": 1 },
+                        "on": { "press": { "action": "paste", "payload": { "id": i } } },
+                        "children": [
+                            {
+                                "type": "col",
+                                "gap": "none",
+                                "style": { "flex": 1 },
+                                "children": [
+                                    { "type": "text", "text": format!("Entry {i}"), "weight": "medium" },
+                                    { "type": "text", "text": "12 chars · app · 12:00", "tone": "muted" }
+                                ]
+                            }
+                        ]
+                    },
+                    { "type": "button", "id": format!("clip-pin-{i}"), "icon": "star", "variant": "ghost" },
+                    { "type": "button", "id": format!("clip-plain-{i}"), "icon": "eraser", "variant": "ghost" },
+                    { "type": "button", "id": format!("clip-act-{i}"), "icon": "zap", "variant": "ghost" },
+                    { "type": "button", "id": format!("clip-copy-{i}"), "icon": "copy", "variant": "ghost" },
+                    { "type": "button", "id": format!("clip-del-{i}"), "icon": "trash", "variant": "ghost" }
+                ]
+            })
+        })
+        .collect();
+    let raw = json!({
+        "blocks": [{
+            "type": "scroll",
+            "id": "clipList",
+            "virtualized": true,
+            "estimatedItemHeight": 64,
+            "height": 440,
+            "children": rows
+        }]
+    })
+    .to_string();
+    let doc = parse_ui_doc_json(&raw).expect("100 rich rows must fit budget");
+    let model = UiModel::from_doc(doc).expect("100 rich rows model builds");
+    assert!(model.nodes.len() >= 1_000);
+}
+
+#[test]
+fn scroll_to_op_normalizes_reveal_alignments() {
+    let doc: UiDoc = serde_json::from_value(json!({
+        "blocks": [{ "type": "text", "id": "row-1", "text": "hello" }]
+    }))
+    .unwrap();
+    let mut model = UiModel::from_doc(doc).unwrap();
+    for (input, expected) in [
+        ("top", "top"),
+        ("bottom", "bottom"),
+        ("nearest", "nearest"),
+        ("START", "start"),
+        ("center", "center"),
+        ("end", "end"),
+        ("invalid", "bottom"),
+    ] {
+        let res = model
+            .apply_update(
+                UiUpdate::single_op(UiOp::ScrollTo {
+                    id: "row-1".into(),
+                    to: input.into(),
+                }),
+                false,
+            )
+            .expect("scrollTo applies");
+        assert!(
+            matches!(
+                res.effects.as_slice(),
+                [UiModelEffect::ScrollTo { to, .. }] if to == expected
+            ),
+            "expected {expected} for input {input}, got {:?}",
+            res.effects
+        );
+    }
+}

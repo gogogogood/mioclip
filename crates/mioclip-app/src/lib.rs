@@ -670,4 +670,66 @@ mod tests {
             "local image path must be allowed by app_capabilities()"
         );
     }
+
+    #[test]
+    fn nsh_json_capabilities_allow_local_image_media_url() {
+        let raw = include_str!("../../../nsh.json");
+        let root: serde_json::Value =
+            serde_json::from_str(raw).expect("nsh.json must be valid JSON");
+        let caps_val = root
+            .get("capabilities")
+            .expect("nsh.json must contain capabilities");
+        let declared =
+            Capabilities::from_json(caps_val).expect("nsh.json capabilities must parse cleanly");
+
+        let access = Access {
+            declared,
+            granted: None,
+        };
+        let mut attrs = WindowAttributes::for_kind(WindowKind::Overlay);
+        attrs.transparent = Some(true);
+        attrs.shadow = Some(false);
+        attrs.focusable = Some(false);
+        attrs.activate = Some(false);
+        attrs.taskbar = Some(false);
+        attrs.resizable = Some(false);
+        attrs.frame = Some(WindowFrameStyle::None);
+        attrs.backdrop = Some(Backdrop::None);
+        attrs.level = Some(WindowLevel::Floating);
+        attrs.pointer_events = Some(WindowPointerEvents::BoxNone);
+        assert!(
+            access.check_window(WindowKind::Overlay, &attrs, 1).is_ok(),
+            "nsh.json capabilities must allow Overlay windows"
+        );
+
+        let tmp = std::env::temp_dir().join(format!(
+            "mioclip-nsh-json-media-test-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        std::fs::write(&tmp, b"\x89PNG\r\n\x1a\n").unwrap();
+        let _cleanup = Cleanup(tmp.clone());
+
+        let media_files = nsh_core::access::MediaFiles::new(
+            &access,
+            None,
+            &nsh_core::access::TrustedPaths::default(),
+            true,
+        );
+        assert!(
+            access
+                .media_url(tmp.to_str().unwrap(), None, Some(&media_files))
+                .is_some(),
+            "local image path must be allowed by nsh.json capabilities"
+        );
+    }
 }
