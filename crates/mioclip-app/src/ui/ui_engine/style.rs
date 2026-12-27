@@ -161,7 +161,10 @@ pub(crate) fn apply_box_style_refinement(
     if let Some(f) = st.flex
         && f >= 1.0
     {
-        s = s.flex_1().min_w(px(0.0));
+        s = s.flex_1();
+        if st.min_width.is_none() {
+            s = s.min_w(px(0.0));
+        }
     }
     if let Some(op) = st.opacity {
         s = s.opacity(op);
@@ -256,6 +259,21 @@ pub(crate) fn render_icon_or_svg(raw_name: &str, size_px: f32, color: AdaptiveCo
             .w(px(size_px))
             .h(px(size_px))
             .into_element();
+    }
+    if let Some((prefix, name)) = crate::backend::iconify::parse_iconify_id(Some(raw_name)) {
+        if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
+            return crate::ui::icons::svg_icon(svg_raw, size_px, color).into_element();
+        }
+        crate::backend::iconify::prefetch_iconify_icon(&prefix, &name);
+        return dynamic(move || {
+            let _ = crate::backend::iconify::icon_cache_revision();
+            if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
+                crate::ui::icons::svg_icon(svg_raw, size_px, color).into_element()
+            } else {
+                icon(IconName::Sparkles, size_px, 1.85, color).into_element()
+            }
+        })
+        .into_element();
     }
     let ic = resolve_icon_name(Some(raw_name)).unwrap_or(IconName::Sparkles);
     icon(ic, size_px, 1.85, color).into_element()

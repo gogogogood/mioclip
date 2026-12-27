@@ -136,6 +136,7 @@ fn render_single_view(
 
     let ctx_hdr = ctx.clone();
     let ctx_blk = ctx.clone();
+    let ctx_blk_flex = ctx_blk.clone();
     let ctx_ftr = ctx.clone();
 
     let blocks_view = view()
@@ -149,6 +150,7 @@ fn render_single_view(
             move |k_sig, _idx_sig| render_node_by_key(k_sig.get_untracked(), &ctx_blk, false, None),
         ));
 
+    let sess_flex = session.clone();
     let blocks_el: AnyElement = match height_mode {
         UiHeightMode::MaxHeight(_) => scroll()
             .test_id("card-blocks-scroll")
@@ -158,14 +160,52 @@ fn render_single_view(
             .flex_shrink_1()
             .child(blocks_view)
             .into_element(),
-        UiHeightMode::FillParent => scroll()
-            .test_id("card-blocks-scroll")
-            .w_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .flex_1()
-            .child(blocks_view)
-            .into_element(),
+        UiHeightMode::FillParent => {
+            let has_flex_block = computed(move || {
+                let meta = meta_sig.get();
+                let keys = blocks_sig.get();
+                keys.iter().any(|&k| {
+                    sess_flex.node_sig(view_id, k).is_some_and(|ns| {
+                        let node = ns.get();
+                        node.common()
+                            .and_then(|c| style::resolve_node_style(&meta, &c.style))
+                            .and_then(|s| s.flex)
+                            .is_some_and(|f| f >= 1.0)
+                    })
+                })
+            });
+            dynamic(move || {
+                let c_b = ctx_blk_flex.clone();
+                let inner_blocks = view()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(8.0))
+                    .pb(px(4.0))
+                    .child(each(
+                        blocks_sig,
+                        |k| *k,
+                        move |k_sig, _idx_sig| {
+                            render_node_by_key(k_sig.get_untracked(), &c_b, false, None)
+                        },
+                    ));
+                if has_flex_block.get() {
+                    inner_blocks
+                        .test_id("card-blocks-flex")
+                        .min_h(px(0.0))
+                        .flex_1()
+                        .into_element()
+                } else {
+                    scroll()
+                        .test_id("card-blocks-scroll")
+                        .w_full()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .flex_1()
+                        .child(inner_blocks)
+                        .into_element()
+                }
+            })
+        }
         UiHeightMode::Unbounded => blocks_view.into_element(),
     };
 

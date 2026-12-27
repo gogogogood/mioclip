@@ -313,6 +313,163 @@ fn detached_resizable_frameless_card_scrolls_blocks_with_pinned_header() -> Resu
 }
 
 #[test]
+fn detached_resizable_flex_scroll_expands_with_window_height() -> Result<(), String> {
+    use mioclip_app::ui::action_bar::{BarPlace, ResultBubbleState, pinned_ui_session};
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle};
+    use mioclip_exec::ui::{UiDoc, WindowId};
+    use nsh_core::prelude::*;
+
+    let rows: Vec<serde_json::Value> = (0..40)
+        .map(|i| {
+            serde_json::json!({
+                "type": "text",
+                "id": format!("row_{i}"),
+                "text": format!("Clipboard Row {i}")
+            })
+        })
+        .collect();
+    let doc: UiDoc = serde_json::from_value::<UiDoc>(serde_json::json!({
+        "frameless": true,
+        "width": 520,
+        "maxHeight": 620,
+        "window": {
+            "movable": true,
+            "resizable": true
+        },
+        "header": {
+            "type": "text",
+            "id": "hdr",
+            "text": "Header"
+        },
+        "blocks": [
+            {
+                "type": "scroll",
+                "id": "clipList",
+                "virtualized": true,
+                "estimatedItemHeight": 44,
+                "style": { "flex": 1 },
+                "gap": "xs",
+                "children": rows
+            }
+        ],
+        "footer": {
+            "type": "text",
+            "id": "ftr",
+            "text": "Footer"
+        }
+    }))
+    .unwrap()
+    .sanitize()
+    .unwrap();
+
+    let state = ResultBubbleState {
+        x: 80.0,
+        y: 80.0,
+        rev: 1,
+        place: BarPlace::Below,
+        text: "clip".into(),
+        ok: true,
+        pastable: false,
+        large: false,
+        preview: false,
+        image_svg: None,
+        image_data_uri: None,
+        image_file_path: None,
+        image_size: None,
+        bubble_id: 2,
+        window: doc.window.clone(),
+        ui_doc: Some(doc.clone()),
+        work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
+    };
+
+    let fid = register_test_fixture(move || {
+        let win_h = signal(420.0_f32);
+        let sess = UiSessionHandle::new(WindowId(89), doc.clone());
+        let feedback = signal(None::<SharedString>);
+        let always_on_top = signal(false);
+        view()
+            .relative()
+            .w(px(520.0))
+            .h(px(900.0))
+            .child(
+                view()
+                    .w(px(520.0))
+                    .style_with(move |s| s.h(px(win_h.get())))
+                    .child(pinned_ui_session(
+                        state.clone(),
+                        feedback,
+                        always_on_top,
+                        || {},
+                        sess,
+                        UiCallbacks::default(),
+                        |_| {},
+                        |_| {},
+                        || {},
+                    )),
+            )
+            .child(
+                nsh_base::button()
+                    .test_id("test-grow-win")
+                    .absolute()
+                    .bottom(px(4.0))
+                    .right(px(4.0))
+                    .w(px(48.0))
+                    .h(px(24.0))
+                    .on_press(move || win_h.set(800.0))
+                    .child(text("Grow")),
+            )
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(520.0), Points(900.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start detached resizable flex scroll test");
+    app.wait_for("id:card-blocks-flex")?;
+    app.wait_for("id:card-node-clipList")?;
+    app.wait_for("id:card-node-ftr")?;
+
+    let screen_short = app.screen();
+    let short_list = screen_short
+        .layout("id:card-node-clipList")?
+        .ok_or("missing short clipList")?;
+    let short_ftr = screen_short
+        .layout("id:card-node-ftr")?
+        .ok_or("missing short footer")?;
+    let short_h = short_list.bounds.size.height.0;
+    let short_bottom = short_list.bounds.origin.y.0 + short_h;
+    assert!(
+        short_h >= 200.0 && short_bottom <= short_ftr.bounds.origin.y.0 + 1.0,
+        "short clipList should fit above footer: list={short_list:?} ftr={short_ftr:?}"
+    );
+
+    app.press("id:test-grow-win")?;
+    app.wait(Duration::from_millis(80))?;
+
+    let screen_tall = app.screen();
+    let tall_list = screen_tall
+        .layout("id:card-node-clipList")?
+        .ok_or("missing tall clipList")?;
+    let tall_ftr = screen_tall
+        .layout("id:card-node-ftr")?
+        .ok_or("missing tall footer")?;
+    let tall_h = tall_list.bounds.size.height.0;
+    let tall_bottom = tall_list.bounds.origin.y.0 + tall_h;
+    assert!(
+        tall_h >= short_h + 300.0,
+        "clipList should grow with window height: short_h={short_h} tall_h={tall_h}"
+    );
+    assert!(
+        tall_bottom <= tall_ftr.bounds.origin.y.0 + 1.0,
+        "tall clipList must stay above footer: list={tall_list:?} ftr={tall_ftr:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn ui_engine_keyboard_nav_shortcuts_ime_and_escape_stack() -> Result<(), String> {
     use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
     use mioclip_exec::ui::{ExecutionId, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId};

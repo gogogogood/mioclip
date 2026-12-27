@@ -4,6 +4,87 @@ use super::*;
 
 pub(super) const MAX_DETACHED_WINDOWS: usize = 8;
 
+/// Invisible 8-direction resize grips straddling the visible card border inside
+/// the transparent shadow padding (`8px` outside + `3px` inside; `14×14px` corners
+/// stay clear of the top-right close button at `pt(6), pr(10)`).
+fn frameless_resize_handles() -> Vec<View> {
+    use nsh_core::desktop::ResizeEdge;
+    let pad_l = crate::ui::action_bar::BAR_PAD_X;
+    let pad_r = crate::ui::action_bar::BAR_PAD_X;
+    let pad_t = crate::ui::action_bar::BAR_PAD_TOP;
+    let pad_b = crate::ui::action_bar::BAR_PAD_BOTTOM;
+    const OUT: f32 = 8.0;
+    const IN: f32 = 3.0;
+    const EDGE: f32 = OUT + IN;
+    const CORNER: f32 = 14.0;
+    vec![
+        view()
+            .test_id("detached-resize-top")
+            .absolute()
+            .top(px(pad_t - OUT))
+            .left(px(pad_l - OUT + CORNER))
+            .right(px(pad_r - OUT + CORNER))
+            .h(px(EDGE))
+            .window_resize(ResizeEdge::Top),
+        view()
+            .test_id("detached-resize-bottom")
+            .absolute()
+            .bottom(px(pad_b - OUT))
+            .left(px(pad_l - OUT + CORNER))
+            .right(px(pad_r - OUT + CORNER))
+            .h(px(EDGE))
+            .window_resize(ResizeEdge::Bottom),
+        view()
+            .test_id("detached-resize-left")
+            .absolute()
+            .left(px(pad_l - OUT))
+            .top(px(pad_t - OUT + CORNER))
+            .bottom(px(pad_b - OUT + CORNER))
+            .w(px(EDGE))
+            .window_resize(ResizeEdge::Left),
+        view()
+            .test_id("detached-resize-right")
+            .absolute()
+            .right(px(pad_r - OUT))
+            .top(px(pad_t - OUT + CORNER))
+            .bottom(px(pad_b - OUT + CORNER))
+            .w(px(EDGE))
+            .window_resize(ResizeEdge::Right),
+        view()
+            .test_id("detached-resize-top-left")
+            .absolute()
+            .top(px(pad_t - OUT))
+            .left(px(pad_l - OUT))
+            .w(px(CORNER))
+            .h(px(CORNER))
+            .window_resize(ResizeEdge::TopLeft),
+        view()
+            .test_id("detached-resize-top-right")
+            .absolute()
+            .top(px(pad_t - OUT))
+            .right(px(pad_r - OUT))
+            .w(px(CORNER))
+            .h(px(CORNER))
+            .window_resize(ResizeEdge::TopRight),
+        view()
+            .test_id("detached-resize-bottom-left")
+            .absolute()
+            .bottom(px(pad_b - OUT))
+            .left(px(pad_l - OUT))
+            .w(px(CORNER))
+            .h(px(CORNER))
+            .window_resize(ResizeEdge::BottomLeft),
+        view()
+            .test_id("detached-resize-bottom-right")
+            .absolute()
+            .bottom(px(pad_b - OUT))
+            .right(px(pad_r - OUT))
+            .w(px(CORNER))
+            .h(px(CORNER))
+            .window_resize(ResizeEdge::BottomRight),
+    ]
+}
+
 pub(super) struct DetachedBubbleEntry {
     pub pin_id: u64,
     pub bubble_id: u64,
@@ -657,7 +738,10 @@ pub(super) fn build_open_detached_bubble(
                                         .child(inner_el)
                                         .into_element()
                                 };
-                                view()
+                                let mut root = view()
+                                    .relative()
+                                    .w_full()
+                                    .h_full()
                                     .flex_1()
                                     .items_center()
                                     .justify_center()
@@ -665,7 +749,11 @@ pub(super) fn build_open_detached_bubble(
                                     .pr(px(crate::ui::action_bar::BAR_PAD_X))
                                     .pt(px(crate::ui::action_bar::BAR_PAD_TOP))
                                     .pb(px(crate::ui::action_bar::BAR_PAD_BOTTOM))
-                                    .child(inner)
+                                    .child(inner);
+                                if is_resizable {
+                                    root = root.children(frameless_resize_handles());
+                                }
+                                root
                             }),
                     )
                 });
