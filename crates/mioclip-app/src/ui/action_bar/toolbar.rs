@@ -435,7 +435,7 @@ pub fn action_button(
     view()
         .flex_row()
         .items_center()
-        .child(has_sep.then(|| {
+        .child((index > 0 && has_sep).then(|| {
             view()
                 .h(px(metrics.sep_h))
                 .w(px(1.0))

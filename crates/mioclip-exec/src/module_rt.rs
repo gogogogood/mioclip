@@ -72,6 +72,7 @@ impl PopulateVmCache {
 
 thread_local! {
     static POPULATE_VM_CACHE: RefCell<PopulateVmCache> = RefCell::new(PopulateVmCache::default());
+    static POPULATE_CMD_VM_CACHE: RefCell<PopulateVmCache> = RefCell::new(PopulateVmCache::default());
 }
 
 fn resolve_populate_vm_key(
@@ -158,6 +159,76 @@ fn invoke_populate_fn(
         });
     vm.runtime.set_interrupt_handler(None);
     res
+}
+
+fn invoke_populate_cmd_fn(
+    vm: &CachedPopulateVm,
+    cmd_json: &str,
+    options_json: &str,
+    context_json: &str,
+    platform_json: &str,
+    timeout_ms: u64,
+) -> Result<Vec<DynamicCommandItem>, ExecError> {
+    let started = Instant::now();
+    let budget = timeout_ms.max(10);
+    vm.runtime.set_interrupt_handler(Some(Box::new(move || {
+        started.elapsed().as_millis() as u64 > budget
+    })));
+    let res = vm
+        .context
+        .with(|ctx| -> Result<Vec<DynamicCommandItem>, ExecError> {
+            let func: rquickjs::Function = ctx
+                .globals()
+                .get("__mioclip_populate_cmd")
+                .map_err(|e| map_js_call_error(&ctx, e))?;
+            let val: rquickjs::Value = func
+                .call((cmd_json, options_json, context_json, platform_json))
+                .map_err(|e| map_js_call_error(&ctx, e))?;
+            let json_str = val
+                .as_string()
+                .ok_or_else(|| ExecError::JavaScript("populateCommand did not return JSON".into()))?
+                .to_string()
+                .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+            serde_json::from_str::<Vec<DynamicCommandItem>>(&json_str)
+                .map_err(|e| ExecError::JavaScript(format!("invalid populateCommand output: {e}")))
+        });
+    vm.runtime.set_interrupt_handler(None);
+    res
+}
+
+fn outcome_to_card_effect(outcome: javascript::JsOutcome, can_paste: bool) -> Effect {
+    if outcome.show_settings {
+        return Effect::ShowSettings;
+    }
+    if outcome.failure_status {
+        return Effect::ShowStatus { ok: false };
+    }
+    if let Some(doc) = outcome.show_ui {
+        return Effect::ShowUi(Box::new(doc));
+    }
+    if let Some(img) = outcome.show_image {
+        return Effect::ShowImage {
+            svg: img.svg,
+            data_uri: img.data_uri,
+            file_path: img.file_path,
+            caption: img.caption,
+            width: img.width,
+            height: img.height,
+            window: img.window,
+        };
+    }
+    if outcome.explicit_show {
+        return outcome
+            .text
+            .map_or(Effect::None, |text| Effect::ShowResult {
+                text,
+                pastable: outcome.show_preview && can_paste,
+                large: outcome.show_large,
+                preview: outcome.show_preview,
+                window: outcome.show_window,
+            });
+    }
+    Effect::None
 }
 
 /// One dynamically generated action or submenu entry returned by a JS module.
@@ -754,38 +825,7 @@ if (__first && typeof __first.code === "function") {{
     );
 
     let outcome = javascript::run_outcome(&ScriptSource::Inline(wrapper), base, None, inv)?;
-    if outcome.show_settings {
-        return Ok(Effect::ShowSettings);
-    }
-    if outcome.failure_status {
-        return Ok(Effect::ShowStatus { ok: false });
-    }
-    if let Some(doc) = outcome.show_ui {
-        return Ok(Effect::ShowUi(Box::new(doc)));
-    }
-    if let Some(img) = outcome.show_image {
-        return Ok(Effect::ShowImage {
-            svg: img.svg,
-            data_uri: img.data_uri,
-            file_path: img.file_path,
-            caption: img.caption,
-            width: img.width,
-            height: img.height,
-            window: img.window,
-        });
-    }
-    if outcome.explicit_show {
-        return Ok(outcome
-            .text
-            .map_or(Effect::None, |text| Effect::ShowResult {
-                text,
-                pastable: outcome.show_preview && inv.can_paste,
-                large: outcome.show_large,
-                preview: outcome.show_preview,
-                window: outcome.show_window,
-            }));
-    }
-    Ok(Effect::None)
+    Ok(outcome_to_card_effect(outcome, inv.can_paste))
 }
 
 /// One item returned by a module's `populateCommand(commandId, options, context)` hook
@@ -815,10 +855,7 @@ pub fn populate_module_command(
     inv: &Invocation<'_>,
     timeout_ms: u64,
 ) -> Result<Vec<DynamicCommandItem>, ExecError> {
-    let transformed = prepare_module_source(source, base)?;
-    if !transformed.contains("populateCommand") {
-        return Ok(Vec::new());
-    }
+    let key = resolve_populate_vm_key(source, base)?;
     let cmd_json = serde_json::to_string(command_id).unwrap_or_else(|_| "\"\"".into());
     let options_json =
         serde_json::to_string(&build_typed_options_value(inv)).unwrap_or_else(|_| "{}".into());
@@ -827,18 +864,37 @@ pub fn populate_module_command(
     let platform_json = serde_json::to_string(javascript::current_platform())
         .unwrap_or_else(|_| "\"unknown\"".into());
 
+    if let Some(cached) = POPULATE_CMD_VM_CACHE.with(|cache| cache.borrow_mut().take(&key)) {
+        let res = invoke_populate_cmd_fn(
+            &cached,
+            &cmd_json,
+            &options_json,
+            &context_json,
+            &platform_json,
+            timeout_ms,
+        );
+        if !matches!(res, Err(ExecError::ScriptTimeout)) {
+            POPULATE_CMD_VM_CACHE.with(|cache| cache.borrow_mut().insert(key, cached));
+        }
+        return res;
+    }
+
+    let transformed = prepare_module_source(source, base)?;
+    if !transformed.contains("populateCommand") {
+        return Ok(Vec::new());
+    }
+
     let runtime = Runtime::new().map_err(|e| ExecError::JavaScript(e.to_string()))?;
     runtime.set_memory_limit(POPULATE_MEMORY_LIMIT);
     let context = Context::full(&runtime).map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     let bootstrap = format!(
-        r#"(function(moduleCode, cmdIdJson, optJson, ctxJson, platformJson) {{
+        r#"(function(moduleCode) {{
 var module = {{ exports: {{}} }};
 var exports = module.exports;
-var __mioclip_cmd_id = JSON.parse(cmdIdJson);
-var __mioclip_options = JSON.parse(optJson);
-var __mioclip_context = JSON.parse(ctxJson);
-var __mioclip_platform = JSON.parse(platformJson);
+var __mioclip_options = {{}};
+var __mioclip_context = {{}};
+var __mioclip_platform = "unknown";
 var noop = function() {{ return false; }};
 function __mioclip_read_kv(rawFn, key) {{
     if (typeof key !== "string" || !key) return null;
@@ -949,21 +1005,24 @@ function sanitizeItems(arr, depth) {{
 }}
 eval(moduleCode);
 var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
-if (!__def || typeof __def.populateCommand !== "function") {{
-    return "[]";
-}}
-var __raw = __def.populateCommand(__mioclip_cmd_id, __mioclip_options, __mioclip_context);
-return JSON.stringify(sanitizeItems(__raw, 0));
+globalThis.__mioclip_populate_cmd = function(cmdIdJson, optJson, ctxJson, platformJson) {{
+    __mioclip_options = JSON.parse(optJson);
+    __mioclip_context = JSON.parse(ctxJson);
+    __mioclip_platform = JSON.parse(platformJson);
+    globalThis.mioclip.options = __mioclip_options;
+    globalThis.mioclip.context = __mioclip_context;
+    globalThis.mioclip.platform = __mioclip_platform;
+    if (!__def || typeof __def.populateCommand !== "function") {{
+        return "[]";
+    }}
+    var __cmdId = JSON.parse(cmdIdJson);
+    var __raw = __def.populateCommand(__cmdId, __mioclip_options, __mioclip_context);
+    return JSON.stringify(sanitizeItems(__raw, 0));
+}};
 }})"#
     );
 
-    let budget = timeout_ms.max(10);
-    let started = Instant::now();
-    runtime.set_interrupt_handler(Some(Box::new(move || {
-        started.elapsed().as_millis() as u64 > budget
-    })));
-
-    let res = context.with(|ctx| -> Result<Vec<DynamicCommandItem>, ExecError> {
+    let init_res = context.with(|ctx| -> Result<(), ExecError> {
         let globals = ctx.globals();
         let st_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
             let (dir, ext_id) = crate::current_storage_target()?;
@@ -1007,25 +1066,27 @@ return JSON.stringify(sanitizeItems(__raw, 0));
         let init_fn: rquickjs::Function = ctx
             .eval(bootstrap)
             .map_err(|e| map_js_call_error(&ctx, e))?;
-        let val: rquickjs::Value = init_fn
-            .call((
-                transformed.as_str(),
-                cmd_json.as_str(),
-                options_json.as_str(),
-                context_json.as_str(),
-                platform_json.as_str(),
-            ))
-            .map_err(|e| map_js_call_error(&ctx, e))?;
-        let json_str = val
-            .as_string()
-            .ok_or_else(|| ExecError::JavaScript("populateCommand did not return JSON".into()))?
-            .to_string()
-            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        serde_json::from_str::<Vec<DynamicCommandItem>>(&json_str)
-            .map_err(|e| ExecError::JavaScript(format!("invalid populateCommand output: {e}")))
+        init_fn
+            .call::<_, ()>((transformed.as_str(),))
+            .map_err(|e| map_js_call_error(&ctx, e))
     });
-    runtime.set_interrupt_handler(None);
-    res
+    init_res?;
+
+    let vm = CachedPopulateVm {
+        context,
+        runtime,
+        last_used: 0,
+    };
+    let items = invoke_populate_cmd_fn(
+        &vm,
+        &cmd_json,
+        &options_json,
+        &context_json,
+        &platform_json,
+        timeout_ms,
+    )?;
+    POPULATE_CMD_VM_CACHE.with(|cache| cache.borrow_mut().insert(key, vm));
+    Ok(items)
 }
 
 /// Statelessly executes a declared extension command (`exports.commands[id]`,
@@ -1078,24 +1139,7 @@ if (!__shown && __ret && typeof __ret === "object" && (__ret.blocks || __ret.hea
     );
 
     let outcome = javascript::run_outcome(&ScriptSource::Inline(wrapper), base, None, inv)?;
-    if outcome.failure_status {
-        return Ok(Effect::ShowStatus { ok: false });
-    }
-    if let Some(doc) = outcome.show_ui {
-        return Ok(Effect::ShowUi(Box::new(doc)));
-    }
-    if outcome.explicit_show {
-        return Ok(outcome
-            .text
-            .map_or(Effect::None, |text| Effect::ShowResult {
-                text,
-                pastable: outcome.show_preview && inv.can_paste,
-                large: outcome.show_large,
-                preview: outcome.show_preview,
-                window: outcome.show_window,
-            }));
-    }
-    Ok(Effect::None)
+    Ok(outcome_to_card_effect(outcome, inv.can_paste))
 }
 
 /// Statelessly opens an extension's custom settings UI (`exports.settingsUI`)
@@ -1166,13 +1210,7 @@ if (__ev === null) {{
     );
 
     let outcome = javascript::run_outcome(&ScriptSource::Inline(wrapper), base, None, inv)?;
-    if outcome.failure_status {
-        return Ok(Effect::ShowStatus { ok: false });
-    }
-    if let Some(doc) = outcome.show_ui {
-        return Ok(Effect::ShowUi(Box::new(doc)));
-    }
-    Ok(Effect::None)
+    Ok(outcome_to_card_effect(outcome, inv.can_paste))
 }
 
 #[cfg(test)]
@@ -2746,6 +2784,74 @@ module.exports = {
             super::execute_module_command(&src, None, "launch", None, None, &inv).unwrap();
         assert!(matches!(eff_root, Effect::ShowResult { ref text, .. } if text == "launch:null"));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn populate_module_command_reuses_cached_vm_with_fresh_storage() {
+        let root = std::env::temp_dir().join(format!(
+            "mioclip_pop_cmd_cache_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let local_dir = root.join("local");
+        let sync_dir = root.join("sync");
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&local_dir).unwrap();
+        std::fs::create_dir_all(&sync_dir).unwrap();
+        crate::storage::set(
+            &local_dir,
+            "com.test.cache",
+            "label",
+            serde_json::json!("v1"),
+            None,
+        )
+        .unwrap();
+
+        let src = ScriptSource::Inline(
+            r#"
+var __evalCount = (typeof __evalCount === "number" ? __evalCount : 0) + 1;
+module.exports = {
+  populateCommand() {
+    const lbl = mioclip.storage.get("label") || "none";
+    return [{ id: "x", title: lbl + ":" + __evalCount }];
+  }
+};
+"#
+            .into(),
+        );
+        let opts = HashMap::new();
+        let inv = test_inv("", &opts);
+        let first = crate::with_extension_scope(
+            Some(local_dir.clone()),
+            Some(sync_dir.clone()),
+            Some(data_dir.clone()),
+            "com.test.cache".into(),
+            || super::populate_module_command(&src, None, "launch", &inv, 300),
+        )
+        .unwrap();
+        assert_eq!(first[0].title, "v1:1");
+
+        crate::storage::set(
+            &local_dir,
+            "com.test.cache",
+            "label",
+            serde_json::json!("v2"),
+            None,
+        )
+        .unwrap();
+        let second = crate::with_extension_scope(
+            Some(local_dir.clone()),
+            Some(sync_dir.clone()),
+            Some(data_dir.clone()),
+            "com.test.cache".into(),
+            || super::populate_module_command(&src, None, "launch", &inv, 300),
+        )
+        .unwrap();
+        assert_eq!(second[0].title, "v2:1");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

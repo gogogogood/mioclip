@@ -8,8 +8,8 @@ use mioclip_runtime::{
     settings::{ExtensionFolder, Settings, command_hotkey_key, parse_command_hotkey_key},
     types::{LiveAction, LiveButton, entry_id},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{model::ToolsBarPayload, types::ToolsLayoutItem};
 
@@ -394,6 +394,30 @@ fn populate_dynamic_command_items(
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolsMenuEntry {
+    id: u32,
+    title: String,
+    icon: Option<String>,
+    separator: bool,
+    deferred_wait: bool,
+    primary_action: bool,
+    children: Vec<ToolsMenuEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolsBarLabel {
+    title: String,
+    icon: Option<String>,
+    separator: bool,
+    deferred_wait: bool,
+    has_submenu: bool,
+    primary_action: bool,
+    submenu: Vec<ToolsMenuEntry>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn append_dynamic_command_entries(
     items: &[mioclip_exec::module_rt::DynamicCommandItem],
@@ -403,7 +427,7 @@ fn append_dynamic_command_entries(
     root_idx: usize,
     extra_buttons: &mut Vec<LiveButton>,
     extra_roots: &mut Vec<usize>,
-) -> Vec<Value> {
+) -> Vec<ToolsMenuEntry> {
     let mut out = Vec::with_capacity(items.len());
     let mut pending_sep = false;
     for item in items {
@@ -428,15 +452,15 @@ fn append_dynamic_command_entries(
             }
             let sep = pending_sep || (!out.is_empty() && item.separator);
             pending_sep = false;
-            out.push(json!({
-                "id": 0,
-                "title": item.title,
-                "icon": item.icon.clone().or_else(|| Some("folder".to_owned())),
-                "separator": sep,
-                "deferredWait": false,
-                "primaryAction": false,
-                "children": children,
-            }));
+            out.push(ToolsMenuEntry {
+                id: 0,
+                title: item.title.clone(),
+                icon: item.icon.clone().or_else(|| Some("folder".to_owned())),
+                separator: sep,
+                deferred_wait: false,
+                primary_action: false,
+                children,
+            });
             continue;
         }
         if item.id.is_empty() {
@@ -451,15 +475,15 @@ fn append_dynamic_command_entries(
             item_id: Some(item.id.clone()),
         }));
         extra_roots.push(root_idx);
-        out.push(json!({
-            "id": id,
-            "title": item.title,
-            "icon": item.icon.clone().or_else(|| Some("zap".to_owned())),
-            "separator": sep,
-            "deferredWait": false,
-            "primaryAction": false,
-            "children": [],
-        }));
+        out.push(ToolsMenuEntry {
+            id,
+            title: item.title.clone(),
+            icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+            separator: sep,
+            deferred_wait: false,
+            primary_action: false,
+            children: Vec::new(),
+        });
     }
     out
 }
@@ -475,7 +499,7 @@ fn build_submenu_entries(
     extra_buttons: &mut Vec<LiveButton>,
     extra_roots: &mut Vec<usize>,
     visiting: &mut HashSet<String>,
-) -> Vec<Value> {
+) -> Vec<ToolsMenuEntry> {
     let mut entries = Vec::new();
     let mut pending_sep = false;
 
@@ -510,15 +534,15 @@ fn build_submenu_entries(
             }
             let sep = pending_sep;
             pending_sep = false;
-            entries.push(json!({
-                "id": 0,
-                "title": item.title,
-                "icon": item.icon.clone().or_else(|| Some("folder".to_owned())),
-                "separator": sep,
-                "deferredWait": false,
-                "primaryAction": false,
-                "children": children,
-            }));
+            entries.push(ToolsMenuEntry {
+                id: 0,
+                title: item.title.clone(),
+                icon: item.icon.clone().or_else(|| Some("folder".to_owned())),
+                separator: sep,
+                deferred_wait: false,
+                primary_action: false,
+                children,
+            });
             continue;
         }
         if !item.enabled {
@@ -544,15 +568,15 @@ fn build_submenu_entries(
                     extra_roots,
                 );
                 if !dyn_children.is_empty() {
-                    entries.push(json!({
-                        "id": 0,
-                        "title": item.title,
-                        "icon": item.icon.clone().or_else(|| Some("zap".to_owned())),
-                        "separator": sep,
-                        "deferredWait": false,
-                        "primaryAction": false,
-                        "children": dyn_children,
-                    }));
+                    entries.push(ToolsMenuEntry {
+                        id: 0,
+                        title: item.title.clone(),
+                        icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+                        separator: sep,
+                        deferred_wait: false,
+                        primary_action: false,
+                        children: dyn_children,
+                    });
                     continue;
                 }
             }
@@ -564,15 +588,15 @@ fn build_submenu_entries(
             item_id: None,
         }));
         extra_roots.push(root_idx);
-        entries.push(json!({
-            "id": id,
-            "title": item.title,
-            "icon": item.icon.clone().or_else(|| Some("zap".to_owned())),
-            "separator": sep,
-            "deferredWait": false,
-            "primaryAction": false,
-            "children": [],
-        }));
+        entries.push(ToolsMenuEntry {
+            id,
+            title: item.title.clone(),
+            icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+            separator: sep,
+            deferred_wait: false,
+            primary_action: false,
+            children: Vec::new(),
+        });
     }
 
     entries
@@ -655,7 +679,7 @@ pub fn build_tools_bar_payload(
     }
 
     // Reserve top-level slots lazily after filtering empty folders & deduping separators.
-    let mut filtered_top: Vec<(TopNode, bool, Vec<Value>)> = Vec::new();
+    let mut filtered_top: Vec<(TopNode, bool, Vec<ToolsMenuEntry>)> = Vec::new();
     let mut extra_buttons: Vec<LiveButton> = Vec::new();
     let mut extra_roots: Vec<usize> = Vec::new();
     let mut pending_sep = false;
@@ -736,23 +760,18 @@ pub fn build_tools_bar_payload(
         return None;
     }
 
-    fn shift_submenu_ids(entries: &mut [Value], offset: u32) {
+    fn shift_submenu_ids(entries: &mut [ToolsMenuEntry], offset: u32) {
         for e in entries {
-            if let Some(id) = e.get("id").and_then(Value::as_u64)
-                && e.get("children")
-                    .and_then(Value::as_array)
-                    .is_some_and(|c| c.is_empty())
-            {
-                e["id"] = json!(id as u32 + offset);
-            }
-            if let Some(children) = e.get_mut("children").and_then(Value::as_array_mut) {
-                shift_submenu_ids(children, offset);
+            if e.children.is_empty() {
+                e.id += offset;
+            } else {
+                shift_submenu_ids(&mut e.children, offset);
             }
         }
     }
 
     let mut top_buttons = Vec::with_capacity(top_count);
-    let mut labels = Vec::with_capacity(top_count);
+    let mut labels: Vec<Value> = Vec::with_capacity(top_count);
     for (node, sep_before, mut submenu) in filtered_top {
         match node {
             TopNode::Separator => {}
@@ -772,28 +791,34 @@ pub fn build_tools_bar_payload(
                     command_id,
                     item_id: None,
                 }));
-                labels.push(json!({
-                    "title": title,
-                    "icon": icon.or_else(|| Some("zap".to_owned())),
-                    "separator": sep_before,
-                    "deferredWait": false,
-                    "hasSubmenu": has_submenu,
-                    "primaryAction": false,
-                    "submenu": submenu,
-                }));
+                let lbl = ToolsBarLabel {
+                    title,
+                    icon: icon.or_else(|| Some("zap".to_owned())),
+                    separator: sep_before,
+                    deferred_wait: false,
+                    has_submenu,
+                    primary_action: false,
+                    submenu,
+                };
+                if let Ok(v) = serde_json::to_value(lbl) {
+                    labels.push(v);
+                }
             }
             TopNode::Folder { title, icon, .. } => {
                 shift_submenu_ids(&mut submenu, top_count as u32);
                 top_buttons.push(make_button(LiveAction::ExtensionCommandGroup));
-                labels.push(json!({
-                    "title": title,
-                    "icon": icon.or_else(|| Some("folder".to_owned())),
-                    "separator": sep_before,
-                    "deferredWait": false,
-                    "hasSubmenu": true,
-                    "primaryAction": false,
-                    "submenu": submenu,
-                }));
+                let lbl = ToolsBarLabel {
+                    title,
+                    icon: icon.or_else(|| Some("folder".to_owned())),
+                    separator: sep_before,
+                    deferred_wait: false,
+                    has_submenu: true,
+                    primary_action: false,
+                    submenu,
+                };
+                if let Ok(v) = serde_json::to_value(lbl) {
+                    labels.push(v);
+                }
             }
         }
     }
@@ -1156,6 +1181,7 @@ pub fn tree_move(
 mod tests {
     use super::*;
     use mioclip_ext::{CommandMode, Extension, ExtensionCommand};
+    use serde_json::json;
 
     fn mk_entry(
         id: &str,

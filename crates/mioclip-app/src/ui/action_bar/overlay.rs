@@ -99,6 +99,7 @@ pub(super) fn dropdown_menu_panel(
 ) -> View {
     let level = panel.level;
     let panel_motion = motion();
+    cleanup(move || panel_motion.stop());
     if animate && !reduce_motion() {
         let from_y = if panel.opens_upward { 4.0 } else { -4.0 };
         panel_motion.value(MotionChannel::Opacity).set(0.0);
@@ -227,7 +228,7 @@ pub(super) fn dropdown_menu_panel(
                 if path.len() > level + 1 {
                     path.truncate(level + 1);
                 }
-                if has_children && path.len() == level + 1 {
+                if has_children && !is_primary && path.len() == level + 1 {
                     path.push(item_idx);
                 }
                 if path != prev {
@@ -280,7 +281,7 @@ pub(super) fn dropdown_menu_panel(
             view()
                 .flex_row()
                 .items_center()
-                .child(entry.separator.then(|| {
+                .child((item_idx > 0 && entry.separator).then(|| {
                     view()
                         .h(px(metrics.sep_h))
                         .w(px(1.0))

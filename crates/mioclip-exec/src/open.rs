@@ -72,7 +72,7 @@ pub fn url(target: &str) -> Result<(), crate::ExecError> {
         normalized.clone()
     };
     #[cfg(target_os = "macos")]
-    let program = "open";
+    let program = "/usr/bin/open";
     #[cfg(not(target_os = "macos"))]
     let program = "xdg-open";
     let mut child = std::process::Command::new(program)
@@ -109,6 +109,17 @@ fn is_macos_package_bundle(path: &Path) -> bool {
                     | "xcworkspace"
             )
         })
+}
+
+#[allow(dead_code)]
+fn macos_open_path_args(path: &Path) -> Vec<std::ffi::OsString> {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim_end_matches('/');
+    if trimmed.to_ascii_lowercase().ends_with(".app") {
+        vec!["-a".into(), trimmed.into()]
+    } else {
+        vec![safe_open_arg(path).into_os_string()]
+    }
 }
 
 #[allow(dead_code)]
@@ -463,36 +474,65 @@ fn reveal_in_default_manager_blocking(path: &Path) {
 #[cfg(not(windows))]
 fn open_path_blocking(path: &Path) {
     #[cfg(target_os = "macos")]
-    let program = "open";
-    #[cfg(not(target_os = "macos"))]
-    let program = "xdg-open";
-    let arg = safe_open_arg(path);
-    match std::process::Command::new(program)
-        .arg(&arg)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
     {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            tracing::warn!(
-                "打开路径退出异常: program={program} path={} status={status}",
-                path.display()
-            );
+        let program = "/usr/bin/open";
+        let args = macos_open_path_args(path);
+        match std::process::Command::new(program)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+        {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                tracing::warn!(
+                    "打开路径退出异常: program={program} path={} status={} stderr={}",
+                    path.display(),
+                    out.status,
+                    stderr.trim()
+                );
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "打开路径失败: program={program} path={} err={err}",
+                    path.display()
+                );
+            }
         }
-        Err(err) => {
-            tracing::warn!(
-                "打开路径失败: program={program} path={} err={err}",
-                path.display()
-            );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let program = "xdg-open";
+        let arg = safe_open_arg(path);
+        match std::process::Command::new(program)
+            .arg(&arg)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                tracing::warn!(
+                    "打开路径退出异常: program={program} path={} status={status}",
+                    path.display()
+                );
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "打开路径失败: program={program} path={} err={err}",
+                    path.display()
+                );
+            }
         }
     }
 }
 
 #[cfg(target_os = "macos")]
 fn reveal_in_default_manager_blocking(path: &Path) {
-    let mut cmd = std::process::Command::new("open");
+    let mut cmd = std::process::Command::new("/usr/bin/open");
     if macos_reveal_uses_flag_r(path, path.is_file()) {
         cmd.arg("-R");
     }
@@ -627,7 +667,7 @@ mod tests {
     use super::normalize_path_for_shell;
     use super::{
         extract_exe_from_shell_command, file_uri_from_path, is_macos_package_bundle,
-        macos_reveal_uses_flag_r, resolve_existing_path, safe_open_arg,
+        macos_open_path_args, macos_reveal_uses_flag_r, resolve_existing_path, safe_open_arg,
     };
     use std::path::Path;
     #[cfg(windows)]
@@ -717,6 +757,25 @@ mod tests {
         assert_eq!(
             safe_open_arg(Path::new("/tmp/-flag.txt")),
             Path::new("/tmp/-flag.txt")
+        );
+
+        assert_eq!(
+            macos_open_path_args(Path::new("/Applications/Safari.app")),
+            vec![
+                std::ffi::OsString::from("-a"),
+                std::ffi::OsString::from("/Applications/Safari.app"),
+            ]
+        );
+        assert_eq!(
+            macos_open_path_args(Path::new("/Applications/Safari.app/")),
+            vec![
+                std::ffi::OsString::from("-a"),
+                std::ffi::OsString::from("/Applications/Safari.app"),
+            ]
+        );
+        assert_eq!(
+            macos_open_path_args(Path::new("/tmp/notes.txt")),
+            vec![std::ffi::OsString::from("/tmp/notes.txt")]
         );
     }
 }
