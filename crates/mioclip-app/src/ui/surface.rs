@@ -47,11 +47,20 @@ pub fn material() -> WindowMaterial {
 }
 
 pub fn set_material(m: WindowMaterial) {
-    global::<AppMaterial>().set(AppMaterial(m));
+    let sig = global::<AppMaterial>();
+    if sig.get_untracked().0 != m {
+        sig.set(AppMaterial(m));
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct AppUiScale(u8);
+
+impl Default for AppUiScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
 
 pub fn ui_scale_raw() -> u8 {
     global::<AppUiScale>().get().0
@@ -62,7 +71,10 @@ pub fn ui_scale() -> f32 {
 }
 
 pub fn set_ui_scale(raw: u8) {
-    global::<AppUiScale>().set(AppUiScale(raw));
+    let sig = global::<AppUiScale>();
+    if sig.get_untracked().0 != raw {
+        sig.set(AppUiScale(raw));
+    }
 }
 
 pub fn supports_native_backdrop() -> bool {

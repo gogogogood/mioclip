@@ -411,6 +411,25 @@ fn build_submenu_entries(
     entries
 }
 
+/// Returns `true` when at least one enabled extension exposes an enabled tools command.
+pub fn has_enabled_tools_commands(entries: &[ExtensionEntry], prefs: &Settings) -> bool {
+    entries.iter().any(|entry| {
+        if !entry.is_enabled() {
+            return false;
+        }
+        let Some(ext) = entry.extension.as_ref() else {
+            return false;
+        };
+        if ext.commands.is_empty() {
+            return false;
+        }
+        let ext_id = entry_id(entry);
+        ext.commands
+            .iter()
+            .any(|cmd| !prefs.is_command_disabled(&ext_id, &cmd.id))
+    })
+}
+
 /// Builds the Tools Bar overlay payload directly from `describe_tools_items`,
 /// honoring custom ordering, folders (submenus), separators, and `disabled_commands`.
 pub fn build_tools_bar_payload(
@@ -1175,5 +1194,33 @@ mod tests {
             .position(|x| x == "ext.a#open")
             .unwrap();
         assert_eq!(prefs.tools_order[a_pos + 1], after_a_sep);
+    }
+
+    #[test]
+    fn has_enabled_tools_commands_tracks_enabled_and_disabled_states() {
+        let prefs = Settings::default();
+        assert!(!has_enabled_tools_commands(&[], &prefs));
+
+        let mut entries = vec![mk_entry(
+            "ext.a",
+            "A",
+            Some("zap"),
+            vec![ExtensionCommand {
+                id: "open".into(),
+                title: "Open A".into(),
+                mode: CommandMode::Panel,
+                icon: None,
+            }],
+        )];
+        assert!(has_enabled_tools_commands(&entries, &prefs));
+
+        let mut disabled_cmd_prefs = Settings::default();
+        disabled_cmd_prefs
+            .disabled_commands
+            .push("ext.a#open".into());
+        assert!(!has_enabled_tools_commands(&entries, &disabled_cmd_prefs));
+
+        entries[0].state = mioclip_ext::registry::ExtensionState::Disabled;
+        assert!(!has_enabled_tools_commands(&entries, &prefs));
     }
 }

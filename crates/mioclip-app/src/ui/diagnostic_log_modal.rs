@@ -51,6 +51,18 @@ impl DiagnosticLogController {
     }
 }
 
+fn empty_diagnostic_log_page() -> DiagnosticLogPage {
+    DiagnosticLogPage {
+        path: String::new(),
+        total_bytes: 0,
+        loaded_bytes: 0,
+        start_offset: 0,
+        has_more: false,
+        truncated_by_line_cap: false,
+        lines: Vec::new(),
+    }
+}
+
 fn format_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
@@ -418,16 +430,6 @@ where
     let scope_filter = signal(SharedString::from("all"));
     let query = signal(String::new());
     let debounced_query = signal(String::new());
-    let page = signal(DiagnosticLogPage {
-        path: String::new(),
-        total_bytes: 0,
-        loaded_bytes: 0,
-        start_offset: 0,
-        has_more: false,
-        truncated_by_line_cap: false,
-        lines: Vec::new(),
-    });
-    let load_err = signal(None::<String>);
     let copied = signal(false);
     let copy_gen = stored(0_u64);
     let poll_gen = stored(0_u64);
@@ -439,8 +441,31 @@ where
         let _ = search_gen.try_with(|g| *g += 1);
     });
 
+    let b_read = backend.clone();
+    let log_state: Memo<Rc<(DiagnosticLogPage, Option<String>)>> = computed(move || {
+        let is_open = ctrl.open.get();
+        let _tick = ctrl.reload_tick.get();
+        let scope = scope_filter.get();
+        let level = min_level.get();
+        let q = debounced_query.get();
+        let window = max_bytes.get();
+        if !is_open {
+            return Rc::new((empty_diagnostic_log_page(), None));
+        }
+        let scope_arg = if scope == "all" {
+            None
+        } else {
+            Some(scope.as_ref())
+        };
+        match b_read.read_diagnostic_log(window, Some(level.as_ref()), scope_arg, Some(q.as_str()))
+        {
+            Ok(p) => Rc::new((p, None)),
+            Err(e) => Rc::new((empty_diagnostic_log_page(), Some(e))),
+        }
+    });
+
     let lines_memo: Memo<Rc<Vec<DiagnosticLogLine>>> =
-        computed(move || Rc::new(page.with(|p| p.lines.clone())));
+        computed(move || Rc::new(log_state.with(|s| s.0.lines.clone())));
 
     let b_poll = backend.clone();
     effect(move || {
@@ -453,26 +478,18 @@ where
             .unwrap_or(0);
         if !is_open {
             let _ = search_gen.try_with(|g| *g += 1);
-            let _ = load_err.try_set(None);
-            let _ = page.try_set(DiagnosticLogPage {
-                path: String::new(),
-                total_bytes: 0,
-                loaded_bytes: 0,
-                start_offset: 0,
-                has_more: false,
-                truncated_by_line_cap: false,
-                lines: Vec::new(),
-            });
             return;
         }
         let cur_query = untracked(|| query.try_get()).unwrap_or_default();
-        if untracked(|| debounced_query.try_get()).as_deref() != Some(cur_query.as_str()) {
-            let _ = debounced_query.try_set(cur_query);
-        }
+        let need_sync_query =
+            untracked(|| debounced_query.try_get()).as_deref() != Some(cur_query.as_str());
         let b_loop = b_poll.clone();
         let mut last_rev = b_loop.diagnostic_log_revision();
         owner.run(|| {
             spawn(async move {
+                if need_sync_query {
+                    let _ = debounced_query.try_set(cur_query);
+                }
                 loop {
                     timer(Duration::from_millis(500)).await;
                     if !poll_gen.try_with(|g| *g == tok).unwrap_or(false)
@@ -491,38 +508,6 @@ where
                 }
             });
         });
-    });
-
-    let b_effect = backend.clone();
-    effect(move || {
-        let is_open = ctrl.open.get();
-        let _tick = ctrl.reload_tick.get();
-        let scope = scope_filter.get();
-        let level = min_level.get();
-        let q = debounced_query.get();
-        let window = max_bytes.get();
-        if !is_open {
-            return;
-        }
-        let scope_arg = if scope == "all" {
-            None
-        } else {
-            Some(scope.as_ref())
-        };
-        match b_effect.read_diagnostic_log(
-            window,
-            Some(level.as_ref()),
-            scope_arg,
-            Some(q.as_str()),
-        ) {
-            Ok(p) => {
-                let _ = load_err.try_set(None);
-                let _ = page.try_set(p);
-            }
-            Err(e) => {
-                let _ = load_err.try_set(Some(e));
-            }
-        }
     });
 
     modal_dialog(
@@ -559,7 +544,8 @@ where
                         )
                         .child(
                             text(move || {
-                                page.with(|p| {
+                                log_state.with(|s| {
+                                    let p = &s.0;
                                     let loaded = format_bytes(p.loaded_bytes);
                                     let total = format_bytes(p.total_bytes);
                                     if english() {
@@ -644,8 +630,8 @@ where
                                 false,
                                 false,
                                 move || {
-                                    let payload = page.with_untracked(|p| {
-                                        p.lines
+                                    let payload = log_state.with_untracked(|s| {
+                                        s.0.lines
                                             .iter()
                                             .map(|l| l.text.as_str())
                                             .collect::<Vec<_>>()
@@ -697,14 +683,7 @@ where
                                 move || {
                                     if b_clear.clear_diagnostic_log().is_ok() {
                                         max_bytes.set(DEFAULT_LOG_READ_BYTES);
-                                        page.update(|p| {
-                                            p.total_bytes = 0;
-                                            p.loaded_bytes = 0;
-                                            p.start_offset = 0;
-                                            p.has_more = false;
-                                            p.truncated_by_line_cap = false;
-                                            p.lines.clear();
-                                        });
+                                        ctrl.reload_tick.update(|n| *n = n.wrapping_add(1));
                                     }
                                 },
                             )
@@ -813,7 +792,9 @@ where
                 .p_3()
                 .gap(px(8.0))
                 .child(when(
-                    move || page.with(|p| p.has_more) && max_bytes.get() < MAX_LOG_READ_BYTES,
+                    move || {
+                        log_state.with(|s| s.0.has_more) && max_bytes.get() < MAX_LOG_READ_BYTES
+                    },
                     move || {
                         button()
                             .test_id("diag-log-load-earlier-btn")
@@ -864,7 +845,7 @@ where
                                         .p_4()
                                         .child(
                                             text(move || {
-                                                if let Some(err) = load_err.get() {
+                                                if let Some(err) = log_state.with(|s| s.1.clone()) {
                                                     SharedString::from(format!(
                                                         "{}: {err}",
                                                         tr("读取失败", "Failed to load")
@@ -875,7 +856,7 @@ where
                                             })
                                             .text_size(px(12.5))
                                             .text_color(move || {
-                                                if load_err.get().is_some() {
+                                                if log_state.with(|s| s.1.is_some()) {
                                                     theme().destructive
                                                 } else {
                                                     theme().muted_foreground

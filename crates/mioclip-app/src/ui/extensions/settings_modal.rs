@@ -3,7 +3,10 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use nsh_base::{PopoverEvent, button, popover, theme};
-use nsh_core::{element::input, prelude::*};
+use nsh_core::{
+    element::{LinkedSignal, input, linked_signal},
+    prelude::*,
+};
 
 use crate::{
     backend::{AppBackend, ExtensionAppFilterView, ExtensionItem, ExtensionSourceView},
@@ -53,8 +56,14 @@ pub(super) fn extension_settings_modal(
     on_change: crate::ui::ChangeCallback,
     on_run_command: Rc<dyn Fn(String, String, String)>,
 ) -> impl IntoElement {
-    let subview = signal(ModalSubView::Main);
-    let active_source_file = signal(None::<String>);
+    let subview = linked_signal(move || {
+        let _ = settings_modal_id.get();
+        ModalSubView::Main
+    });
+    let active_source_file = linked_signal(move || {
+        let _ = settings_modal_id.get();
+        None::<String>
+    });
     let active_custom_session: ActiveCustomSession = Rc::new(RefCell::new(None));
     let last_modal_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let ext_hk_rec_open = signal(false);
@@ -64,7 +73,11 @@ pub(super) fn extension_settings_modal(
     let ext_hk_reg = signal(None::<String>);
     let ext_hk_pending = signal(false);
     let ext_hk_err = signal(None::<String>);
-    let confirm_clear_local = signal(None::<(String, String, u64)>);
+    let confirm_clear_local = linked_signal(move || {
+        let _ = settings_modal_id.get();
+        None::<(String, String, u64)>
+    });
+    let owner = Owner::current();
 
     {
         let sess_unmount = active_custom_session.clone();
@@ -93,14 +106,27 @@ pub(super) fn extension_settings_modal(
         }
     };
     {
-        let clear_eff = clear_transient.clone();
+        let sess_eff = active_custom_session.clone();
+        let b_eff = backend.clone();
         let last_id_eff = last_modal_id.clone();
         effect(move || {
             let cur = settings_modal_id.get();
             let changed = *last_id_eff.borrow() != cur;
             if changed {
                 *last_id_eff.borrow_mut() = cur;
-                clear_eff();
+                clear_custom_session(&sess_eff, &b_eff);
+                let need_clear_drafts = untracked(|| {
+                    !drafts.try_get().is_none_or(|m| m.is_empty())
+                        || option_error.try_get().is_some_and(|e| e.is_some())
+                });
+                if need_clear_drafts {
+                    owner.run(|| {
+                        spawn(async move {
+                            let _ = drafts.try_set(HashMap::new());
+                            let _ = option_error.try_set(None);
+                        });
+                    });
+                }
             }
         });
     }
@@ -253,8 +279,8 @@ fn render_extension_modal_card(
     backend: Rc<dyn AppBackend>,
     installer: InstallerController,
     on_refresh: Rc<dyn Fn()>,
-    subview: Signal<ModalSubView>,
-    active_source_file: Signal<Option<String>>,
+    subview: LinkedSignal<ModalSubView>,
+    active_source_file: LinkedSignal<Option<String>>,
     picker_state: IconPickerState,
     settings_modal_id: Signal<Option<String>>,
     drafts: Signal<HashMap<String, String>>,
@@ -271,7 +297,7 @@ fn render_extension_modal_card(
     ext_hk_reg: Signal<Option<String>>,
     ext_hk_pending: Signal<bool>,
     ext_hk_err: Signal<Option<String>>,
-    confirm_clear_local: Signal<Option<(String, String, u64)>>,
+    confirm_clear_local: LinkedSignal<Option<(String, String, u64)>>,
 ) -> View {
     let live_id_icon = ext.id.clone();
     let live_id_pick = ext.id.clone();
@@ -930,9 +956,9 @@ fn render_more_menu_popover(
     backend: Rc<dyn AppBackend>,
     installer: InstallerController,
     on_refresh: Rc<dyn Fn()>,
-    subview: Signal<ModalSubView>,
+    subview: LinkedSignal<ModalSubView>,
     settings_modal_id: Signal<Option<String>>,
-    confirm_clear_local: Signal<Option<(String, String, u64)>>,
+    confirm_clear_local: LinkedSignal<Option<(String, String, u64)>>,
 ) -> impl IntoElement {
     let more_open = signal(false);
     let id_badge = ext_id.clone();
@@ -1346,8 +1372,8 @@ fn render_app_filter_card(
     ext: ExtensionItem,
     initial_app_filter: Option<ExtensionAppFilterView>,
     backend: Rc<dyn AppBackend>,
-    subview: Signal<ModalSubView>,
-    active_source_file: Signal<Option<String>>,
+    subview: LinkedSignal<ModalSubView>,
+    active_source_file: LinkedSignal<Option<String>>,
     settings_modal_id: Signal<Option<String>>,
     drafts: Signal<HashMap<String, String>>,
     option_error: Signal<Option<String>>,
@@ -2022,8 +2048,8 @@ fn render_source_viewer_card(
     src: ExtensionSourceView,
     backend: Rc<dyn AppBackend>,
     installer: InstallerController,
-    subview: Signal<ModalSubView>,
-    active_source_file: Signal<Option<String>>,
+    subview: LinkedSignal<ModalSubView>,
+    active_source_file: LinkedSignal<Option<String>>,
     on_change: crate::ui::ChangeCallback,
 ) -> View {
     let files = src.files.clone();
@@ -2243,8 +2269,8 @@ fn render_source_viewer_card(
 fn render_folder_modal_card(
     folder: ExtensionItem,
     picker_state: IconPickerState,
-    subview: Signal<ModalSubView>,
-    active_source_file: Signal<Option<String>>,
+    subview: LinkedSignal<ModalSubView>,
+    active_source_file: LinkedSignal<Option<String>>,
     settings_modal_id: Signal<Option<String>>,
     drafts: Signal<HashMap<String, String>>,
     option_error: Signal<Option<String>>,

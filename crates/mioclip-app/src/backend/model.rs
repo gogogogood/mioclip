@@ -406,7 +406,13 @@ impl Model {
         self.entries = entries;
         self.prefs = prefs;
         #[cfg(not(test))]
-        event_bus::sync_extensions(&self.entries, &self.prefs);
+        {
+            event_bus::sync_extensions(&self.entries, &self.prefs);
+            super::live::sync_tools_extra_trigger(
+                self.prefs.tools_extra_trigger,
+                super::tools_layout::has_enabled_tools_commands(&self.entries, &self.prefs),
+            );
+        }
         self.refresh_rules();
         self.dismiss();
         mioclip_core::hook::MouseHook::wake();
@@ -1164,9 +1170,10 @@ impl Model {
             event_bus::sync_extensions(&self.entries, &self.prefs);
         }
         #[cfg(not(test))]
-        if key == "toolsExtraTrigger" {
-            super::live::sync_tools_extra_trigger(self.prefs.tools_extra_trigger);
-        }
+        super::live::sync_tools_extra_trigger(
+            self.prefs.tools_extra_trigger,
+            super::tools_layout::has_enabled_tools_commands(&self.entries, &self.prefs),
+        );
         if update_rules {
             self.refresh_rules();
         }

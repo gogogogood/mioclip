@@ -611,11 +611,24 @@ mod platform {
     }
 }
 
+/// Adaptive macOS `NSPasteboard.changeCount` poll interval based on idle duration
+/// since the last clipboard change, balancing responsiveness with battery life.
+#[allow(dead_code)]
+pub(crate) fn macos_poll_interval_for_idle(idle: std::time::Duration) -> std::time::Duration {
+    if idle < std::time::Duration::from_secs(30) {
+        std::time::Duration::from_millis(400)
+    } else if idle < std::time::Duration::from_secs(120) {
+        std::time::Duration::from_millis(750)
+    } else {
+        std::time::Duration::from_millis(1_200)
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread::JoinHandle;
-    use std::time::Duration;
+    use std::time::Instant;
 
     use super::{ClipboardCaptured, is_internal_clipboard_change};
 
@@ -637,11 +650,13 @@ mod platform {
                 .stack_size(256 * 1024)
                 .spawn(move || {
                     let mut last_seq = crate::capture::clipboard::change_count();
+                    let mut last_change = Instant::now();
                     let (lock, cv) = &*stop_bg;
                     let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
                     while !*stopped {
+                        let wait = super::macos_poll_interval_for_idle(last_change.elapsed());
                         let (guard, _) = cv
-                            .wait_timeout(stopped, Duration::from_millis(350))
+                            .wait_timeout(stopped, wait)
                             .unwrap_or_else(|e| e.into_inner());
                         stopped = guard;
                         if *stopped {
@@ -650,6 +665,7 @@ mod platform {
                         let seq = crate::capture::clipboard::change_count();
                         if seq != last_seq {
                             last_seq = seq;
+                            last_change = Instant::now();
                             if !is_internal_clipboard_change(seq) {
                                 drop(stopped);
                                 on_change();
@@ -768,5 +784,30 @@ mod tests {
         let mut bad = dib32.clone();
         bad[4..8].copy_from_slice(&(10_000i32).to_le_bytes());
         assert!(decode_cf_dib_to_rgba(&bad).is_none());
+    }
+
+    #[test]
+    fn macos_poll_interval_backs_off_when_idle() {
+        use std::time::Duration;
+        assert_eq!(
+            macos_poll_interval_for_idle(Duration::from_secs(0)),
+            Duration::from_millis(400)
+        );
+        assert_eq!(
+            macos_poll_interval_for_idle(Duration::from_secs(29)),
+            Duration::from_millis(400)
+        );
+        assert_eq!(
+            macos_poll_interval_for_idle(Duration::from_secs(30)),
+            Duration::from_millis(750)
+        );
+        assert_eq!(
+            macos_poll_interval_for_idle(Duration::from_secs(119)),
+            Duration::from_millis(750)
+        );
+        assert_eq!(
+            macos_poll_interval_for_idle(Duration::from_secs(120)),
+            Duration::from_millis(1_200)
+        );
     }
 }

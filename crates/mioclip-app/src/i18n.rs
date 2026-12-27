@@ -10,7 +10,10 @@ pub fn language() -> u8 {
 }
 
 pub fn set_language(lang: u8) {
-    global::<AppLanguage>().set(AppLanguage(lang));
+    let sig = global::<AppLanguage>();
+    if sig.get_untracked().0 != lang {
+        sig.set(AppLanguage(lang));
+    }
 }
 
 pub fn english() -> bool {

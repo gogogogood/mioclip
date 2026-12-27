@@ -1174,6 +1174,7 @@ impl AppBackend for LiveBackend {
     }
 
     fn trim_memory(&self) {
+        event_bus::collect_garbage();
         mioclip_core::win::trim_working_set();
     }
 
@@ -2419,17 +2420,19 @@ static TOOLS_TRIGGER_MONITOR: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
 
 #[cfg_attr(test, allow(dead_code))]
-pub(super) fn sync_tools_extra_trigger(mode: mioclip_runtime::settings::ToolsExtraTrigger) {
+pub(super) fn sync_tools_extra_trigger(
+    mode: mioclip_runtime::settings::ToolsExtraTrigger,
+    has_enabled_commands: bool,
+) {
     #[cfg(not(test))]
     {
         let mut guard = TOOLS_TRIGGER_MONITOR
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         match mode {
-            mioclip_runtime::settings::ToolsExtraTrigger::Off => {
-                *guard = None;
-            }
-            mioclip_runtime::settings::ToolsExtraTrigger::MiddleButtonHold => {
+            mioclip_runtime::settings::ToolsExtraTrigger::MiddleButtonHold
+                if has_enabled_commands =>
+            {
                 if guard.is_none() {
                     match mioclip_core::tools_trigger::ToolsTriggerMonitor::start(|| {
                         let _ = trigger_tools_bar_with_source(
@@ -2443,10 +2446,13 @@ pub(super) fn sync_tools_extra_trigger(mode: mioclip_runtime::settings::ToolsExt
                     }
                 }
             }
+            _ => {
+                *guard = None;
+            }
         }
     }
     #[cfg(test)]
-    let _ = mode;
+    let _ = (mode, has_enabled_commands);
 }
 
 pub(super) fn trigger_tools_bar_with_source(
@@ -2539,7 +2545,10 @@ fn ensure_host_bridge_and_events() {
                 (m.entries.clone(), m.prefs.clone())
             };
             event_bus::sync_extensions(&entries, &prefs);
-            sync_tools_extra_trigger(prefs.tools_extra_trigger);
+            sync_tools_extra_trigger(
+                prefs.tools_extra_trigger,
+                tools_layout::has_enabled_tools_commands(&entries, &prefs),
+            );
         }
     });
 }

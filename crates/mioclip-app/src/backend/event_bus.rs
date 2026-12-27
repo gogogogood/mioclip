@@ -231,8 +231,19 @@ fn update_producers(active: &HashSet<String>, by_event: &HashMap<String, Vec<Eve
     }
 }
 
-static EVENT_HOST: LazyLock<ExtensionEventHost> =
-    LazyLock::new(|| ExtensionEventHost::spawn(Box::new(update_producers)));
+static EVENT_HOST_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static EVENT_HOST: LazyLock<ExtensionEventHost> = LazyLock::new(|| {
+    EVENT_HOST_STARTED.store(true, std::sync::atomic::Ordering::Release);
+    ExtensionEventHost::spawn(Box::new(update_producers))
+});
+
+/// Requests garbage collection on already-started stateful event VMs without spawning the host.
+pub fn collect_garbage() {
+    if EVENT_HOST_STARTED.load(std::sync::atomic::Ordering::Acquire) {
+        EVENT_HOST.collect_garbage();
+    }
+}
 
 /// Synchronizes subscribed stateful event extensions and starts/stops OS producers on demand.
 pub fn sync_extensions(entries: &[ExtensionEntry], prefs: &Settings) {

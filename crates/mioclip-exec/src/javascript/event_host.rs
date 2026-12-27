@@ -31,6 +31,7 @@ const ON_START_TIMEOUT_MS: u64 = 2_000;
 const ON_EVENT_TIMEOUT_MS: u64 = 3_000;
 const ON_STOP_TIMEOUT_MS: u64 = 500;
 const EVENT_CHANNEL_CAP: usize = 64;
+const GC_EVERY_N_EVENTS: u32 = 16;
 
 /// Maps sensitive event names to their required `Config.json` entitlement.
 pub fn event_requires_entitlement(event_type: &str) -> Option<&'static str> {
@@ -83,6 +84,7 @@ type SubscriptionCallback =
 enum HostCommand {
     SyncExtensions(Vec<EventExtSpec>),
     Dispatch(ExtensionEvent),
+    Gc,
     Flush(mpsc::SyncSender<()>),
     Shutdown,
 }
@@ -96,9 +98,13 @@ struct LiveEventVm {
     fingerprint: String,
     log_scope: String,
     started: bool,
+    events_since_gc: u32,
 }
 
 impl LiveEventVm {
+    fn run_gc(&self) {
+        self.runtime.run_gc();
+    }
     fn set_deadline(&self, timeout_ms: u64) {
         let now = self.created_at.elapsed().as_millis() as u64;
         self.deadline_ms
@@ -152,6 +158,7 @@ impl LiveEventVm {
             fingerprint: spec.fingerprint.clone(),
             log_scope,
             started: false,
+            events_since_gc: 0,
         };
 
         vm.set_deadline(ON_START_TIMEOUT_MS);
@@ -485,7 +492,15 @@ impl ExtensionEventHost {
                                 }
                                 let failed = if let Some(vm) = vms.get_mut(&ext_id) {
                                     match vm.dispatch(spec, &ev) {
-                                        Ok(()) => None,
+                                        Ok(()) => {
+                                            vm.events_since_gc =
+                                                vm.events_since_gc.saturating_add(1);
+                                            if vm.events_since_gc >= GC_EVERY_N_EVENTS {
+                                                vm.events_since_gc = 0;
+                                                vm.run_gc();
+                                            }
+                                            None
+                                        }
                                         Err(e) => Some(e.to_string()),
                                     }
                                 } else {
@@ -504,6 +519,12 @@ impl ExtensionEventHost {
                                     );
                                     vms.remove(&ext_id);
                                 }
+                            }
+                        }
+                        HostCommand::Gc => {
+                            for vm in vms.values_mut() {
+                                vm.events_since_gc = 0;
+                                vm.run_gc();
                             }
                         }
                         HostCommand::Flush(ack) => {
@@ -550,6 +571,12 @@ impl ExtensionEventHost {
     pub fn dispatch_event(&self, event: ExtensionEvent) {
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.try_send(event_to_cmd(event));
+        }
+    }
+
+    pub fn collect_garbage(&self) {
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = tx.try_send(HostCommand::Gc);
         }
     }
 
@@ -691,6 +718,8 @@ module.exports = {
             target_extension_id: None,
         });
         host.flush();
+        host.collect_garbage();
+        host.flush();
         assert_eq!(
             *sub_log.lock().unwrap(),
             vec!["clipboard.change".to_string()]
@@ -706,6 +735,21 @@ module.exports = {
         assert_eq!(
             crate::storage::get(&storage_dir, "com.test.ev", "lastText").unwrap(),
             serde_json::json!("second")
+        );
+
+        host.dispatch_event(ExtensionEvent {
+            event_type: "clipboard.change".into(),
+            payload: serde_json::json!({ "text": "third" }),
+            target_extension_id: None,
+        });
+        host.flush();
+        assert_eq!(
+            crate::storage::get(&storage_dir, "com.test.ev", "count").unwrap(),
+            serde_json::json!(3)
+        );
+        assert_eq!(
+            crate::storage::get(&storage_dir, "com.test.ev", "lastText").unwrap(),
+            serde_json::json!("third")
         );
 
         host.shutdown();
