@@ -170,8 +170,7 @@ pub(crate) fn render_control_node(
                 })
                 .active(|s| s.opacity(0.80));
             if let Some(icn) = ic_name.clone() {
-                let ic_col = icon_color.clone();
-                btn = btn.child(dynamic(move || render_icon_or_svg(&icn, 14.0, ic_col())));
+                btn = btn.child(render_icon_or_svg(&icn, 14.0, icon_color.clone()));
             }
             if label.is_some() {
                 btn = btn.child(

@@ -465,7 +465,6 @@ fn selection_bar_overlay_inner(
     let loading_label = signal(None::<SharedString>);
     let pending_token = stored(0_u64);
     let hover_open_token = stored(0_u64);
-    let prev_open_path = stored(Vec::<usize>::new());
 
     let clear_pending = move || {
         let _ = pending_token.try_with(|t| *t += 1);
@@ -572,7 +571,6 @@ fn selection_bar_overlay_inner(
 
     let play_exit = move |req: ExitRequest| {
         clear_pending();
-        let _ = prev_open_path.try_with(|p| p.clear());
         let _ = open_path.try_set(Vec::new());
         let _ = hover_open_token.try_with(|t| *t += 1);
         let Some(already) = exiting.try_with(|e| *e) else {
@@ -869,13 +867,11 @@ fn selection_bar_overlay_inner(
                         .unwrap_or_default()
                         .delay_ms();
                     let _ = crate::i18n::language();
-                    let _ = prev_open_path.try_with(|p| p.clear());
                     let cf_inner = cf.clone();
                     let cb_inner = cb.clone();
                     let cn_inner = on_cn.clone();
                     let owner_h = overlay_owner;
-                    let current_for_pos = current.clone();
-                    let current_for_drop = current.clone();
+                    let current_for_layout = current.clone();
                     untracked(move || {
                         let mut pill = view()
                             .flex_row()
@@ -987,78 +983,86 @@ fn selection_bar_overlay_inner(
                             ));
                         }
 
-                        let pos_x_state = current_for_pos.clone();
-                        let pos_y_state = current_for_pos;
+                        let layout_memo = computed(move || {
+                            let p = open_path.get();
+                            Rc::new(compute_overlay_layout_scaled(
+                                &current_for_layout,
+                                &p,
+                                cur_bar_size,
+                                cur_scale,
+                            ))
+                        });
                         let pill_holder = view()
                             .absolute()
                             .style_with(move |s| {
-                                let p = open_path.get();
-                                let lo = compute_overlay_layout_scaled(
-                                    &pos_x_state,
-                                    &p,
-                                    cur_bar_size,
-                                    cur_scale,
-                                );
-                                let _ = &pos_y_state;
-                                s.left(px(lo.pill_x)).top(px(lo.pill_y))
+                                layout_memo.with(|lo| s.left(px(lo.pill_x)).top(px(lo.pill_y)))
                             })
                             .child(pill);
 
-                        let cb_drop = cb_inner.clone();
-                        let dropdowns_layer = dynamic(move || {
-                            let cur_path = open_path.get();
-                            let prev_path = prev_open_path
-                                .try_with(|p| {
-                                    let old = p.clone();
-                                    *p = cur_path.clone();
-                                    old
-                                })
-                                .unwrap_or_default();
-                            let unchanged_prefix = prev_path
-                                .iter()
-                                .zip(cur_path.iter())
-                                .take_while(|(a, b)| a == b)
-                                .count();
-                            let layout = compute_overlay_layout_scaled(
-                                &current_for_drop,
-                                &cur_path,
-                                cur_bar_size,
-                                cur_scale,
-                            );
-                            let mut layer = view()
-                                .absolute()
-                                .inset(px(0.0))
-                                .pointer_events(PointerEvents::BoxNone);
-                            for panel in layout.panels {
-                                let (bx, by, bw, bh) = panel.bridge;
-                                let px_rel = panel.x - layout.win_x;
-                                let py_rel = panel.y - layout.win_y;
-                                let should_animate = panel.level >= unchanged_prefix;
-                                layer = layer
-                                    .child(
-                                        view()
-                                            .absolute()
-                                            .left(px(bx - layout.win_x))
-                                            .top(px(by - layout.win_y))
-                                            .w(px(bw))
-                                            .h(px(bh))
-                                            .bg(rgb(0x000000).opacity(0.001)),
-                                    )
-                                    .child(
-                                        view().absolute().left(px(px_rel)).top(px(py_rel)).child(
-                                            dropdown_menu_panel(
-                                                panel,
-                                                metrics,
-                                                open_path,
-                                                tip_delay_ms,
-                                                cb_drop.clone(),
-                                                should_animate,
-                                            ),
-                                        ),
-                                    );
-                            }
-                            layer.into_element()
+                        let panel_keys = computed(move || {
+                            let p = open_path.get();
+                            let count = layout_memo.with(|lo| lo.panels.len());
+                            (0..count)
+                                .filter_map(|lvl| p.get(..=lvl).map(|prefix| prefix.to_vec()))
+                                .collect::<Vec<Vec<usize>>>()
                         });
+                        let cb_drop = cb_inner.clone();
+                        let dropdowns_layer = view()
+                            .absolute()
+                            .inset(px(0.0))
+                            .pointer_events(PointerEvents::BoxNone)
+                            .child(each(
+                                panel_keys,
+                                |k| k.clone(),
+                                move |key_sig, _idx_sig| {
+                                    let key = key_sig.get_untracked();
+                                    let level = key.len().saturating_sub(1);
+                                    let Some(initial_panel) = untracked(|| {
+                                        layout_memo.with(|lo| lo.panels.get(level).cloned())
+                                    }) else {
+                                        return view();
+                                    };
+                                    let bridge = view()
+                                        .absolute()
+                                        .bg(rgb(0x000000).opacity(0.001))
+                                        .style_with(move |s| {
+                                            layout_memo.with(|lo| {
+                                                let Some(p) = lo.panels.get(level) else {
+                                                    return s;
+                                                };
+                                                let (bx, by, bw, bh) = p.bridge;
+                                                s.left(px(bx - lo.win_x))
+                                                    .top(px(by - lo.win_y))
+                                                    .w(px(bw))
+                                                    .h(px(bh))
+                                            })
+                                        });
+                                    let panel_holder = view()
+                                        .absolute()
+                                        .style_with(move |s| {
+                                            layout_memo.with(|lo| {
+                                                let Some(p) = lo.panels.get(level) else {
+                                                    return s;
+                                                };
+                                                s.left(px(p.x - lo.win_x)).top(px(p.y - lo.win_y))
+                                            })
+                                        })
+                                        .child(dropdown_menu_panel(
+                                            initial_panel,
+                                            metrics,
+                                            open_path,
+                                            tip_delay_ms,
+                                            cb_drop.clone(),
+                                            true,
+                                        ));
+                                    view()
+                                        .absolute()
+                                        .inset(px(0.0))
+                                        .pointer_events(PointerEvents::BoxNone)
+                                        .child(bridge)
+                                        .child(panel_holder)
+                                },
+                            ));
 
                         view()
                             .flex_1()

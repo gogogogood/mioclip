@@ -939,9 +939,12 @@ pub fn render_resolved_icon(
                 .into_element();
         }
         crate::backend::app_icon::prefetch_app_icon(&app_path);
-        return dynamic(move || {
+        let resolved_uri = computed(move || {
             let _ = crate::backend::app_icon::app_icon_cache_revision();
-            if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
+            crate::backend::app_icon::get_cached_app_icon(&app_path)
+        });
+        return dynamic(move || {
+            if let Some(uri) = resolved_uri.get() {
                 image(ImageSrc::from(SharedString::from(uri)))
                     .w(px(size))
                     .h(px(size))
@@ -962,10 +965,13 @@ pub fn render_resolved_icon(
         }
         crate::backend::iconify::prefetch_iconify_icon(&prefix, &name);
         let fallback_ic = resolve_icon_name(inner_opt).unwrap_or(fallback);
-        return dynamic(move || {
+        let resolved_svg = computed(move || {
             let _ = crate::backend::iconify::icon_cache_revision();
+            crate::backend::iconify::get_cached_svg(&prefix, &name)
+        });
+        return dynamic(move || {
             let value = col.clone();
-            if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
+            if let Some(svg_raw) = resolved_svg.get() {
                 svg_icon(svg_raw, size, move || value.get()).into_element()
             } else {
                 icon(fallback_ic, size, stroke_width, move || value.get()).into_element()

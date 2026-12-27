@@ -250,7 +250,11 @@ pub(crate) fn wrap_rect(el: View, rect: Option<UiRect>) -> View {
     positioned
 }
 
-pub(crate) fn render_icon_or_svg(raw_name: &str, size_px: f32, color: AdaptiveColor) -> AnyElement {
+pub(crate) fn render_icon_or_svg(
+    raw_name: &str,
+    size_px: f32,
+    color: impl IntoReactive<AdaptiveColor>,
+) -> AnyElement {
     render_resolved_icon(
         Some(raw_name),
         size_px,
