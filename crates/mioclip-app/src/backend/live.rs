@@ -2458,10 +2458,12 @@ static TOOLS_TRIGGER_MONITOR: std::sync::LazyLock<
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn sync_tools_extra_trigger(
     mode: mioclip_runtime::settings::ToolsExtraTrigger,
+    sensitivity: mioclip_runtime::settings::ToolsMiddleHoldSensitivity,
     has_enabled_commands: bool,
 ) {
     #[cfg(not(test))]
     {
+        mioclip_core::tools_trigger::set_middle_hold_drift_dip(sensitivity.drift_dip());
         let mut guard = TOOLS_TRIGGER_MONITOR
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -2492,7 +2494,7 @@ pub(super) fn sync_tools_extra_trigger(
         }
     }
     #[cfg(test)]
-    let _ = (mode, has_enabled_commands);
+    let _ = (mode, sensitivity, has_enabled_commands);
 }
 
 pub(super) fn trigger_tools_bar_with_source(
@@ -2596,6 +2598,7 @@ fn ensure_host_bridge_and_events() {
             event_bus::sync_extensions(&entries, &prefs);
             sync_tools_extra_trigger(
                 prefs.tools_extra_trigger,
+                prefs.tools_middle_hold_sensitivity,
                 tools_layout::has_enabled_tools_commands(&entries, &prefs),
             );
         }

@@ -389,6 +389,9 @@ where
             let t_gs_open = gs_tools_hk;
             let t_extra_gs = gs_tools_extra.clone();
             let t_extra_ch = ch_tools_extra.clone();
+            let t_sens_vis = gs_tools_extra.clone();
+            let t_sens_gs = gs_tools_extra;
+            let t_sens_ch = ch_tools_extra;
             let t_clr = tools_shortcut.clone();
             let t_open = tools_shortcut.clone();
             let t_dlg = tools_shortcut.clone();
@@ -402,7 +405,6 @@ where
             let cb_dlg = clipboard_shortcut.clone();
             let cb_err_vis = clipboard_shortcut.clone();
             let cb_err_txt = clipboard_shortcut;
-            let login_owner = owner;
 
             let open_cb_recorder = {
                 let gs_open = cb_gs_open;
@@ -442,9 +444,9 @@ where
             let open_recorder_sw = open_recorder.clone();
 
             apple_card_spaced(
-                move || t_owned("系统与快捷键"),
+                move || t_owned("快捷键与触发"),
                 None::<SharedString>,
-                Some(IconName::Settings),
+                Some(IconName::Zap),
                 None,
                 None,
                 Some(4.0),
@@ -795,6 +797,127 @@ where
                             })),
                     )
                     .child(when(
+                        move || t_sens_vis().tools_extra_trigger == 1,
+                        move || {
+                            let gs_row = t_sens_gs.clone();
+                            let ch_row = t_sens_ch.clone();
+                            view()
+                                .flex_row()
+                                .min_h(px(46.0))
+                                .items_center()
+                                .gap_3()
+                                .px(px(14.0))
+                                .py(px(8.0))
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .gap(px(2.0))
+                                        .child(
+                                            text(|| t_owned("中键长按灵敏度"))
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(move || theme().foreground),
+                                        )
+                                        .child(
+                                            text(|| t_owned("调整长按中键时允许的轻微移动范围"))
+                                                .text_size(px(11.5))
+                                                .text_color(text_muted),
+                                        ),
+                                )
+                                .child(dynamic(move || {
+                                    let _ = crate::i18n::language();
+                                    let gs_val = gs_row.clone();
+                                    let ch_val = ch_row.clone();
+                                    untracked(move || {
+                                        let items = vec![
+                                            SelectItem::new("0", t_owned("严格")),
+                                            SelectItem::new("1", t_owned("标准")),
+                                            SelectItem::new("2", t_owned("宽松")),
+                                        ];
+                                        view()
+                                            .test_id("tools-middle-hold-sensitivity-select")
+                                            .child(apple_select(
+                                                items,
+                                                move || {
+                                                    SharedString::from(
+                                                        gs_val()
+                                                            .tools_middle_hold_sensitivity
+                                                            .to_string(),
+                                                    )
+                                                },
+                                                t_owned("中键长按灵敏度"),
+                                                false,
+                                                Some(168.0),
+                                                move |next| {
+                                                    ch_val(
+                                                        "toolsMiddleHoldSensitivity",
+                                                        next,
+                                                        true,
+                                                    );
+                                                },
+                                            ))
+                                    })
+                                }))
+                        },
+                    ))
+                    .child(when(
+                        move || {
+                            hk_err_vis.error.get().is_some()
+                                || t_err_vis.error.get().is_some()
+                                || cb_err_vis.error.get().is_some()
+                        },
+                        move || {
+                            let h = hk_err_txt.clone();
+                            let th = t_err_txt.clone();
+                            let cbh = cb_err_txt.clone();
+                            text(move || {
+                                SharedString::from(
+                                    h.error
+                                        .get()
+                                        .or_else(|| th.error.get())
+                                        .or_else(|| cbh.error.get())
+                                        .unwrap_or_default(),
+                                )
+                            })
+                            .px(px(14.0))
+                            .text_size(px(12.0))
+                            .text_color(move || theme().destructive)
+                        },
+                    ))
+                    .child(shortcut_recorder_dialog(
+                        recorder_open,
+                        recorder_draft,
+                        recorder_hint,
+                        hk_dlg,
+                    ))
+                    .child(shortcut_recorder_dialog(
+                        tools_recorder_open,
+                        tools_recorder_draft,
+                        tools_recorder_hint,
+                        t_dlg,
+                    ))
+                    .child(shortcut_recorder_dialog(
+                        cb_recorder_open,
+                        cb_recorder_draft,
+                        cb_recorder_hint,
+                        cb_dlg,
+                    )),
+            )
+        })
+        // 3. Startup & System card
+        .child({
+            let login_owner = owner;
+            apple_card_spaced(
+                move || t_owned("启动与系统"),
+                None::<SharedString>,
+                Some(IconName::Settings),
+                None,
+                None,
+                Some(4.0),
+                view()
+                    .gap(px(2.0))
+                    .child(when(
                         move || login_available.get(),
                         move || {
                             setting_row(
@@ -844,51 +967,17 @@ where
                         move |next| ch_ext_upd("checkExtUpdatesOnStartup", "", next),
                     ))
                     .child(when(
+                        move || login_err.get().is_some(),
                         move || {
-                            hk_err_vis.error.get().is_some()
-                                || t_err_vis.error.get().is_some()
-                                || cb_err_vis.error.get().is_some()
-                                || login_err.get().is_some()
+                            text(move || SharedString::from(login_err.get().unwrap_or_default()))
+                                .px(px(14.0))
+                                .text_size(px(12.0))
+                                .text_color(move || theme().destructive)
                         },
-                        move || {
-                            let h = hk_err_txt.clone();
-                            let th = t_err_txt.clone();
-                            let cbh = cb_err_txt.clone();
-                            text(move || {
-                                SharedString::from(
-                                    h.error
-                                        .get()
-                                        .or_else(|| th.error.get())
-                                        .or_else(|| cbh.error.get())
-                                        .or_else(|| login_err.get())
-                                        .unwrap_or_default(),
-                                )
-                            })
-                            .text_size(px(12.0))
-                            .text_color(move || theme().destructive)
-                        },
-                    ))
-                    .child(shortcut_recorder_dialog(
-                        recorder_open,
-                        recorder_draft,
-                        recorder_hint,
-                        hk_dlg,
-                    ))
-                    .child(shortcut_recorder_dialog(
-                        tools_recorder_open,
-                        tools_recorder_draft,
-                        tools_recorder_hint,
-                        t_dlg,
-                    ))
-                    .child(shortcut_recorder_dialog(
-                        cb_recorder_open,
-                        cb_recorder_draft,
-                        cb_recorder_hint,
-                        cb_dlg,
                     )),
             )
         })
-        // 3. Diagnostic Log card
+        // 4. Diagnostic Log card
         .child(
             style_card_surface(view()).child(
                 view()

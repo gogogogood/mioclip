@@ -156,6 +156,8 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "全局快捷键" => "Global shortcut",
         "登录时启动" => "Launch at login",
         "系统与快捷键" => "System and shortcuts",
+        "快捷键与触发" => "Shortcuts & triggers",
+        "启动与系统" => "Startup & system",
         "应用" => "Apply",
         "保存失败" => "Could not save settings",
         "快捷键已被占用或格式无效" => "Shortcut unavailable or invalid",
@@ -204,6 +206,12 @@ fn translate_en(key: &str) -> Option<&'static str> {
             "Trigger tools bar with mouse (auto-paused in games & fullscreen)"
         }
         "长按鼠标中键" => "Hold middle mouse button",
+        "中键长按灵敏度" => "Middle-hold sensitivity",
+        "调整长按中键时允许的轻微移动范围" => {
+            "Allowed slight pointer movement while holding the middle button"
+        }
+        "严格" => "Strict",
+        "宽松" => "Relaxed",
         "工具条规则" => "Tools Bar",
         "屏蔽额外触发" => "Block extra trigger",
         "屏蔽快捷键" => "Block shortcut",

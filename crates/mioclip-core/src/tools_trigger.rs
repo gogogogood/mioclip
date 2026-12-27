@@ -7,60 +7,148 @@
 //! - macOS: passive `CGEventTap` (`ListenOnly`) watching middle-button (`button == 2`)
 //!   hold events with `AXFullScreen` suppression.
 
-pub const MIDDLE_HOLD_MS: u32 = 300;
-pub const MIDDLE_HOLD_MAX_DRIFT_PX: i32 = 10;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
-#[derive(Debug, Default, Clone, Copy)]
+pub const MIDDLE_HOLD_MS: u32 = 300;
+/// Logical drift tolerance (DIP / macOS pt) while holding the middle button.
+/// Scaled by monitor DPI on Windows so 100% / 150% / 200% screens and macOS Retina
+/// share the same physical tremor tolerance.
+pub const MIDDLE_HOLD_MAX_DRIFT_DIP: i32 = 10;
+/// Legacy alias kept for compatibility.
+pub const MIDDLE_HOLD_MAX_DRIFT_PX: i32 = MIDDLE_HOLD_MAX_DRIFT_DIP;
+
+static MIDDLE_HOLD_DRIFT_DIP: AtomicI32 = AtomicI32::new(MIDDLE_HOLD_MAX_DRIFT_DIP);
+
+/// Updates the logical drift radius (DIP / pt) used by subsequent middle-button holds.
+pub fn set_middle_hold_drift_dip(dip: i32) {
+    MIDDLE_HOLD_DRIFT_DIP.store(dip.clamp(1, 64), Ordering::Release);
+}
+
+/// Returns the active logical drift radius (DIP / pt).
+pub fn middle_hold_drift_dip() -> i32 {
+    MIDDLE_HOLD_DRIFT_DIP.load(Ordering::Acquire).clamp(1, 64)
+}
+/// Grace window after middle-button down to tolerate up to 1 incidental scroll tick
+/// caused by depressing a loose or free-spin scroll wheel.
+pub const MIDDLE_HOLD_WHEEL_GRACE_MS: u64 = 80;
+const MIDDLE_HOLD_WHEEL_GRACE_TICKS: u8 = 1;
+
+/// Converts a logical DIP drift radius into physical pixels for a given monitor scale.
+#[allow(dead_code)]
+pub(crate) fn scaled_drift_radius_px(base_dip: i32, scale: f64) -> i32 {
+    let clamped = if scale.is_finite() && scale > 0.5 {
+        scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    ((base_dip.max(1) as f64) * clamped).round().max(1.0) as i32
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct MiddleHoldTracker {
     active: bool,
     start_x: i32,
     start_y: i32,
+    max_drift_px: i32,
+    down_at: Option<Instant>,
+    grace_wheel_ticks: u8,
+}
+
+impl Default for MiddleHoldTracker {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MiddleHoldTracker {
+    pub(crate) const fn new() -> Self {
+        Self {
+            active: false,
+            start_x: 0,
+            start_y: 0,
+            max_drift_px: MIDDLE_HOLD_MAX_DRIFT_DIP,
+            down_at: None,
+            grace_wheel_ticks: 0,
+        }
+    }
+
     #[allow(dead_code)]
     pub(crate) fn is_active(&self) -> bool {
         self.active
     }
 
     #[allow(dead_code)]
-    pub(crate) fn on_down(&mut self, x: i32, y: i32) {
+    fn within_radius(&self, x: i32, y: i32) -> bool {
+        let dx = (x as i64) - (self.start_x as i64);
+        let dy = (y as i64) - (self.start_y as i64);
+        let r = self.max_drift_px.max(1) as i64;
+        dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) <= r.saturating_mul(r)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn on_down_at(&mut self, x: i32, y: i32, max_drift_px: i32, now: Instant) {
         self.active = true;
         self.start_x = x;
         self.start_y = y;
+        self.max_drift_px = max_drift_px.max(1);
+        self.down_at = Some(now);
+        self.grace_wheel_ticks = 0;
     }
 
-    /// Returns `true` when pointer drift exceeded [`MIDDLE_HOLD_MAX_DRIFT_PX`] and hold was cancelled.
+    #[allow(dead_code)]
+    pub(crate) fn on_down(&mut self, x: i32, y: i32) {
+        self.on_down_at(x, y, MIDDLE_HOLD_MAX_DRIFT_DIP, Instant::now());
+    }
+
+    /// Returns `true` when pointer drift exceeded the circular radius and hold was cancelled.
     #[allow(dead_code)]
     pub(crate) fn on_move(&mut self, x: i32, y: i32) -> bool {
         if !self.active {
             return false;
         }
-        let dx = x.saturating_sub(self.start_x).abs();
-        let dy = y.saturating_sub(self.start_y).abs();
-        if dx > MIDDLE_HOLD_MAX_DRIFT_PX || dy > MIDDLE_HOLD_MAX_DRIFT_PX {
-            self.active = false;
+        if !self.within_radius(x, y) {
+            self.on_cancel();
             true
         } else {
             false
         }
     }
 
+    /// Tolerates up to [`MIDDLE_HOLD_WHEEL_GRACE_TICKS`] incidental scroll event within
+    /// [`MIDDLE_HOLD_WHEEL_GRACE_MS`] of middle-button down; returns `true` when cancelled.
+    #[allow(dead_code)]
+    pub(crate) fn on_wheel_at(&mut self, now: Instant) -> bool {
+        if !self.active {
+            return false;
+        }
+        let in_grace = self.down_at.is_some_and(|t| {
+            now.saturating_duration_since(t) <= Duration::from_millis(MIDDLE_HOLD_WHEEL_GRACE_MS)
+        });
+        if in_grace && self.grace_wheel_ticks < MIDDLE_HOLD_WHEEL_GRACE_TICKS {
+            self.grace_wheel_ticks += 1;
+            return false;
+        }
+        self.on_cancel();
+        true
+    }
+
     #[allow(dead_code)]
     pub(crate) fn on_cancel(&mut self) {
         self.active = false;
+        self.down_at = None;
+        self.grace_wheel_ticks = 0;
     }
 
-    /// Returns `true` if hold remained active and within drift tolerance, then resets state.
+    /// Returns `true` if hold remained active and within circular drift tolerance, then resets state.
     #[allow(dead_code)]
     pub(crate) fn on_timer(&mut self, cur_x: i32, cur_y: i32) -> bool {
         if !self.active {
             return false;
         }
-        self.active = false;
-        let dx = cur_x.saturating_sub(self.start_x).abs();
-        let dy = cur_y.saturating_sub(self.start_y).abs();
-        dx <= MIDDLE_HOLD_MAX_DRIFT_PX && dy <= MIDDLE_HOLD_MAX_DRIFT_PX
+        let ok = self.within_radius(cur_x, cur_y);
+        self.on_cancel();
+        ok
     }
 }
 
@@ -71,12 +159,14 @@ mod platform {
     use std::mem::size_of;
     use std::sync::{OnceLock, mpsc};
     use std::thread::JoinHandle;
+    use std::time::Instant;
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Input::{
         GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
         RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEMOUSE, RegisterRawInputDevices,
@@ -98,7 +188,7 @@ mod platform {
     };
     use windows::core::w;
 
-    use super::{MIDDLE_HOLD_MS, MiddleHoldTracker};
+    use super::{MIDDLE_HOLD_MS, MiddleHoldTracker, middle_hold_drift_dip, scaled_drift_radius_px};
 
     const HOLD_TIMER_ID: usize = 0x4D49_4F54;
     const CLIP_MARGIN_PX: i32 = 16;
@@ -107,6 +197,22 @@ mod platform {
 
     thread_local! {
         static TRACKER: RefCell<MiddleHoldTracker> = RefCell::new(MiddleHoldTracker::default());
+    }
+
+    fn monitor_scale_at(pt: POINT) -> f64 {
+        unsafe {
+            let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            if !mon.is_invalid() {
+                let mut dpi_x = 0_u32;
+                let mut dpi_y = 0_u32;
+                if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+                    && dpi_x > 0
+                {
+                    return dpi_x.max(96) as f64 / 96.0;
+                }
+            }
+        }
+        1.0
     }
 
     /// 4-layer gaming and fullscreen suppression check:
@@ -228,28 +334,50 @@ mod platform {
                         let mouse = unsafe { &raw.data.mouse };
                         let flags = unsafe { mouse.Anonymous.Anonymous.usButtonFlags } as u32;
                         let middle_down = (flags & RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0;
-                        let cancel_flags = RI_MOUSE_MIDDLE_BUTTON_UP
+                        let hard_cancel_flags = RI_MOUSE_MIDDLE_BUTTON_UP
                             | RI_MOUSE_LEFT_BUTTON_DOWN
                             | RI_MOUSE_RIGHT_BUTTON_DOWN
                             | RI_MOUSE_BUTTON_4_DOWN
-                            | RI_MOUSE_BUTTON_5_DOWN
-                            | RI_MOUSE_WHEEL
-                            | RI_MOUSE_HWHEEL;
-                        let has_cancel = (flags & cancel_flags) != 0;
+                            | RI_MOUSE_BUTTON_5_DOWN;
+                        let wheel_flags = RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL;
+                        let has_hard_cancel = (flags & hard_cancel_flags) != 0;
+                        let has_wheel = (flags & wheel_flags) != 0;
                         let active = TRACKER.with(|t| t.borrow().is_active());
 
                         if !active && !middle_down {
                             return LRESULT(0);
                         }
-                        if has_cancel {
+                        if has_hard_cancel {
                             cancel_hold(hwnd);
                             return LRESULT(0);
+                        }
+                        if has_wheel {
+                            if active {
+                                let cancelled =
+                                    TRACKER.with(|t| t.borrow_mut().on_wheel_at(Instant::now()));
+                                if cancelled {
+                                    unsafe {
+                                        let _ = KillTimer(Some(hwnd), HOLD_TIMER_ID);
+                                    }
+                                }
+                                return LRESULT(0);
+                            }
+                            if !middle_down {
+                                return LRESULT(0);
+                            }
                         }
                         if middle_down {
                             if !is_gaming_or_fullscreen() {
                                 let mut pt = POINT::default();
                                 let _ = unsafe { GetCursorPos(&mut pt) };
-                                TRACKER.with(|t| t.borrow_mut().on_down(pt.x, pt.y));
+                                let radius = scaled_drift_radius_px(
+                                    middle_hold_drift_dip(),
+                                    monitor_scale_at(pt),
+                                );
+                                TRACKER.with(|t| {
+                                    t.borrow_mut()
+                                        .on_down_at(pt.x, pt.y, radius, Instant::now())
+                                });
                                 unsafe {
                                     let _ =
                                         SetTimer(Some(hwnd), HOLD_TIMER_ID, MIDDLE_HOLD_MS, None);
@@ -476,7 +604,7 @@ mod platform {
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread::JoinHandle;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use crate::macos::ffi::{
         AXUIElementCreateApplication, CFMachPortCreateRunLoopSource, CFMachPortRef, CFRelease,
@@ -491,15 +619,11 @@ mod platform {
         ax_copy_attr, ax_copy_bool, kCFRunLoopCommonModes,
     };
 
-    use super::{MIDDLE_HOLD_MS, MiddleHoldTracker};
+    use super::{MIDDLE_HOLD_MS, MiddleHoldTracker, middle_hold_drift_dip};
 
     static TAP_PTR: AtomicUsize = AtomicUsize::new(0);
     static HOLD_GEN: AtomicU64 = AtomicU64::new(0);
-    static TRACKER: Mutex<MiddleHoldTracker> = Mutex::new(MiddleHoldTracker {
-        active: false,
-        start_x: 0,
-        start_y: 0,
-    });
+    static TRACKER: Mutex<MiddleHoldTracker> = Mutex::new(MiddleHoldTracker::new());
     type TriggerCb = Arc<Mutex<Box<dyn Fn() + Send + 'static>>>;
     type StopFlag = Arc<(Mutex<bool>, Condvar)>;
     static CALLBACK: Mutex<Option<TriggerCb>> = Mutex::new(None);
@@ -566,7 +690,7 @@ mod platform {
                         let y = pt.y.round() as i32;
                         let hold_gen = HOLD_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
                         if let Ok(mut t) = TRACKER.lock() {
-                            t.on_down(x, y);
+                            t.on_down_at(x, y, middle_hold_drift_dip(), Instant::now());
                         }
                         let stop = STOP_FLAG.lock().ok().and_then(|g| g.clone());
                         let cb = CALLBACK.lock().ok().and_then(|g| g.clone());
@@ -616,9 +740,17 @@ mod platform {
                 K_CG_EVENT_OTHER_MOUSE_UP
                 | K_CG_EVENT_LEFT_MOUSE_DOWN
                 | K_CG_EVENT_RIGHT_MOUSE_DOWN
-                | K_CG_EVENT_SCROLL_WHEEL
                 | K_CG_EVENT_KEY_DOWN => {
                     cancel_hold();
+                }
+                K_CG_EVENT_SCROLL_WHEEL => {
+                    let cancelled = TRACKER
+                        .lock()
+                        .ok()
+                        .is_some_and(|mut t| t.on_wheel_at(Instant::now()));
+                    if cancelled {
+                        HOLD_GEN.fetch_add(1, Ordering::AcqRel);
+                    }
                 }
                 K_CG_EVENT_OTHER_MOUSE_DRAGGED => {
                     let pt = unsafe { CGEventGetLocation(event) };
@@ -796,24 +928,62 @@ mod tests {
         let mut t = MiddleHoldTracker::default();
         assert!(!t.on_timer(0, 0));
 
-        // Still within 10px -> triggers once and resets.
-        t.on_down(100, 200);
-        assert!(!t.on_move(107, 208));
+        // Euclidean circular boundary at default 10 DIP:
+        // (6, 8) -> 36 + 64 = 100 <= 100 stays active; (10, 0) triggers once and resets.
+        let t0 = Instant::now();
+        t.on_down_at(100, 200, MIDDLE_HOLD_MAX_DRIFT_DIP, t0);
+        assert!(!t.on_move(106, 208));
         assert!(t.is_active());
-        assert!(t.on_timer(110, 190));
+        assert!(t.on_timer(110, 200));
         assert!(!t.is_active());
-        assert!(!t.on_timer(110, 190));
+        assert!(!t.on_timer(110, 200));
 
-        // Drifts > 10px -> cancelled immediately.
-        t.on_down(100, 200);
-        assert!(t.on_move(111, 200));
+        // Diagonal (8, 8) -> 64 + 64 = 128 > 100 cancels immediately despite dx <= 10 && dy <= 10.
+        t.on_down_at(100, 200, MIDDLE_HOLD_MAX_DRIFT_DIP, t0);
+        assert!(t.on_move(108, 208));
         assert!(!t.is_active());
         assert!(!t.on_timer(100, 200));
+
+        // DPI scaling helper matches physical feel across Windows 100%/150%/200% and invalid inputs.
+        assert_eq!(scaled_drift_radius_px(10, 1.0), 10);
+        assert_eq!(scaled_drift_radius_px(10, 1.5), 15);
+        assert_eq!(scaled_drift_radius_px(10, 2.0), 20);
+        assert_eq!(scaled_drift_radius_px(10, 0.0), 10);
+        assert_eq!(scaled_drift_radius_px(10, f64::NAN), 10);
+
+        // 200% Windows scaled radius (20px) tolerates 18px drift and cancels at 21px.
+        let r200 = scaled_drift_radius_px(MIDDLE_HOLD_MAX_DRIFT_DIP, 2.0);
+        t.on_down_at(100, 200, r200, t0);
+        assert!(!t.on_move(118, 200));
+        assert!(t.on_move(121, 200));
+        assert!(!t.is_active());
+
+        // Wheel grace window: 1st tick within 80ms is tolerated, 2nd tick cancels.
+        t.on_down_at(50, 50, MIDDLE_HOLD_MAX_DRIFT_DIP, t0);
+        assert!(!t.on_wheel_at(t0 + Duration::from_millis(30)));
+        assert!(t.is_active());
+        assert!(t.on_wheel_at(t0 + Duration::from_millis(50)));
+        assert!(!t.is_active());
+
+        // Wheel tick after 80ms cancels immediately on the first tick.
+        t.on_down_at(50, 50, MIDDLE_HOLD_MAX_DRIFT_DIP, t0);
+        assert!(t.on_wheel_at(t0 + Duration::from_millis(120)));
+        assert!(!t.is_active());
 
         // Explicit cancel -> timer does not fire.
         t.on_down(50, 50);
         t.on_cancel();
         assert!(!t.on_timer(50, 50));
+
+        // Runtime drift radius setter clamps safely.
+        set_middle_hold_drift_dip(0);
+        assert_eq!(middle_hold_drift_dip(), 1);
+        set_middle_hold_drift_dip(16);
+        assert_eq!(middle_hold_drift_dip(), 16);
+        set_middle_hold_drift_dip(999);
+        assert_eq!(middle_hold_drift_dip(), 64);
+        set_middle_hold_drift_dip(MIDDLE_HOLD_MAX_DRIFT_DIP);
+        assert_eq!(middle_hold_drift_dip(), MIDDLE_HOLD_MAX_DRIFT_DIP);
     }
 
     #[cfg(windows)]

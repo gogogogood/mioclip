@@ -126,6 +126,41 @@ impl ToolsExtraTrigger {
     }
 }
 
+/// Pointer drift tolerance preset for middle-button long-press trigger.
+/// Serialized as an integer in machine-local `local/locals.json` for forward extensibility:
+/// `0` = Strict (6 DIP), `1` = Standard (10 DIP, default), `2` = Relaxed (16 DIP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ToolsMiddleHoldSensitivity {
+    Strict = 0,
+    #[default]
+    Normal = 1,
+    Relaxed = 2,
+}
+
+impl ToolsMiddleHoldSensitivity {
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Strict),
+            1 => Some(Self::Normal),
+            2 => Some(Self::Relaxed),
+            _ => None,
+        }
+    }
+
+    pub const fn drift_dip(self) -> i32 {
+        match self {
+            Self::Strict => 6,
+            Self::Normal => 10,
+            Self::Relaxed => 16,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum ClickFeedback {
@@ -416,6 +451,10 @@ pub struct Settings {
     /// Machine-local extra mouse trigger mode for the Tools Bar (0 = Off, 1 = MiddleButtonHold).
     /// Stored strictly in `local/locals.json`.
     pub tools_extra_trigger: ToolsExtraTrigger,
+    /// Machine-local pointer drift sensitivity for middle-button long-press
+    /// (0 = Strict 6 DIP, 1 = Normal 10 DIP, 2 = Relaxed 16 DIP).
+    /// Stored strictly in `local/locals.json`.
+    pub tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity,
     /// Machine-local global hotkey that processes the current clipboard text directly.
     /// Non-empty means enabled; stored strictly in `local/locals.json`.
     pub clipboard_hotkey: String,
@@ -484,6 +523,7 @@ impl Default for Settings {
             disabled_commands: Vec::new(),
             tools_hotkey: String::new(),
             tools_extra_trigger: ToolsExtraTrigger::default(),
+            tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity::default(),
             clipboard_hotkey: String::new(),
             extension_app_filters: std::collections::HashMap::new(),
             store_sources: Vec::new(),
@@ -532,6 +572,7 @@ const KNOWN: &[&str] = &[
     "disabled commands",
     "tools hotkey",
     "tools extra trigger",
+    "tools middle hold sensitivity",
     "clipboard hotkey",
     "extension app filters",
     "store sources",
@@ -744,6 +785,24 @@ impl Settings {
             Some(other) => warnings.push(format!(
                 "\"tools extra trigger\" should be an integer, found {other}; using {}",
                 settings.tools_extra_trigger.as_u8()
+            )),
+        }
+        match map.get("tools middle hold sensitivity") {
+            None => {}
+            Some(Value::Number(n)) => match n
+                .as_u64()
+                .and_then(|v| u8::try_from(v).ok())
+                .and_then(ToolsMiddleHoldSensitivity::from_u8)
+            {
+                Some(level) => settings.tools_middle_hold_sensitivity = level,
+                None => warnings.push(format!(
+                    "\"tools middle hold sensitivity\" should be 0 (Strict), 1 (Normal) or 2 (Relaxed), found {n}; using {}",
+                    settings.tools_middle_hold_sensitivity.as_u8()
+                )),
+            },
+            Some(other) => warnings.push(format!(
+                "\"tools middle hold sensitivity\" should be an integer, found {other}; using {}",
+                settings.tools_middle_hold_sensitivity.as_u8()
             )),
         }
         if let Some(Value::Object(obj)) = map.get("command hotkeys") {
@@ -1353,6 +1412,7 @@ impl Settings {
             "extension position modes": self.extension_position_modes,
             "tools hotkey": self.tools_hotkey,
             "tools extra trigger": self.tools_extra_trigger.as_u8(),
+            "tools middle hold sensitivity": self.tools_middle_hold_sensitivity.as_u8(),
             "clipboard hotkey": self.clipboard_hotkey,
         }) {
             Value::Object(map) => map,

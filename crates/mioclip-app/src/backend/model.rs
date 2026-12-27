@@ -411,6 +411,7 @@ impl Model {
             event_bus::sync_extensions(&self.entries, &self.prefs);
             super::live::sync_tools_extra_trigger(
                 self.prefs.tools_extra_trigger,
+                self.prefs.tools_middle_hold_sensitivity,
                 super::tools_layout::has_enabled_tools_commands(&self.entries, &self.prefs),
             );
         }
@@ -640,6 +641,7 @@ impl Model {
                 .unwrap_or(false),
             tools_hotkey: self.prefs.tools_hotkey.clone(),
             tools_extra_trigger: self.prefs.tools_extra_trigger.as_u8(),
+            tools_middle_hold_sensitivity: self.prefs.tools_middle_hold_sensitivity.as_u8(),
             clipboard_hotkey: self.prefs.clipboard_hotkey.clone(),
             accent: self
                 .prefs
@@ -1008,6 +1010,14 @@ impl Model {
                     .ok_or("Invalid preference")?;
                 next.tools_extra_trigger = mode;
             }
+            "toolsMiddleHoldSensitivity" => {
+                let level = value
+                    .parse::<u8>()
+                    .ok()
+                    .and_then(mioclip_runtime::settings::ToolsMiddleHoldSensitivity::from_u8)
+                    .ok_or("Invalid preference")?;
+                next.tools_middle_hold_sensitivity = level;
+            }
             "toolsRule" if !value.is_empty() => {
                 if !enabled {
                     next.tools_rules
@@ -1178,6 +1188,7 @@ impl Model {
         #[cfg(not(test))]
         super::live::sync_tools_extra_trigger(
             self.prefs.tools_extra_trigger,
+            self.prefs.tools_middle_hold_sensitivity,
             super::tools_layout::has_enabled_tools_commands(&self.entries, &self.prefs),
         );
         if update_rules {

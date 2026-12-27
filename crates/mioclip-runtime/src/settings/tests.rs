@@ -297,6 +297,7 @@ fn save_then_load_is_the_identity() {
         disabled_commands: Vec::new(),
         tools_hotkey: "Ctrl+Shift+Space".into(),
         tools_extra_trigger: ToolsExtraTrigger::MiddleButtonHold,
+        tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity::Normal,
         tools_rules: Vec::new(),
         other_platform_tools_rules: std::collections::HashMap::new(),
         clipboard_hotkey: String::new(),
@@ -922,6 +923,42 @@ fn tools_extra_trigger_is_local_int_enum_and_tools_rules_round_trip_per_os() {
     assert_eq!(bad.tools_extra_trigger, ToolsExtraTrigger::MiddleButtonHold);
     assert_eq!(bad_warnings.len(), 1);
 
+    assert_eq!(
+        def.tools_middle_hold_sensitivity,
+        ToolsMiddleHoldSensitivity::Normal
+    );
+    assert_eq!(def.tools_middle_hold_sensitivity.as_u8(), 1);
+    assert_eq!(ToolsMiddleHoldSensitivity::Strict.drift_dip(), 6);
+    assert_eq!(ToolsMiddleHoldSensitivity::Normal.drift_dip(), 10);
+    assert_eq!(ToolsMiddleHoldSensitivity::Relaxed.drift_dip(), 16);
+    assert!(
+        def.sync_value()
+            .get("tools middle hold sensitivity")
+            .is_none()
+    );
+    assert_eq!(def.local_value()["tools middle hold sensitivity"], json!(1));
+
+    let (strict, s_warn) = Settings::from_value(&json!({ "tools middle hold sensitivity": 0 }));
+    assert!(s_warn.is_empty(), "{s_warn:?}");
+    assert_eq!(
+        strict.tools_middle_hold_sensitivity,
+        ToolsMiddleHoldSensitivity::Strict
+    );
+
+    let (relaxed, r_warn) = Settings::from_value(&json!({ "tools middle hold sensitivity": 2 }));
+    assert!(r_warn.is_empty(), "{r_warn:?}");
+    assert_eq!(
+        relaxed.tools_middle_hold_sensitivity,
+        ToolsMiddleHoldSensitivity::Relaxed
+    );
+
+    let (bad_s, bad_s_warn) = Settings::from_value(&json!({ "tools middle hold sensitivity": 99 }));
+    assert_eq!(
+        bad_s.tools_middle_hold_sensitivity,
+        ToolsMiddleHoldSensitivity::Normal
+    );
+    assert_eq!(bad_s_warn.len(), 1);
+
     let dir = std::env::temp_dir().join("mioclip-settings-tools-rules-test");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -929,6 +966,7 @@ fn tools_extra_trigger_is_local_int_enum_and_tools_rules_round_trip_per_os() {
 
     let s = Settings {
         tools_extra_trigger: ToolsExtraTrigger::Off,
+        tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity::Relaxed,
         tools_rules: vec![
             mioclip_core::ToolsBarRule::disable_extra("blender.exe"),
             mioclip_core::ToolsBarRule::disable_all("*game*"),
@@ -937,19 +975,25 @@ fn tools_extra_trigger_is_local_int_enum_and_tools_rules_round_trip_per_os() {
     };
     s.save(&path).unwrap();
 
-    // Sync JSON carries tools rules, NOT tools extra trigger.
+    // Sync JSON carries tools rules, NOT tools extra trigger or sensitivity.
     let sync_raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(sync_raw.get("tools extra trigger").is_none());
+    assert!(sync_raw.get("tools middle hold sensitivity").is_none());
     assert!(sync_raw.get("tools rules").is_some());
 
-    // Local JSON carries tools extra trigger.
+    // Local JSON carries tools extra trigger and sensitivity.
     let local_raw: Value =
         serde_json::from_slice(&std::fs::read(Settings::locals_path(&path)).unwrap()).unwrap();
     assert_eq!(local_raw["tools extra trigger"], json!(0));
+    assert_eq!(local_raw["tools middle hold sensitivity"], json!(2));
 
     let (reloaded, w) = Settings::load(&path);
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(reloaded.tools_extra_trigger, ToolsExtraTrigger::Off);
+    assert_eq!(
+        reloaded.tools_middle_hold_sensitivity,
+        ToolsMiddleHoldSensitivity::Relaxed
+    );
     assert_eq!(reloaded.tools_rules, s.tools_rules);
     let _ = std::fs::remove_dir_all(&dir);
 }

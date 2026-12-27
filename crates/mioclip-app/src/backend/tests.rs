@@ -854,9 +854,15 @@ fn tools_extra_trigger_and_tools_rules_update_model_and_suppress_triggers() {
         m.prefs.tools_extra_trigger,
         mioclip_runtime::settings::ToolsExtraTrigger::MiddleButtonHold
     );
+    assert_eq!(
+        m.prefs.tools_middle_hold_sensitivity,
+        mioclip_runtime::settings::ToolsMiddleHoldSensitivity::Normal
+    );
 
     // Note: change() writes to config_path(), so exercise compiled rules & snapshot mapping directly.
     m.prefs.tools_extra_trigger = mioclip_runtime::settings::ToolsExtraTrigger::Off;
+    m.prefs.tools_middle_hold_sensitivity =
+        mioclip_runtime::settings::ToolsMiddleHoldSensitivity::Relaxed;
     m.prefs.tools_rules = vec![
         mioclip_core::ToolsBarRule::disable_extra("blender.exe"),
         mioclip_core::ToolsBarRule::disable_all("unity.exe"),
@@ -866,6 +872,7 @@ fn tools_extra_trigger_and_tools_rules_update_model_and_suppress_triggers() {
 
     let snap = m.snapshot();
     assert_eq!(snap.tools_extra_trigger, 0);
+    assert_eq!(snap.tools_middle_hold_sensitivity, 2);
     assert_eq!(snap.tools_rules.len(), 2);
     assert_eq!(snap.tools_rules[0].pattern, "blender.exe");
     assert_eq!(snap.tools_rules[0].policy, 1);

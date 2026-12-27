@@ -2327,6 +2327,7 @@ fn preferences_tools_extra_trigger_defaults_to_middle_hold_and_updates() -> Resu
         let mut st = state.lock().unwrap();
         st.snapshot.language = 1; // ZH
         assert_eq!(st.snapshot.tools_extra_trigger, 1);
+        assert_eq!(st.snapshot.tools_middle_hold_sensitivity, 1);
     }
     let driver = Arc::new(MockUpdateDriver {
         available: Mutex::new(None),
@@ -2341,8 +2342,12 @@ fn preferences_tools_extra_trigger_defaults_to_middle_hold_and_updates() -> Resu
     })
     .expect("start tools extra trigger ui test");
 
+    app.wait_for("快捷键与触发")?;
     app.wait_for("工具条额外触发方式")?;
     app.wait_for("长按鼠标中键")?;
+    app.wait_for("中键长按灵敏度")?;
+    app.wait_for("标准")?;
+    app.wait_for("启动与系统")?;
     Ok(())
 }
 

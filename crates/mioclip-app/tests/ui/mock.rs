@@ -119,6 +119,7 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         update_priority: "mirror".to_owned(),
         shortcut_enabled: true,
         tools_extra_trigger: 1,
+        tools_middle_hold_sensitivity: 1,
         clipboard_hotkey: String::new(),
         accent: "blue".to_owned(),
         material: "window".to_owned(),
@@ -707,6 +708,13 @@ impl AppBackend for MockBackend {
                     && mode <= 1
                 {
                     st.snapshot.tools_extra_trigger = mode;
+                }
+            }
+            "toolsMiddleHoldSensitivity" => {
+                if let Ok(level) = value.parse::<u8>()
+                    && level <= 2
+                {
+                    st.snapshot.tools_middle_hold_sensitivity = level;
                 }
             }
             "toolsRule" => {
