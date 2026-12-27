@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: "💬 加入 QQ 交流群 / Join QQ Group"
+    url: https://qm.qq.com/q/7HQbCOH2mY
+    about: "日常使用交流、快速排查、扩展分享与新版内测 / Daily discussion, quick help, extensions sharing, and beta testing"
   - name: "🧩 浏览官网扩展市场 / Browse Extensions Directory"
     url: https://mioclip.github.io/zh/extensions/
     about: "查看 150+ 款现成扩展，支持一键安装 / Explore 150+ ready-to-use extensions with one-click install"

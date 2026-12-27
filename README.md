@@ -13,6 +13,7 @@ https://github.com/user-attachments/assets/e6093967-b928-4fc1-a837-b2071c18d9e9
     <a href="https://github.com/longbridge/nsh"><img src="https://img.shields.io/badge/UI-NSH%20Native-6366f1?style=flat-square&labelColor=18181b" alt="UI: NSH Native" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-0ea5e9?style=flat-square&labelColor=18181b" alt="License: GPL-3.0" /></a>
     <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX%20DO-0066FF?style=flat-square&labelColor=18181b" alt="LINUX DO Community" /></a>
+    <a href="https://qm.qq.com/q/7HQbCOH2mY"><img src="https://img.shields.io/badge/QQ%20Group-Join-12B7F5?style=flat-square&logo=tencentqq&logoColor=white&labelColor=18181b" alt="QQ Group" /></a>
     <a href="https://rustyard.store/apps/mioclip/"><img src="https://rustyard.store/badge.svg" height="20" alt="Listed on Rustyard" /></a>
   </p>
 
@@ -204,4 +205,4 @@ Licensed under [GPL-3.0](LICENSE).
 
 Selection-capture heuristics and Win32 edge-case workarounds draw from [selection-hook](https://github.com/0xfullex/selection-hook) (MIT); see [NOTICE](NOTICE). Extension semantics align cleanly with [PopClip](https://www.popclip.app).
 
-Community discussion and open-source promotion on [LINUX DO](https://linux.do).
+Community discussion and feedback: [QQ Group](https://qm.qq.com/q/7HQbCOH2mY) · [LINUX DO](https://linux.do).

@@ -13,6 +13,7 @@ https://github.com/user-attachments/assets/214e61ce-216a-46f3-bc83-5e834202355a
     <a href="https://github.com/longbridge/nsh"><img src="https://img.shields.io/badge/UI-NSH%20Native-6366f1?style=flat-square&labelColor=18181b" alt="UI: NSH Native" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-0ea5e9?style=flat-square&labelColor=18181b" alt="License: GPL-3.0" /></a>
     <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX%20DO-0066FF?style=flat-square&labelColor=18181b" alt="LINUX DO 社区" /></a>
+    <a href="https://qm.qq.com/q/7HQbCOH2mY"><img src="https://img.shields.io/badge/QQ%20%E4%BA%A4%E6%B5%81%E7%BE%A4-%E7%82%B9%E5%87%BB%E5%8A%A0%E5%85%A5-12B7F5?style=flat-square&logo=tencentqq&logoColor=white&labelColor=18181b" alt="QQ 交流群" /></a>
     <a href="https://rustyard.store/apps/mioclip/"><img src="https://rustyard.store/badge.svg" height="20" alt="Listed on Rustyard" /></a>
   </p>
 
@@ -204,4 +205,4 @@ python scripts\update_tld.py         # 从 IANA 同步最新顶级域名表
 
 选区捕获启发与部分 Win32 适配逻辑移植自 [selection-hook](https://github.com/0xfullex/selection-hook)（MIT），详情见 [NOTICE](NOTICE)；扩展配置语义参考并兼容 [PopClip](https://www.popclip.app)。
 
-社区交流与开源推广感谢 [LINUX DO](https://linux.do) 社区支持。
+欢迎加入 [QQ 交流群](https://qm.qq.com/q/7HQbCOH2mY) 交流反馈，开源推广感谢 [LINUX DO](https://linux.do) 社区支持。
