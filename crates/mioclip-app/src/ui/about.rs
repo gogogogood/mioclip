@@ -9,7 +9,7 @@ use crate::{
     i18n::english,
     ui::{
         controls::button_tooltip,
-        icons::{IconName, icon},
+        icons::{IconName, icon, svg_icon},
         surface::{style_card_surface, text_muted, text_primary},
         update_card::update_card,
     },
@@ -17,6 +17,10 @@ use crate::{
 };
 
 pub const GITHUB_REPO_URL: &str = "https://github.com/mioclip/mioclip";
+pub const QQ_GROUP_URL: &str = "https://qm.qq.com/q/7HQbCOH2mY";
+
+// Remix Icon `ri:qq-fill` (Apache-2.0) single-path monochrome penguin mark.
+const QQ_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M19.914 14.529a32 32 0 0 0-.676-1.886l-.91-2.246c.002-.026.013-.468.013-.696C18.34 5.86 16.508 2 12 2S5.66 5.86 5.66 9.7c0 .229.011.671.012.697l-.91 2.246a32 32 0 0 0-.675 1.886c-.86 2.737-.581 3.87-.369 3.895c.455.054 1.771-2.06 1.771-2.06c0 1.224.637 2.822 2.016 3.976c-.515.157-1.147.399-1.554.695c-.365.267-.319.54-.253.65c.289.481 4.955.307 6.303.157c1.347.15 6.014.324 6.302-.158c.066-.11.112-.382-.253-.649c-.407-.296-1.039-.538-1.555-.695c1.379-1.154 2.016-2.752 2.016-3.977c0 0 1.316 2.115 1.771 2.06c.212-.025.49-1.157-.37-3.894"/></svg>"##;
 
 pub fn about_page(
     updater: UpdaterController,
@@ -53,7 +57,7 @@ pub fn about_page(
                 }),
         )
         .child(round_link_btn(
-            IconName::Github,
+            icon(IconName::Github, 20.0, 2.0, move || theme().foreground),
             move || {
                 SharedString::from(if english() {
                     "GitHub repository"
@@ -64,7 +68,7 @@ pub fn about_page(
             GITHUB_REPO_URL,
         ))
         .child(round_link_btn(
-            IconName::Globe,
+            icon(IconName::Globe, 20.0, 2.0, move || theme().foreground),
             move || {
                 SharedString::from(if english() {
                     "MioClip website"
@@ -73,6 +77,17 @@ pub fn about_page(
                 })
             },
             "https://mioclip.github.io/",
+        ))
+        .child(round_link_btn(
+            svg_icon(QQ_ICON_SVG, 20.0, move || theme().foreground),
+            move || {
+                SharedString::from(if english() {
+                    "Join QQ Group"
+                } else {
+                    "加入 QQ 交流群"
+                })
+            },
+            QQ_GROUP_URL,
         ));
 
     view()
@@ -82,7 +97,7 @@ pub fn about_page(
 }
 
 fn round_link_btn(
-    icon_name: IconName,
+    icon_el: impl IntoElement,
     label: impl Fn() -> SharedString + 'static,
     url: &'static str,
 ) -> impl IntoElement {
@@ -119,5 +134,5 @@ fn round_link_btn(
         .accessibility_label(move || Some(label_a11y()))
         .tooltip(button_tooltip(move || label_rc()))
         .on_press(on_press_open)
-        .child(icon(icon_name, 20.0, 2.0, move || theme().foreground))
+        .child(icon_el)
 }
