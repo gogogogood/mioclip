@@ -53,12 +53,15 @@ https://github.com/user-attachments/assets/214e61ce-216a-46f3-bc83-5e834202355a
 
 前往 [MioClip 官网](https://mioclip.github.io/zh/) 或 [GitHub Releases 最新发布页](https://github.com/mioclip/mioclip/releases/latest) 下载：
 
-- **Windows 安装包（`*-setup.exe`）**（推荐）：标准 Inno Setup 安装程序，支持开始菜单快捷方式、`mioclip://` 网页一键安装协议注册、`.mioclipextz` 文件关联与规范卸载。
-- **WinGet 包管理器**：在 PowerShell 中执行 `winget install Unifan.MioClip`（包清单 PR 审核中）。
+- **Windows 安装包（`*-setup.exe`）**（推荐）：标准 Inno Setup 安装程序，支持开始菜单快捷方式、`mioclip://` 网页一键安装协议注册、`.mioclipextz` / `.miocliprules` 文件关联与规范卸载。
 - **免安装便携版（`*-windows-x86_64.zip`）**：解压后保持 `MioClip.exe` 与同级 `nsh/` 目录完整即可直接运行。注意：便携版不写注册表，不支持网页一键安装（请在客户端内使用「发现扩展」商店或「扩展 → 通过链接安装」）。
+- **macOS 磁盘镜像（`*-macos-arm64.dmg`）**：将 `MioClip.app` 拖入「应用程序」即可使用（默认提供 Apple Silicon `arm64` 包，关联 `.mioclipextz` / `.miocliprules` 与 `mioclip://` 协议，`x86_64` 可自行构建）。
 - **应用内签名热更新**：内置国内镜像优先级切换与签名校验，检查、下载与重启更新一键完成。
 
-配置保存在 `%LOCALAPPDATA%\com.unifan.mioclip\`（根目录存放可同步的 `settings.json`、`rule_subscriptions.json`、`rules\`、`extensions\`；`local\` 子目录隔离仅限本机的 `locals.json`、`secrets.json`、`cloud_sync.json`、`stats.json`、`mioclip.log`、`icon-cache\`、`store_cache\`、`storage\`、`data\`、`rules_cache\`）。
+### 系统要求
+
+- **Windows**：Windows 10 1809 及以上 / Windows 11（64 位）。
+- **macOS**：macOS 13.0 及以上（Apple Silicon `arm64`），首次运行需开启「辅助功能」权限（系统设置 → 隐私与安全性 → 辅助功能）。
 
 ---
 

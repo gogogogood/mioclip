@@ -53,12 +53,15 @@ Built with **pure Rust** and the **NSH (`nsh` 0.11.0)** Direct2D native UI runti
 
 Visit the [Official Website](https://mioclip.github.io/) or [GitHub Releases](https://github.com/mioclip/mioclip/releases/latest) to download:
 
-- **Windows Installer (`*-setup.exe`)** *(recommended)*: Standard Inno Setup installer with start-menu shortcut, `mioclip://` one-click web install protocol registration, `.mioclipextz` file associations, and clean uninstall.
-- **WinGet**: Install or upgrade from PowerShell with `winget install Unifan.MioClip` (manifest PR in progress).
+- **Windows Installer (`*-setup.exe`)** *(recommended)*: Standard Inno Setup installer with start-menu shortcut, `mioclip://` one-click web install protocol registration, `.mioclipextz` / `.miocliprules` file associations, and clean uninstall.
 - **Portable Archive (`*-windows-x86_64.zip`)**: Extract anywhere and run `MioClip.exe` alongside its `nsh/` resource folder. Note: portable builds do not write to the registry, so use the in-app **Discover** tab or **Extensions → Install from URL** instead of `mioclip://` web one-click install.
+- **macOS Disk Image (`*-macos-arm64.dmg`)**: Drag `MioClip.app` into **Applications** (Apple Silicon `arm64`). Registers `.mioclipextz` / `.miocliprules` file associations and the `mioclip://` URL scheme (`x86_64` supported via source/custom build).
 - **Built-in Signed Updater**: Automatic update checks with priority mirror switching and signature verification.
 
-User settings are stored under `%LOCALAPPDATA%\com.unifan.mioclip\` (with syncable `settings.json`, `rule_subscriptions.json`, `rules\`, and `extensions\` at the root, and machine-local `locals.json`, `secrets.json`, `cloud_sync.json`, `stats.json`, `mioclip.log`, `icon-cache\`, `store_cache\`, `storage\`, `data\`, and `rules_cache\` isolated under `local\`).
+### System Requirements
+
+- **Windows**: Windows 10 1809+ / Windows 11 (64-bit).
+- **macOS**: macOS 13.0+ (Apple Silicon `arm64`); requires **Accessibility** permission (**System Settings → Privacy & Security → Accessibility**).
 
 ---
 
