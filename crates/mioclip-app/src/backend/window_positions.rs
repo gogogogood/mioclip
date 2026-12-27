@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, OnceLock};
-use std::time::Duration;
 
 /// Persisted position and optional size for movable/resizable panel windows.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -59,8 +58,18 @@ pub(super) fn save_window_positions(
     }
 }
 
+use std::time::{Duration, Instant};
+
+const DEBOUNCE: Duration = Duration::from_millis(300);
+
+struct PendingSave {
+    path: PathBuf,
+    map: HashMap<String, RememberedWindowBounds>,
+    deadline: Instant,
+}
+
 struct PosWriter {
-    pending: Mutex<Option<(PathBuf, HashMap<String, RememberedWindowBounds>)>>,
+    pending: Mutex<Option<PendingSave>>,
     signal: Condvar,
 }
 
@@ -76,10 +85,19 @@ fn pos_writer() -> &'static PosWriter {
                     while guard.is_none() {
                         guard = w.signal.wait(guard).unwrap_or_else(|e| e.into_inner());
                     }
-                    // Coalesce burst drag/resize bounds updates into a single atomic write.
-                    let _ = w.signal.wait_timeout(guard, Duration::from_millis(300));
-                    let mut guard = w.pending.lock().unwrap_or_else(|e| e.into_inner());
-                    let Some((path, map)) = guard.take() else {
+                    // Coalesce burst drag/resize bounds updates until the latest deadline passes.
+                    while let Some(deadline) = guard.as_ref().map(|p| p.deadline) {
+                        let now = Instant::now();
+                        if now >= deadline {
+                            break;
+                        }
+                        let (next_guard, _) = w
+                            .signal
+                            .wait_timeout(guard, deadline.saturating_duration_since(now))
+                            .unwrap_or_else(|e| e.into_inner());
+                        guard = next_guard;
+                    }
+                    let Some(PendingSave { path, map, .. }) = guard.take() else {
                         continue;
                     };
                     drop(guard);
@@ -103,6 +121,10 @@ pub(super) fn enqueue_save_window_positions(
         return;
     }
     let w = pos_writer();
-    *w.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, map));
+    *w.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(PendingSave {
+        path,
+        map,
+        deadline: Instant::now() + DEBOUNCE,
+    });
     w.signal.notify_all();
 }

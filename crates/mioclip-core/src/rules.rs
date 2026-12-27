@@ -200,7 +200,8 @@ impl ToolsBarRule {
 }
 
 fn strip_exe_suffix(s: &str) -> &str {
-    if s.len() >= 4 && s[s.len() - 4..].eq_ignore_ascii_case(".exe") {
+    let bytes = s.as_bytes();
+    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
         &s[..s.len() - 4]
     } else {
         s
@@ -1146,6 +1147,10 @@ mod tests {
         assert_eq!(strip_exe_suffix("Code.EXE"), "Code");
         assert_eq!(strip_exe_suffix("chrome.exe"), "chrome");
         assert_eq!(strip_exe_suffix("notepad"), "notepad");
+        // Multibyte UTF-8 regression: "uu远程" is 8 bytes; index 4 splits '远' (bytes 2..5).
+        assert_eq!(strip_exe_suffix("uu远程"), "uu远程");
+        assert_eq!(strip_exe_suffix("微信.EXE"), "微信");
+        assert_eq!(strip_exe_suffix("腾讯会议"), "腾讯会议");
         let rules = vec![
             AppRule {
                 pattern: "CODE.EXE".into(),
@@ -1167,6 +1172,20 @@ mod tests {
         assert_eq!(
             match_app_rule("GameClient.EXE", &rules),
             Some(AppCaptureMode::Disabled)
+        );
+        assert_eq!(
+            match_app_rule(
+                "uu远程",
+                &[AppRule {
+                    pattern: "uu远程".into(),
+                    mode: AppCaptureMode::Disabled,
+                }]
+            ),
+            Some(AppCaptureMode::Disabled)
+        );
+        assert_eq!(
+            match_tools_bar_rule("Safari", &[ToolsBarRule::disable_all("uu远程")]),
+            None
         );
         assert!(matches_excluded_app("NOTEPAD.EXE", &["notepad".into()]));
     }
