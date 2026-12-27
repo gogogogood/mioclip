@@ -310,6 +310,7 @@ fn translate_en(key: &str) -> Option<&'static str> {
             "Leave blank to show the extension name, or enter short text (e.g. AI)"
         }
         "使用扩展名称" => "Use extension name",
+        "同时显示名称" => "Show name with icon",
         "工具条实时预览" => "Live toolbar preview",
         "保存" => "Save",
         "取消" => "Cancel",

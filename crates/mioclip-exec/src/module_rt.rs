@@ -840,6 +840,8 @@ pub struct DynamicCommandItem {
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
+    pub show_title: bool,
+    #[serde(default)]
     pub separator: bool,
     #[serde(default)]
     pub children: Vec<DynamicCommandItem>,
@@ -977,16 +979,17 @@ function sanitizeItems(arr, depth) {{
         var rawId = (typeof it.id === "string") ? it.id.trim() : "";
         if (rawId.length > 128) rawId = rawId.slice(0, 128);
         var sep = !!it.separator;
+        var showTitle = !!it.showTitle;
         var icon = (typeof it.icon === "string" && it.icon.trim()) ? it.icon.trim() : null;
         if (sep && !rawId && children.length === 0) {{
             if (out.length > 0 && !out[out.length - 1].separator) {{
-                out.push({{ id: "", title: "", icon: null, separator: true, children: [] }});
+                out.push({{ id: "", title: "", icon: null, showTitle: false, separator: true, children: [] }});
             }}
             continue;
         }}
         if (children.length > 0) {{
             var groupTitle = resolveTitle(it.title) || "Group";
-            out.push({{ id: "", title: groupTitle, icon: icon, separator: false, children: children }});
+            out.push({{ id: "", title: groupTitle, icon: icon, showTitle: showTitle, separator: false, children: children }});
             continue;
         }}
         if (!rawId) continue;
@@ -994,6 +997,7 @@ function sanitizeItems(arr, depth) {{
             id: rawId,
             title: resolveTitle(it.title) || rawId,
             icon: icon,
+            showTitle: showTitle,
             separator: false,
             children: []
         }});
@@ -2853,5 +2857,38 @@ module.exports = {
         .unwrap();
         assert_eq!(second[0].title, "v2:1");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn populate_module_command_preserves_show_title_on_groups_and_items() {
+        let src = ScriptSource::Inline(
+            r#"
+module.exports = {
+  populateCommand() {
+    return [
+      { id: "folder1", title: "Docs", icon: "folder", showTitle: true },
+      { id: "app1", title: "Code", icon: "appicon:/Applications/Code.app", showTitle: false },
+      {
+        title: "Dev",
+        icon: "folder",
+        showTitle: true,
+        children: [
+          { id: "sub1", title: "Term", icon: "terminal", showTitle: true }
+        ]
+      }
+    ];
+  }
+};
+"#
+            .into(),
+        );
+        let opts = HashMap::new();
+        let inv = test_inv("", &opts);
+        let items = super::populate_module_command(&src, None, "launch", &inv, 300).unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(items[0].show_title);
+        assert!(!items[1].show_title);
+        assert!(items[2].show_title);
+        assert!(items[2].children[0].show_title);
     }
 }

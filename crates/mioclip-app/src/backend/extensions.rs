@@ -470,10 +470,10 @@ pub fn edit(entries: &[ExtensionEntry], prefs: &mut Settings, payload: &str) -> 
 }
 
 pub(super) fn validate_icon_value(raw: &str) -> Result<(), String> {
-    let icon = raw.trim();
-    if icon.is_empty() {
+    let (inner, _) = crate::ui::action_bar::split_labeled_icon(Some(raw));
+    let Some(icon) = inner else {
         return Ok(());
-    }
+    };
     let lower = icon.to_ascii_lowercase();
     if lower.starts_with("<svg") {
         if icon.len() > MAX_CUSTOM_ICON_BYTES {

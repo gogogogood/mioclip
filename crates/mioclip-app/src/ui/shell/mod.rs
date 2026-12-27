@@ -72,6 +72,7 @@ use overlay::{OverlayEventCtx, ToolbarHandlerSlot, build_apply_toolbar_event};
 
 pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
     crate::backend::iconify::ensure_icon_cache_pump();
+    crate::backend::app_icon::ensure_app_icon_cache_pump();
     let backend = cfg.backend.clone();
     let initial_snap = backend.snapshot();
     apply_snapshot_env(&initial_snap);

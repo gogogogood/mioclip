@@ -971,6 +971,7 @@ fn toolbar_overflow_setting_and_dispatch() -> Result<(), String> {
         .map(|i| ActionOffer {
             title: format!("Action{i}"),
             icon: Some("copy".into()),
+            show_title: false,
             separator: false,
             deferred_wait: false,
             has_submenu: false,

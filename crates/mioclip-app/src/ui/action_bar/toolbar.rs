@@ -187,15 +187,12 @@ pub fn action_button(
     let is_pure_submenu = has_submenu && !primary_action;
     let w = action_width_for(&action, metrics);
     let has_sep = action.separator;
-    let inline_svg = resolve_cached_svg(action.icon.as_deref());
-    let pending_iconify = if inline_svg.is_none() {
-        parse_iconify_id(action.icon.as_deref())
-    } else {
-        None
-    };
+    let (inner_icon, labeled_prefix) = split_labeled_icon(action.icon.as_deref());
+    let has_vis = entry_has_visual_icon(action.icon.as_deref());
     let resolved_icon = icon_for(&action);
-    let is_vec = inline_svg.is_some() || pending_iconify.is_some() || resolved_icon.is_some();
+    let inner_owned = inner_icon.map(str::to_owned);
     let cap = action_caption(&action);
+    let show_title = (action.show_title || labeled_prefix) && !cap.trim().is_empty();
     let title: SharedString = t_owned(&action.title);
     let check_size = (metrics.icon_size - 0.5).max(14.0);
 
@@ -212,9 +209,55 @@ pub fn action_button(
     };
 
     let normal_inner = move || -> AnyElement {
-        if is_vec {
-            let svg_for_branch = inline_svg.clone();
-            let pending_for_branch = pending_iconify.clone();
+        if has_vis && show_title {
+            let ic_for_branch = inner_owned.clone();
+            let cap_for_branch = cap.clone();
+            let fallback_ic = resolved_icon.unwrap_or(IconName::Code);
+            view()
+                .w_full()
+                .px(px(6.0 * metrics.scale))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0 * metrics.scale))
+                .child(
+                    view().flex_shrink_0().child(
+                        when(
+                            move || confirmed.get(),
+                            move || {
+                                icon(IconName::Check, check_size, 2.5, move || {
+                                    theme().primary_foreground
+                                })
+                            },
+                        )
+                        .otherwise(move || {
+                            render_bar_glyph(
+                                ic_for_branch.as_deref(),
+                                metrics.icon_size,
+                                fallback_ic,
+                            )
+                        }),
+                    ),
+                )
+                .child(
+                    text(cap_for_branch)
+                        .min_w(px(0.0))
+                        .text_size(px(metrics.font_size))
+                        .number_of_lines(1)
+                        .truncate()
+                        .style_with(move |s| {
+                            if confirmed.get() {
+                                s.font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().primary_foreground)
+                            } else {
+                                s.text_color(move || theme().popover_foreground)
+                            }
+                        }),
+                )
+                .into_element()
+        } else if has_vis {
+            let ic_for_branch = inner_owned.clone();
+            let fallback_ic = resolved_icon.unwrap_or(IconName::Code);
             when(
                 move || confirmed.get(),
                 move || {
@@ -224,38 +267,7 @@ pub fn action_button(
                 },
             )
             .otherwise(move || {
-                if let Some(svg_str) = &svg_for_branch {
-                    svg_icon(svg_str.clone(), metrics.icon_size, move || {
-                        theme().popover_foreground
-                    })
-                    .into_element()
-                } else if let Some((prefix, name)) = pending_for_branch.clone() {
-                    dynamic(move || {
-                        let _ = icon_cache_revision();
-                        if let Some(svg_str) = get_cached_svg(&prefix, &name) {
-                            svg_icon(svg_str, metrics.icon_size, move || {
-                                theme().popover_foreground
-                            })
-                            .into_element()
-                        } else {
-                            icon(
-                                resolved_icon.unwrap_or(IconName::Code),
-                                metrics.icon_size,
-                                2.0,
-                                move || theme().popover_foreground,
-                            )
-                            .into_element()
-                        }
-                    })
-                    .into_element()
-                } else if let Some(name) = resolved_icon {
-                    icon(name, metrics.icon_size, 2.0, move || {
-                        theme().popover_foreground
-                    })
-                    .into_element()
-                } else {
-                    view().into_element()
-                }
+                render_bar_glyph(ic_for_branch.as_deref(), metrics.icon_size, fallback_ic)
             })
             .into_element()
         } else {
@@ -637,6 +649,7 @@ pub fn action_toolbar_preview(
                     confirm_label_for(Some(&ActionOffer {
                         title: label_title,
                         icon: None,
+                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         has_submenu: false,

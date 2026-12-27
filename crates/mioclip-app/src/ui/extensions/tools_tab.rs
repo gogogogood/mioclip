@@ -589,14 +589,14 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
                 title: r.item.title.clone(),
                 icon: r.item.icon.clone().or_else(|| {
                     if is_folder {
-                        Some("folder".into())
+                        Some("labeled:folder".into())
                     } else {
                         r.item.default_icon.clone()
                     }
                 }),
                 custom_icon: r.item.custom_icon.clone(),
                 default_icon: if is_folder {
-                    Some("folder".into())
+                    Some("labeled:folder".into())
                 } else {
                     r.item.default_icon.clone()
                 },

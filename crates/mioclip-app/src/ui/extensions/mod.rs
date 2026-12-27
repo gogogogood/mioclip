@@ -7,13 +7,13 @@ use std::{
 };
 
 use nsh_base::{PopoverEvent, button, popover, theme};
-use nsh_core::{element::input, prelude::*};
+use nsh_core::{element::ImageSrc, element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, ExtensionItem},
     i18n::{english, t_owned, tr},
     ui::{
-        action_bar::custom_text_caption,
+        action_bar::{custom_text_caption, split_labeled_icon},
         controls::{
             SegmentedOption, apple_segmented, button_tooltip, choice, modal_dialog,
             style_toolbar_button, toolbar_icon_button, update_indicator_dot,
@@ -153,8 +153,38 @@ pub(super) fn render_icon_glyph(
         }
     };
 
+    let (inner_opt, _) = split_labeled_icon(Some(raw_icon));
+    let raw_icon = inner_opt.unwrap_or(raw_icon);
+
     if let Some(svg_raw) = valid_inline_svg(Some(raw_icon)) {
         return svg_icon(svg_raw.to_owned(), size, tone).into_element();
+    }
+    if let Some(app_path) = crate::backend::app_icon::parse_app_icon_path(Some(raw_icon)) {
+        if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
+            return image(ImageSrc::from(SharedString::from(uri)))
+                .w(px(size))
+                .h(px(size))
+                .object_fit(ResizeMode::Contain)
+                .rounded(px(3.0))
+                .flex_shrink_0()
+                .into_element();
+        }
+        crate::backend::app_icon::prefetch_app_icon(&app_path);
+        return dynamic(move || {
+            let _ = crate::backend::app_icon::app_icon_cache_revision();
+            if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
+                image(ImageSrc::from(SharedString::from(uri)))
+                    .w(px(size))
+                    .h(px(size))
+                    .object_fit(ResizeMode::Contain)
+                    .rounded(px(3.0))
+                    .flex_shrink_0()
+                    .into_element()
+            } else {
+                icon(IconName::AppWindow, size, 2.0, tone).into_element()
+            }
+        })
+        .into_element();
     }
     if let Some((prefix, name)) = crate::backend::iconify::parse_iconify_id(Some(raw_icon)) {
         if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {

@@ -140,50 +140,38 @@ pub(super) fn dropdown_menu_panel(
         let entry_id = entry.id;
         let w = menu_entry_width_for(entry, metrics);
         let title: SharedString = t_owned(&entry.title);
-        let inline_svg = resolve_cached_svg(entry.icon.as_deref());
-        let pending_iconify = if inline_svg.is_none() {
-            parse_iconify_id(entry.icon.as_deref())
-        } else {
-            None
-        };
-        let resolved_ic = if is_text_forced(entry.icon.as_deref()) {
-            None
-        } else {
-            resolve_icon_name(entry.icon.as_deref())
-        };
+        let (inner_icon, labeled_prefix) = split_labeled_icon(entry.icon.as_deref());
+        let has_vis = entry_has_visual_icon(entry.icon.as_deref());
         let cap = menu_entry_caption(entry);
+        let show_title = (entry.show_title || labeled_prefix) && !cap.trim().is_empty();
+        let inner_owned = inner_icon.map(str::to_owned);
         let is_item_active =
             move || open_path.try_get().and_then(|p| p.get(level + 1).copied()) == Some(item_idx);
         let on_act_item = on_action.clone();
-        let inner: AnyElement = if let Some(svg_str) = inline_svg {
-            svg_icon(svg_str, metrics.icon_size, move || {
-                theme().popover_foreground
-            })
-            .into_element()
-        } else if let Some((prefix, name)) = pending_iconify {
-            dynamic(move || {
-                let _ = icon_cache_revision();
-                if let Some(svg_str) = get_cached_svg(&prefix, &name) {
-                    svg_icon(svg_str, metrics.icon_size, move || {
-                        theme().popover_foreground
-                    })
-                    .into_element()
-                } else {
-                    icon(
-                        resolved_ic.unwrap_or(IconName::Code),
-                        metrics.icon_size,
-                        2.0,
-                        move || theme().popover_foreground,
-                    )
-                    .into_element()
-                }
-            })
-            .into_element()
-        } else if let Some(name) = resolved_ic {
-            icon(name, metrics.icon_size, 2.0, move || {
-                theme().popover_foreground
-            })
-            .into_element()
+        let inner: AnyElement = if has_vis && show_title {
+            view()
+                .w_full()
+                .px(px(6.0 * metrics.scale))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0 * metrics.scale))
+                .child(view().flex_shrink_0().child(render_bar_glyph(
+                    inner_owned.as_deref(),
+                    metrics.icon_size,
+                    IconName::Code,
+                )))
+                .child(
+                    text(cap)
+                        .min_w(px(0.0))
+                        .text_size(px(metrics.font_size))
+                        .number_of_lines(1)
+                        .truncate()
+                        .text_color(move || theme().popover_foreground),
+                )
+                .into_element()
+        } else if has_vis {
+            render_bar_glyph(inner_owned.as_deref(), metrics.icon_size, IconName::Code)
         } else {
             text(cap)
                 .text_size(px(metrics.font_size))

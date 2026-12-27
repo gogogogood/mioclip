@@ -198,9 +198,12 @@ pub fn describe_tools_items(entries: &[ExtensionEntry], prefs: &Settings) -> Vec
                 extension_name: String::new(),
                 command_id: String::new(),
                 mode: String::new(),
-                icon: folder.icon.clone().or_else(|| Some("folder".to_owned())),
+                icon: folder
+                    .icon
+                    .clone()
+                    .or_else(|| Some("labeled:folder".to_owned())),
                 custom_icon: folder.icon.clone(),
-                default_icon: Some("folder".to_owned()),
+                default_icon: Some("labeled:folder".to_owned()),
                 hotkey: None,
                 enabled: true,
                 folder: true,
@@ -230,9 +233,12 @@ pub fn describe_tools_items(entries: &[ExtensionEntry], prefs: &Settings) -> Vec
             extension_name: String::new(),
             command_id: String::new(),
             mode: String::new(),
-            icon: folder.icon.clone().or_else(|| Some("folder".to_owned())),
+            icon: folder
+                .icon
+                .clone()
+                .or_else(|| Some("labeled:folder".to_owned())),
             custom_icon: folder.icon.clone(),
-            default_icon: Some("folder".to_owned()),
+            default_icon: Some("labeled:folder".to_owned()),
             hotkey: None,
             enabled: true,
             folder: true,
@@ -268,9 +274,12 @@ pub fn describe_tools_items(entries: &[ExtensionEntry], prefs: &Settings) -> Vec
                 extension_name: String::new(),
                 command_id: String::new(),
                 mode: String::new(),
-                icon: folder.icon.clone().or_else(|| Some("folder".to_owned())),
+                icon: folder
+                    .icon
+                    .clone()
+                    .or_else(|| Some("labeled:folder".to_owned())),
                 custom_icon: folder.icon.clone(),
-                default_icon: Some("folder".to_owned()),
+                default_icon: Some("labeled:folder".to_owned()),
                 hotkey: None,
                 enabled: true,
                 folder: true,
@@ -400,6 +409,7 @@ struct ToolsMenuEntry {
     id: u32,
     title: String,
     icon: Option<String>,
+    show_title: bool,
     separator: bool,
     deferred_wait: bool,
     primary_action: bool,
@@ -411,6 +421,7 @@ struct ToolsMenuEntry {
 struct ToolsBarLabel {
     title: String,
     icon: Option<String>,
+    show_title: bool,
     separator: bool,
     deferred_wait: bool,
     has_submenu: bool,
@@ -455,7 +466,11 @@ fn append_dynamic_command_entries(
             out.push(ToolsMenuEntry {
                 id: 0,
                 title: item.title.clone(),
-                icon: item.icon.clone().or_else(|| Some("folder".to_owned())),
+                icon: item
+                    .icon
+                    .clone()
+                    .or_else(|| Some("labeled:folder".to_owned())),
+                show_title: item.show_title,
                 separator: sep,
                 deferred_wait: false,
                 primary_action: false,
@@ -479,6 +494,7 @@ fn append_dynamic_command_entries(
             id,
             title: item.title.clone(),
             icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+            show_title: item.show_title,
             separator: sep,
             deferred_wait: false,
             primary_action: false,
@@ -537,7 +553,11 @@ fn build_submenu_entries(
             entries.push(ToolsMenuEntry {
                 id: 0,
                 title: item.title.clone(),
-                icon: item.icon.clone().or_else(|| Some("folder".to_owned())),
+                icon: item
+                    .icon
+                    .clone()
+                    .or_else(|| Some("labeled:folder".to_owned())),
+                show_title: false,
                 separator: sep,
                 deferred_wait: false,
                 primary_action: false,
@@ -572,6 +592,7 @@ fn build_submenu_entries(
                         id: 0,
                         title: item.title.clone(),
                         icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+                        show_title: false,
                         separator: sep,
                         deferred_wait: false,
                         primary_action: false,
@@ -592,6 +613,7 @@ fn build_submenu_entries(
             id,
             title: item.title.clone(),
             icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+            show_title: false,
             separator: sep,
             deferred_wait: false,
             primary_action: false,
@@ -794,6 +816,7 @@ pub fn build_tools_bar_payload(
                 let lbl = ToolsBarLabel {
                     title,
                     icon: icon.or_else(|| Some("zap".to_owned())),
+                    show_title: false,
                     separator: sep_before,
                     deferred_wait: false,
                     has_submenu,
@@ -809,7 +832,8 @@ pub fn build_tools_bar_payload(
                 top_buttons.push(make_button(LiveAction::ExtensionCommandGroup));
                 let lbl = ToolsBarLabel {
                     title,
-                    icon: icon.or_else(|| Some("folder".to_owned())),
+                    icon: icon.or_else(|| Some("labeled:folder".to_owned())),
+                    show_title: false,
                     separator: sep_before,
                     deferred_wait: false,
                     has_submenu: true,
@@ -1078,7 +1102,7 @@ pub fn set_folder_icon(prefs: &mut Settings, folder_id: &str, icon: &str) -> Res
         .find(|f| f.id == folder_id)
         .ok_or("找不到文件夹")?;
     let trimmed = icon.trim();
-    if trimmed.is_empty() || trimmed == "folder" {
+    if trimmed.is_empty() || trimmed == "labeled:folder" {
         folder.icon = None;
         return Ok(());
     }

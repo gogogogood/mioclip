@@ -523,6 +523,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                                 crate::backend::ActionOffer {
                                                     title: t.clone(),
                                                     icon: ic.clone(),
+                                                    show_title: false,
                                                     separator: false,
                                                     deferred_wait: *dw,
                                                     has_submenu: false,

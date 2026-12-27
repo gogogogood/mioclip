@@ -14,7 +14,7 @@ use crate::{
     backend::{AppBackend, ExtensionField, ListSubField},
     i18n::{t_owned, tr},
     ui::{
-        action_bar::custom_text_caption,
+        action_bar::{custom_text_caption, split_labeled_icon},
         controls::{
             SegmentedOption, apple_segmented, apple_select, apple_switch, choice, icon_button,
             setting_row,
@@ -197,16 +197,18 @@ fn render_item_glyph(
     };
 
     let glyph: AnyElement = if !raw_icon.is_empty() {
-        if let Some(svg_raw) = valid_inline_svg(Some(&raw_icon)) {
+        let (inner_opt, _) = split_labeled_icon(Some(&raw_icon));
+        let raw_icon = inner_opt.unwrap_or(raw_icon.as_str());
+        if let Some(svg_raw) = valid_inline_svg(Some(raw_icon)) {
             svg_icon(svg_raw, 15.0, text_primary).into_element()
         } else if let Some((prefix, name)) =
-            crate::backend::iconify::parse_iconify_id(Some(&raw_icon))
+            crate::backend::iconify::parse_iconify_id(Some(raw_icon))
         {
             if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
                 svg_icon(svg_raw, 15.0, text_primary).into_element()
             } else {
                 crate::backend::iconify::prefetch_iconify_icon(&prefix, &name);
-                let fallback_name = resolve_icon_name(Some(&raw_icon));
+                let fallback_name = resolve_icon_name(Some(raw_icon));
                 dynamic(move || {
                     let _ = crate::backend::iconify::icon_cache_revision();
                     if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
@@ -223,14 +225,14 @@ fn render_item_glyph(
                 })
                 .into_element()
             }
-        } else if let Some(cap) = custom_text_caption(Some(&raw_icon)) {
+        } else if let Some(cap) = custom_text_caption(Some(raw_icon)) {
             text(SharedString::from(cap))
                 .text_size(px(10.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(text_primary)
                 .number_of_lines(1)
                 .into_element()
-        } else if let Some(name) = resolve_icon_name(Some(&raw_icon)) {
+        } else if let Some(name) = resolve_icon_name(Some(raw_icon)) {
             icon(name, 15.0, 2.0, text_primary).into_element()
         } else {
             text("Aa")

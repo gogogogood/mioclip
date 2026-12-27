@@ -254,11 +254,40 @@ pub(crate) fn wrap_rect(el: View, rect: Option<UiRect>) -> View {
 }
 
 pub(crate) fn render_icon_or_svg(raw_name: &str, size_px: f32, color: AdaptiveColor) -> AnyElement {
+    let (inner_opt, _) = crate::ui::action_bar::split_labeled_icon(Some(raw_name));
+    let raw_name = inner_opt.unwrap_or(raw_name);
     if let Some(markup) = valid_inline_svg(Some(raw_name)) {
         return svg(ImageSrc::svg_markup(&markup))
             .w(px(size_px))
             .h(px(size_px))
             .into_element();
+    }
+    if let Some(app_path) = crate::backend::app_icon::parse_app_icon_path(Some(raw_name)) {
+        if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
+            return image(ImageSrc::from(SharedString::from(uri)))
+                .w(px(size_px))
+                .h(px(size_px))
+                .object_fit(ResizeMode::Contain)
+                .rounded(px(3.0))
+                .flex_shrink_0()
+                .into_element();
+        }
+        crate::backend::app_icon::prefetch_app_icon(&app_path);
+        return dynamic(move || {
+            let _ = crate::backend::app_icon::app_icon_cache_revision();
+            if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
+                image(ImageSrc::from(SharedString::from(uri)))
+                    .w(px(size_px))
+                    .h(px(size_px))
+                    .object_fit(ResizeMode::Contain)
+                    .rounded(px(3.0))
+                    .flex_shrink_0()
+                    .into_element()
+            } else {
+                icon(IconName::AppWindow, size_px, 1.85, color).into_element()
+            }
+        })
+        .into_element();
     }
     if let Some((prefix, name)) = crate::backend::iconify::parse_iconify_id(Some(raw_name)) {
         if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {

@@ -1,6 +1,7 @@
 //! Pure Rust backend owning selection capture, action execution, settings, stats, and subscriptions.
 
 mod api;
+pub mod app_icon;
 pub mod backup;
 mod clipboard_media;
 pub mod event_bus;

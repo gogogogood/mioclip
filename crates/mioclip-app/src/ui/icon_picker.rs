@@ -4,9 +4,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use nsh_base::{button, theme};
-use nsh_core::{element::input, prelude::*};
+use nsh_core::{
+    element::{ImageSrc, input},
+    prelude::*,
+};
 
 use crate::{
+    backend::app_icon::{app_icon_cache_revision, get_cached_app_icon, parse_app_icon_path},
     backend::iconify::{
         ICONIFY_COLLECTIONS, OnlineIconItem, format_iconify_value, get_cached_svg,
         icon_cache_revision, parse_iconify_id, prefetch_iconify_icon, resolve_cached_svg,
@@ -14,9 +18,10 @@ use crate::{
     },
     i18n::{english, t_owned},
     ui::{
-        action_bar::custom_text_caption,
+        action_bar::{custom_text_caption, format_labeled_icon, split_labeled_icon},
         controls::{
-            SegmentedOption, apple_segmented, button_tooltip, choice, icon_button, modal_dialog,
+            SegmentedOption, apple_segmented, apple_switch, button_tooltip, choice, icon_button,
+            modal_dialog,
         },
         icons::{
             ICON_CATEGORIES, IconName, MAX_INLINE_SVG_BYTES, icon, is_inline_svg,
@@ -65,7 +70,8 @@ impl PickerMode {
 }
 
 pub fn classify_icon_mode(icon_val: Option<&str>, _default_icon: Option<&str>) -> PickerMode {
-    let Some(value) = icon_val.map(str::trim).filter(|s| !s.is_empty()) else {
+    let (inner, _) = split_labeled_icon(icon_val);
+    let Some(value) = inner else {
         return PickerMode::Icon;
     };
     if is_inline_svg(Some(value)) {
@@ -134,6 +140,7 @@ pub struct IconPickerState {
     pub online_loading: Signal<bool>,
     pub online_error: Signal<Option<String>>,
     pub online_req_gen: Stored<u64>,
+    pub show_label: Signal<bool>,
     pub custom_save: Stored<Option<CustomIconSaveFn>>,
 }
 
@@ -160,6 +167,7 @@ impl IconPickerState {
             online_loading: signal(false),
             online_error: signal(None),
             online_req_gen: stored(0),
+            show_label: signal(false),
             custom_save: stored(None),
         }
     }
@@ -175,21 +183,17 @@ impl IconPickerState {
     }
 
     fn open_target(&self, tgt: IconPickerTarget) {
-        let current = tgt
-            .icon
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                tgt.default_icon
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-            });
+        let (icon_inner, icon_labeled) = split_labeled_icon(tgt.icon.as_deref());
+        let (default_inner, default_labeled) = split_labeled_icon(tgt.default_icon.as_deref());
+        let current = icon_inner.or(default_inner);
         let initial_mode = classify_icon_mode(tgt.icon.as_deref(), tgt.default_icon.as_deref());
-        let resolved = resolve_icon_name(tgt.icon.as_deref())
-            .or_else(|| resolve_icon_name(tgt.default_icon.as_deref()));
+        let resolved = resolve_icon_name(icon_inner).or_else(|| resolve_icon_name(default_inner));
         self.selected_icon.set(resolved);
+        self.show_label.set(if icon_inner.is_some() {
+            icon_labeled
+        } else {
+            default_labeled
+        });
 
         let initial_text = match initial_mode {
             PickerMode::Text => {
@@ -258,12 +262,17 @@ impl IconPickerState {
     }
 
     fn effective_icon_value(&self) -> Option<String> {
+        let show_lbl = self.show_label.get();
         match self.mode.get() {
-            PickerMode::Icon => self.selected_icon.get().map(|n| n.camel_name().to_owned()),
+            PickerMode::Icon => self
+                .selected_icon
+                .get()
+                .map(|n| format_labeled_icon(n.camel_name(), show_lbl)),
             PickerMode::Online => self
                 .online_selected
                 .get()
-                .and_then(|it| format_iconify_value(&it.id)),
+                .and_then(|it| format_iconify_value(&it.id))
+                .map(|v| format_labeled_icon(&v, show_lbl)),
             PickerMode::Text => {
                 let t_str: String = self.text_draft.get().trim().chars().take(16).collect();
                 if t_str.is_empty() {
@@ -274,7 +283,7 @@ impl IconPickerState {
             }
             PickerMode::Svg => {
                 let raw = self.svg_draft.get();
-                valid_inline_svg(Some(&raw))
+                valid_inline_svg(Some(&raw)).map(|v| format_labeled_icon(&v, show_lbl))
             }
         }
     }
@@ -417,12 +426,17 @@ pub fn icon_picker_dialog(
                                             let _ = state.online_selected.get();
                                             let _ = state.text_draft.get();
                                             let _ = state.svg_draft.get();
+                                            let _ = state.show_label.get();
                                             let _ = icon_cache_revision();
+                                            let _ = app_icon_cache_revision();
                                             let _ = crate::i18n::language();
                                             untracked(|| {
                                                 let val = state
                                                     .effective_icon_value()
                                                     .unwrap_or_default();
+                                                let (val_inner_opt, wants_label) =
+                                                    split_labeled_icon(Some(&val));
+                                                let val_inner = val_inner_opt.unwrap_or("");
                                                 let tile_bg = AdaptiveColor::new(
                                                     rgb(0x000000).opacity(0.06),
                                                     rgb(0xFFFFFF).opacity(0.12),
@@ -433,9 +447,79 @@ pub fn icon_picker_dialog(
                                                     } else {
                                                         None
                                                     };
-                                                if let Some(parsed_svg) = online_preview_svg
-                                                    .or_else(|| resolve_cached_svg(Some(&val)))
-                                                {
+                                                let visual_el: Option<AnyElement> =
+                                                    if let Some(parsed_svg) = online_preview_svg
+                                                        .or_else(|| {
+                                                            resolve_cached_svg(Some(val_inner))
+                                                        })
+                                                    {
+                                                        Some(
+                                                            svg_icon(
+                                                                parsed_svg,
+                                                                15.0,
+                                                                text_primary,
+                                                            )
+                                                            .into_element(),
+                                                        )
+                                                    } else if let Some(app_path) =
+                                                        parse_app_icon_path(Some(val_inner))
+                                                    {
+                                                        get_cached_app_icon(&app_path).map(|uri| {
+                                                            image(ImageSrc::from(
+                                                                SharedString::from(uri),
+                                                            ))
+                                                            .w(px(15.0))
+                                                            .h(px(15.0))
+                                                            .object_fit(ResizeMode::Contain)
+                                                            .rounded(px(3.0))
+                                                            .into_element()
+                                                        })
+                                                    } else {
+                                                        let val_lower =
+                                                            val_inner.trim().to_ascii_lowercase();
+                                                        if !val_lower.starts_with("text")
+                                                            && let Some(resolved) =
+                                                                resolve_icon_name(Some(val_inner))
+                                                        {
+                                                            Some(
+                                                                icon(
+                                                                    resolved,
+                                                                    15.0,
+                                                                    2.0,
+                                                                    text_primary,
+                                                                )
+                                                                .into_element(),
+                                                            )
+                                                        } else {
+                                                            None
+                                                        }
+                                                    };
+                                                if let Some(vis) = visual_el {
+                                                    if wants_label {
+                                                        return view()
+                                                            .h(px(26.0))
+                                                            .px_2()
+                                                            .max_w(px(136.0))
+                                                            .rounded(px(6.0))
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .gap(px(4.0))
+                                                            .bg(tile_bg)
+                                                            .child(
+                                                                view().flex_shrink_0().child(vis),
+                                                            )
+                                                            .child(
+                                                                text(t_owned(&cur_tgt.title))
+                                                                    .min_w(px(0.0))
+                                                                    .text_size(px(11.5))
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                                    .text_color(text_primary)
+                                                                    .number_of_lines(1)
+                                                                    .truncate(),
+                                                            )
+                                                            .into_element();
+                                                    }
                                                     return view()
                                                         .w(px(26.0))
                                                         .h(px(26.0))
@@ -443,34 +527,12 @@ pub fn icon_picker_dialog(
                                                         .items_center()
                                                         .justify_center()
                                                         .bg(tile_bg)
-                                                        .child(svg_icon(
-                                                            parsed_svg,
-                                                            15.0,
-                                                            text_primary,
-                                                        ))
+                                                        .child(vis)
                                                         .into_element();
                                                 }
-                                                let val_lower = val.trim().to_ascii_lowercase();
-                                                if !val_lower.starts_with("text")
-                                                    && let Some(resolved) =
-                                                        resolve_icon_name(Some(&val))
-                                                {
-                                                    return view()
-                                                        .w(px(26.0))
-                                                        .h(px(26.0))
-                                                        .rounded(px(6.0))
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .bg(tile_bg)
-                                                        .child(icon(
-                                                            resolved,
-                                                            15.0,
-                                                            2.0,
-                                                            text_primary,
-                                                        ))
-                                                        .into_element();
-                                                }
-                                                let caption = custom_text_caption(Some(&val))
+                                                let val_lower =
+                                                    val_inner.trim().to_ascii_lowercase();
+                                                let caption = custom_text_caption(Some(val_inner))
                                                     .map(SharedString::from)
                                                     .unwrap_or_else(|| match val_lower.as_str() {
                                                         "upper" => SharedString::from("AB"),
@@ -551,6 +613,34 @@ pub fn icon_picker_dialog(
                         .child(when(
                             move || state.mode.get() == PickerMode::Svg,
                             move || render_svg_mode(state),
+                        ))
+                        .child(when(
+                            move || state.mode.get() != PickerMode::Text,
+                            move || {
+                                view()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(AdaptiveColor::new(
+                                        rgb(0x000000).opacity(0.06),
+                                        rgb(0xFFFFFF).opacity(0.08),
+                                    ))
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        text(|| t_owned("同时显示名称"))
+                                            .text_size(px(12.5))
+                                            .text_color(text_primary),
+                                    )
+                                    .child(apple_switch(
+                                        true,
+                                        move || t_owned("同时显示名称"),
+                                        move || state.show_label.get(),
+                                        false,
+                                        move |v| state.show_label.set(v),
+                                    ))
+                            },
                         )),
                 )
                 // Footer
@@ -616,13 +706,14 @@ pub fn icon_picker_dialog(
                                         let Some(cur) = state.target.get_untracked() else {
                                             return;
                                         };
+                                        let show_lbl = state.show_label.get_untracked();
                                         let val = match state.mode.get_untracked() {
                                             PickerMode::Icon => {
                                                 let Some(n) = state.selected_icon.get_untracked()
                                                 else {
                                                     return;
                                                 };
-                                                n.camel_name().to_owned()
+                                                format_labeled_icon(n.camel_name(), show_lbl)
                                             }
                                             PickerMode::Online => {
                                                 let Some(item) =
@@ -640,7 +731,7 @@ pub fn icon_picker_dialog(
                                                 {
                                                     store_cached_svg(&prefix, &name, &item.svg);
                                                 }
-                                                formatted
+                                                format_labeled_icon(&formatted, show_lbl)
                                             }
                                             PickerMode::Text => {
                                                 let t_val: String = state
@@ -662,7 +753,7 @@ pub fn icon_picker_dialog(
                                                 )) else {
                                                     return;
                                                 };
-                                                svg
+                                                format_labeled_icon(&svg, show_lbl)
                                             }
                                         };
                                         let custom = state.custom_save.with(|slot| slot.clone());
@@ -1263,6 +1354,21 @@ mod tests {
         assert_eq!(
             classify_icon_mode(
                 Some(r#"<svg viewBox="0 0 24 24"><path d="M0 0h1"/></svg>"#),
+                None
+            ),
+            PickerMode::Svg
+        );
+        assert_eq!(
+            classify_icon_mode(Some("labeled:folder"), None),
+            PickerMode::Icon
+        );
+        assert_eq!(
+            classify_icon_mode(Some("labeled:iconify:mdi:home"), None),
+            PickerMode::Online
+        );
+        assert_eq!(
+            classify_icon_mode(
+                Some(r#"labeled:<svg viewBox="0 0 24 24"><path d="M0 0h1"/></svg>"#),
                 None
             ),
             PickerMode::Svg

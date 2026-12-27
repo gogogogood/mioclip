@@ -190,8 +190,41 @@ impl Default for ActionBarState {
     }
 }
 
+pub const LABELED_ICON_PREFIX: &str = "labeled:";
+
+/// Splits an optional `"labeled:"` prefix from an icon spec, preserving colons in
+/// `iconify:`, `appicon:`, and inline `<svg xmlns="...">`.
+pub fn split_labeled_icon(raw: Option<&str>) -> (Option<&str>, bool) {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (None, false);
+    };
+    if trimmed
+        .get(..LABELED_ICON_PREFIX.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(LABELED_ICON_PREFIX))
+    {
+        let rest = trimmed[LABELED_ICON_PREFIX.len()..].trim();
+        ((!rest.is_empty()).then_some(rest), true)
+    } else {
+        (Some(trimmed), false)
+    }
+}
+
+/// Formats an icon value with or without the `"labeled:"` prefix (never doubling it).
+pub fn format_labeled_icon(icon: &str, show_title: bool) -> String {
+    let (base, _) = split_labeled_icon(Some(icon));
+    let Some(base) = base else {
+        return String::new();
+    };
+    if show_title {
+        format!("{LABELED_ICON_PREFIX}{base}")
+    } else {
+        base.to_owned()
+    }
+}
+
 pub fn custom_text_caption(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim();
+    let (inner, _) = split_labeled_icon(raw);
+    let trimmed = inner?;
     if !trimmed
         .get(..5)
         .is_some_and(|p| p.eq_ignore_ascii_case("text:"))
@@ -204,33 +237,69 @@ pub fn custom_text_caption(raw: Option<&str>) -> Option<String> {
 }
 
 pub(super) fn is_text_forced(raw: Option<&str>) -> bool {
-    let Some(trimmed) = raw.map(str::trim) else {
+    let (inner, _) = split_labeled_icon(raw);
+    let Some(trimmed) = inner else {
         return false;
     };
     trimmed.eq_ignore_ascii_case("text")
         || trimmed.eq_ignore_ascii_case("none")
-        || custom_text_caption(raw).is_some()
+        || custom_text_caption(Some(trimmed)).is_some()
 }
 
 pub(super) fn icon_for(action: &ActionOffer) -> Option<IconName> {
-    if is_text_forced(action.icon.as_deref()) {
+    let (inner, _) = split_labeled_icon(action.icon.as_deref());
+    if is_text_forced(inner) {
         None
     } else {
-        resolve_icon_name(action.icon.as_deref())
+        resolve_icon_name(inner)
     }
 }
 
-fn has_vector_icon(action: &ActionOffer) -> bool {
-    valid_inline_svg(action.icon.as_deref()).is_some()
-        || parse_iconify_id(action.icon.as_deref()).is_some()
-        || icon_for(action).is_some()
+pub(super) fn entry_has_visual_icon(raw: Option<&str>) -> bool {
+    let (inner, _) = split_labeled_icon(raw);
+    valid_inline_svg(inner).is_some()
+        || parse_iconify_id(inner).is_some()
+        || crate::backend::app_icon::parse_app_icon_path(inner).is_some()
+        || (!is_text_forced(inner) && resolve_icon_name(inner).is_some())
+}
+
+fn estimate_text_width(cap: &str, m: BarMetrics) -> f32 {
+    cap.chars()
+        .map(|c| {
+            if (c as u32) > 127 {
+                13.5 * m.scale
+            } else {
+                7.8 * m.scale
+            }
+        })
+        .sum()
+}
+
+fn item_width_for(icon: Option<&str>, show_title: bool, caption: &str, m: BarMetrics) -> f32 {
+    let (_, labeled_prefix) = split_labeled_icon(icon);
+    let has_icon = entry_has_visual_icon(icon);
+    let wants_title = (show_title || labeled_prefix) && !caption.trim().is_empty();
+    if has_icon && !wants_title {
+        m.icon_btn_w
+    } else if has_icon && wants_title {
+        let text_w = estimate_text_width(caption, m);
+        (13.0 * m.scale + m.icon_size + 4.0 * m.scale + text_w)
+            .round()
+            .clamp(m.min_text_btn_w + m.icon_size, 168.0 * m.scale)
+    } else {
+        let text_w = estimate_text_width(caption, m);
+        (10.0 * m.scale + text_w)
+            .round()
+            .clamp(m.min_text_btn_w, 132.0 * m.scale)
+    }
 }
 
 pub(super) fn action_caption(action: &ActionOffer) -> String {
-    if let Some(cap) = custom_text_caption(action.icon.as_deref()) {
+    let (inner, _) = split_labeled_icon(action.icon.as_deref());
+    if let Some(cap) = custom_text_caption(inner) {
         return cap;
     }
-    match action.icon.as_deref().map(str::trim) {
+    match inner {
         Some("upper") => "AB".into(),
         Some("lower") => "ab".into(),
         _ => action.title.clone(),
@@ -238,24 +307,8 @@ pub(super) fn action_caption(action: &ActionOffer) -> String {
 }
 
 pub fn action_width_for(action: &ActionOffer, m: BarMetrics) -> f32 {
-    if has_vector_icon(action) {
-        m.icon_btn_w
-    } else {
-        let cap = action_caption(action);
-        let text_w: f32 = cap
-            .chars()
-            .map(|c| {
-                if (c as u32) > 127 {
-                    13.5 * m.scale
-                } else {
-                    7.8 * m.scale
-                }
-            })
-            .sum();
-        (10.0 * m.scale + text_w)
-            .round()
-            .clamp(m.min_text_btn_w, 132.0 * m.scale)
-    }
+    let cap = action_caption(action);
+    item_width_for(action.icon.as_deref(), action.show_title, &cap, m)
 }
 
 pub fn action_width(action: &ActionOffer) -> f32 {
@@ -293,41 +346,20 @@ pub fn button_x_range(items: &[ActionOffer], idx: usize) -> (f32, f32) {
 }
 
 pub(super) fn menu_entry_caption(entry: &MenuEntry) -> String {
-    if let Some(cap) = custom_text_caption(entry.icon.as_deref()) {
+    let (inner, _) = split_labeled_icon(entry.icon.as_deref());
+    if let Some(cap) = custom_text_caption(inner) {
         return cap;
     }
-    match entry.icon.as_deref().map(str::trim) {
+    match inner {
         Some("upper") => "AB".into(),
         Some("lower") => "ab".into(),
         _ => entry.title.clone(),
     }
 }
 
-fn entry_has_vector_icon(raw: Option<&str>) -> bool {
-    valid_inline_svg(raw).is_some()
-        || parse_iconify_id(raw).is_some()
-        || (!is_text_forced(raw) && resolve_icon_name(raw).is_some())
-}
-
 pub fn menu_entry_width_for(entry: &MenuEntry, m: BarMetrics) -> f32 {
-    if entry_has_vector_icon(entry.icon.as_deref()) {
-        m.icon_btn_w
-    } else {
-        let cap = menu_entry_caption(entry);
-        let text_w: f32 = cap
-            .chars()
-            .map(|c| {
-                if (c as u32) > 127 {
-                    13.5 * m.scale
-                } else {
-                    7.8 * m.scale
-                }
-            })
-            .sum();
-        (10.0 * m.scale + text_w)
-            .round()
-            .clamp(m.min_text_btn_w, 132.0 * m.scale)
-    }
+    let cap = menu_entry_caption(entry);
+    item_width_for(entry.icon.as_deref(), entry.show_title, &cap, m)
 }
 
 pub fn menu_entry_width(entry: &MenuEntry) -> f32 {
@@ -665,6 +697,7 @@ fn chunk_overflow_entries(
         id: u32::MAX,
         title: more_label.to_owned(),
         icon: Some("more-horizontal".to_owned()),
+        show_title: false,
         separator: false,
         deferred_wait: false,
         primary_action: false,
@@ -708,6 +741,7 @@ pub fn collapse_overflow_actions_with_label(
             id: (keep + rel_idx) as u32,
             title: offer.title.clone(),
             icon: offer.icon.clone(),
+            show_title: offer.show_title,
             separator: rel_idx > 0 && offer.separator,
             deferred_wait: offer.deferred_wait,
             primary_action: offer.primary_action,
@@ -724,6 +758,7 @@ pub fn collapse_overflow_actions_with_label(
     out.push(ActionOffer {
         title: more_label.to_owned(),
         icon: Some("more-horizontal".to_owned()),
+        show_title: false,
         separator: false,
         deferred_wait: false,
         has_submenu: true,
