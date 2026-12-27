@@ -694,7 +694,7 @@ fn parse_desktop_entry_icon(content: &str) -> (Option<String>, Option<String>) {
             continue;
         }
         if let Some(val) = t.strip_prefix("Exec=") {
-            let first = val.trim().split_whitespace().next().unwrap_or("");
+            let first = val.split_whitespace().next().unwrap_or("");
             let bin = extract_basename(first).to_ascii_lowercase();
             if !bin.is_empty() {
                 exec_bin = Some(bin);
