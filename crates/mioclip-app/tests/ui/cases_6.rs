@@ -1645,6 +1645,7 @@ module.exports = {
             None,
             "open",
             None,
+            None,
             &inv,
         )
         .expect("execute_module_command")
@@ -2027,6 +2028,7 @@ description:
                 &js_src,
                 Some(&todo_dir),
                 "open",
+                None,
                 None,
                 &inv,
             )
@@ -2447,5 +2449,221 @@ fn extensions_tools_tab_creates_folder_toggles_command_and_sets_shortcut() -> Re
     app.wait_for("自定义图标")?;
     app.wait_for("图标库")?;
     app.wait_for("恢复默认")?;
+    Ok(())
+}
+
+fn build_scanned_app_rows_json(count: usize) -> Vec<mioclip_exec::ui::UiNode> {
+    (0..count)
+        .map(|i| {
+            serde_json::from_value(serde_json::json!({
+                "type": "row",
+                "id": format!("scan-row-{i}"),
+                "gap": "xs",
+                "align": "center",
+                "children": [
+                    {
+                        "type": "listItem",
+                        "id": format!("scan-item-{i}"),
+                        "title": format!("Scanned App {i:03}"),
+                        "subtitle": "Applications",
+                        "style": { "flex": 1 }
+                    },
+                    {
+                        "type": "button",
+                        "id": format!("scan-btn-{i}"),
+                        "label": "添加",
+                        "variant": "primary"
+                    }
+                ]
+            }))
+            .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn ui_engine_root_replace_with_sibling_virtualized_scroll_replace_children() -> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{
+        BatchMode, ExecutionId, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
+    };
+    use nsh_base::button;
+    use nsh_core::prelude::*;
+
+    let initial: UiDoc = serde_json::from_value(serde_json::json!({
+        "blocks": [
+            { "type": "col", "id": "editor", "hidden": true, "children": [] },
+            {
+                "type": "scroll",
+                "id": "vlist",
+                "hidden": true,
+                "virtualized": true,
+                "estimatedItemHeight": 48,
+                "style": { "height": 240 },
+                "gap": "xs",
+                "children": []
+            }
+        ]
+    }))
+    .unwrap();
+
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(10), initial.clone());
+        let s_btn = sess.clone();
+        view()
+            .p(px(12.0))
+            .w(px(520.0))
+            .h(px(480.0))
+            .gap(px(8.0))
+            .child(
+                button()
+                    .test_id("btn-open-picker")
+                    .on_press(move || {
+                        let editor_node = serde_json::from_value(serde_json::json!({
+                            "type": "col",
+                            "id": "editor",
+                            "gap": "xs",
+                            "children": [
+                                { "type": "text", "id": "scan-status", "text": "已扫描 200 个应用" }
+                            ]
+                        }))
+                        .unwrap();
+                        let ops = vec![
+                            UiOp::ReplaceNode {
+                                id: "editor".into(),
+                                node: Box::new(editor_node),
+                            },
+                            UiOp::PatchNode {
+                                id: "vlist".into(),
+                                patch: Box::new(
+                                    serde_json::from_str(r#"{"hidden":false}"#).unwrap(),
+                                ),
+                            },
+                            UiOp::ReplaceChildren {
+                                id: "vlist".into(),
+                                children: build_scanned_app_rows_json(200),
+                            },
+                        ];
+                        s_btn.apply_envelope(UiEnvelope {
+                            window_id: WindowId(10),
+                            view_id: ViewId(1),
+                            generation: 1,
+                            execution_id: ExecutionId(1),
+                            sequence: 1,
+                            update: UiUpdate::batch(ops, BatchMode::Atomic),
+                            single_entry_ignore_missing: false,
+                        });
+                    })
+                    .child(text("OpenPicker")),
+            )
+            .child(render_ui_session(
+                sess,
+                String::new(),
+                false,
+                Some(460.0),
+                UiCallbacks::default(),
+            ))
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(520.0), Points(480.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start root replace + sibling virtualized scroll test");
+
+    app.wait_for("OpenPicker")?;
+    app.press("id:btn-open-picker")?;
+    app.wait_for("已扫描 200 个应用")?;
+    app.wait_for("Scanned App 000")?;
+    app.wait_for("添加")?;
+    Ok(())
+}
+
+#[test]
+fn ui_engine_hidden_virtualized_flex_scroll_unhides_in_fill_parent() -> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session_fill};
+    use mioclip_exec::ui::{
+        BatchMode, ExecutionId, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
+    };
+    use nsh_base::button;
+    use nsh_core::prelude::*;
+
+    let initial: UiDoc = serde_json::from_value(serde_json::json!({
+        "blocks": [
+            { "type": "col", "id": "editor", "hidden": true, "children": [] },
+            {
+                "type": "scroll",
+                "id": "vlist",
+                "hidden": true,
+                "virtualized": true,
+                "estimatedItemHeight": 48,
+                "style": { "flex": 1 },
+                "gap": "xs",
+                "children": []
+            }
+        ]
+    }))
+    .unwrap();
+
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(11), initial.clone());
+        let s_btn = sess.clone();
+        view()
+            .p(px(12.0))
+            .w(px(520.0))
+            .h(px(480.0))
+            .gap(px(8.0))
+            .child(
+                button()
+                    .test_id("btn-unhide-flex")
+                    .on_press(move || {
+                        let ops = vec![
+                            UiOp::PatchNode {
+                                id: "vlist".into(),
+                                patch: Box::new(
+                                    serde_json::from_str(r#"{"hidden":false}"#).unwrap(),
+                                ),
+                            },
+                            UiOp::ReplaceChildren {
+                                id: "vlist".into(),
+                                children: build_scanned_app_rows_json(200),
+                            },
+                        ];
+                        s_btn.apply_envelope(UiEnvelope {
+                            window_id: WindowId(11),
+                            view_id: ViewId(1),
+                            generation: 1,
+                            execution_id: ExecutionId(2),
+                            sequence: 1,
+                            update: UiUpdate::batch(ops, BatchMode::Atomic),
+                            single_entry_ignore_missing: false,
+                        });
+                    })
+                    .child(text("UnhideFlex")),
+            )
+            .child(render_ui_session_fill(
+                sess,
+                String::new(),
+                true,
+                UiCallbacks::default(),
+            ))
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(520.0), Points(480.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start hidden virtualized flex scroll test");
+
+    app.wait_for("UnhideFlex")?;
+    app.press("id:btn-unhide-flex")?;
+    app.wait_for("Scanned App 000")?;
+    app.wait_for("添加")?;
     Ok(())
 }

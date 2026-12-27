@@ -512,6 +512,34 @@ impl UiSessionHandle {
                                 }
                             }
                         });
+                        for (&k, &c) in &model.collapsed {
+                            if let Some(sig) = vsigs.collapsed_sigs.get(&k) {
+                                bool_sets.push((*sig, c));
+                            }
+                        }
+                        for (&k, &t) in &model.active_tab {
+                            if let Some(sig) = vsigs.active_tab_sigs.get(&k) {
+                                usize_sets.push((*sig, t));
+                            }
+                        }
+                        for &k in &result.external_value_keys {
+                            if let (Some(&rev), Some(sig)) = (
+                                model.external_value_revs.get(&k),
+                                vsigs.ext_value_rev_sigs.get(&k),
+                            ) {
+                                u64_sets.push((*sig, rev));
+                            }
+                        }
+                        for (&ck, list) in &model.children {
+                            if let Some(sig) = vsigs.children_sigs.get(&ck) {
+                                vec_key_sets.push((*sig, list.clone()));
+                            }
+                        }
+                        for (&tk, list) in &model.tab_children {
+                            if let Some(sig) = vsigs.tab_children_sigs.get(&tk) {
+                                vec_key_sets.push((*sig, list.clone()));
+                            }
+                        }
                         opt_key_sets.push((vsigs.root_header_sig, model.root_header));
                         vec_key_sets.push((vsigs.root_blocks_sig, model.root_blocks.clone()));
                         opt_key_sets.push((vsigs.root_footer_sig, model.root_footer));
@@ -651,6 +679,15 @@ impl UiSessionHandle {
                             if let Some(sig) = pvsigs.active_tab_sigs.get(&k) {
                                 usize_sets.push((*sig, t));
                             }
+                        }
+                        for (&k, &rev) in &pmodel.external_value_revs {
+                            if let Some(sig) = pvsigs.ext_value_rev_sigs.get(&k) {
+                                u64_sets.push((*sig, rev));
+                            }
+                        }
+                        for (&ck, &sig) in &pvsigs.active_list_key_sigs {
+                            let val = pmodel.active_list_key.get(&ck).copied().flatten();
+                            opt_key_sets.push((sig, val));
                         }
                         for (&k, list) in &pmodel.children {
                             if let Some(sig) = pvsigs.children_sigs.get(&k) {

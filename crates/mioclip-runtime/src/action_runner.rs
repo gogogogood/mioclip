@@ -591,8 +591,12 @@ pub struct UiExecContext {
 }
 
 /// Executes a declared extension command (`exports.commands[id]`, `exports.onCommand`, or legacy `open`).
-pub fn run_module_command_with_callbacks<E>(ctx: &UiExecContext, command_id: &str, on_feedback: E)
-where
+pub fn run_module_command_with_callbacks<E>(
+    ctx: &UiExecContext,
+    command_id: &str,
+    item_id: Option<&str>,
+    on_feedback: E,
+) where
     E: FnOnce(ActionFeedback),
 {
     let app_name = ctx.process.strip_suffix(".exe").unwrap_or(&ctx.process);
@@ -626,6 +630,7 @@ where
                     &ctx.script_source,
                     ctx.base_dir.as_deref(),
                     command_id,
+                    item_id,
                     Some(&ctx.secret_options),
                     &inv,
                 )

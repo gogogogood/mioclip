@@ -788,18 +788,258 @@ if (__first && typeof __first.code === "function") {{
     Ok(Effect::None)
 }
 
+/// One item returned by a module's `populateCommand(commandId, options, context)` hook
+/// for dynamic submenus on the Tools Bar.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicCommandItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub separator: bool,
+    #[serde(default)]
+    pub children: Vec<DynamicCommandItem>,
+}
+
+/// Evaluates `exports.populateCommand(commandId, options, context)` in a fast,
+/// bounded QuickJS sandbox with **read-only** `mioclip.storage` and `mioclip.storage.sync`
+/// access (no network, dialog, shell, clipboard, or secret storage).
+pub fn populate_module_command(
+    source: &ScriptSource,
+    base: Option<&Path>,
+    command_id: &str,
+    inv: &Invocation<'_>,
+    timeout_ms: u64,
+) -> Result<Vec<DynamicCommandItem>, ExecError> {
+    let transformed = prepare_module_source(source, base)?;
+    if !transformed.contains("populateCommand") {
+        return Ok(Vec::new());
+    }
+    let cmd_json = serde_json::to_string(command_id).unwrap_or_else(|_| "\"\"".into());
+    let options_json =
+        serde_json::to_string(&build_typed_options_value(inv)).unwrap_or_else(|_| "{}".into());
+    let context_json = serde_json::to_string(&javascript::build_context_json(inv, base))
+        .unwrap_or_else(|_| "{}".into());
+    let platform_json = serde_json::to_string(javascript::current_platform())
+        .unwrap_or_else(|_| "\"unknown\"".into());
+
+    let runtime = Runtime::new().map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    runtime.set_memory_limit(POPULATE_MEMORY_LIMIT);
+    let context = Context::full(&runtime).map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let bootstrap = format!(
+        r#"(function(moduleCode, cmdIdJson, optJson, ctxJson, platformJson) {{
+var module = {{ exports: {{}} }};
+var exports = module.exports;
+var __mioclip_cmd_id = JSON.parse(cmdIdJson);
+var __mioclip_options = JSON.parse(optJson);
+var __mioclip_context = JSON.parse(ctxJson);
+var __mioclip_platform = JSON.parse(platformJson);
+var noop = function() {{ return false; }};
+function __mioclip_read_kv(rawFn, key) {{
+    if (typeof key !== "string" || !key) return null;
+    var raw = rawFn(key);
+    if (raw === null || raw === undefined) return null;
+    try {{ return JSON.parse(raw); }} catch (_e) {{ return null; }}
+}}
+globalThis.mioclip = {{
+    platform: __mioclip_platform,
+    options: __mioclip_options,
+    context: __mioclip_context,
+    copy: noop, copyText: noop, paste: noop, pasteText: noop,
+    readClipboard: function() {{ return ""; }},
+    openUrl: noop, openPath: noop, openHtml: noop, pressKey: noop, showText: noop,
+    showSuccess: noop, showFailure: noop, showSettings: noop,
+    sleep: noop, wait: noop,
+    clipboard: {{ read: function() {{ return ""; }}, write: noop, get text() {{ return ""; }}, set text(v) {{}} }},
+    run: function() {{ return {{ stdout: "", stderr: "", code: -1 }}; }},
+    spawn: function() {{ return {{ ok: false, pid: 0, error: "disabled during populateCommand" }}; }},
+    fetch: function() {{ throw new Error("network disabled during populateCommand"); }},
+    download: function() {{ throw new Error("network disabled during populateCommand"); }},
+    downloadAll: function() {{ throw new Error("network disabled during populateCommand"); }},
+    dialog: {{
+        openFile: function() {{ throw new Error("dialog disabled during populateCommand"); }},
+        openFolder: function() {{ throw new Error("dialog disabled during populateCommand"); }},
+        saveFile: function() {{ throw new Error("dialog disabled during populateCommand"); }}
+    }},
+    storage: {{
+        get: function(k) {{ return __mioclip_read_kv(globalThis.__mioclip_storage_get, k); }},
+        set: noop,
+        remove: noop,
+        clear: noop,
+        keys: function() {{ return globalThis.__mioclip_storage_keys(); }},
+        sync: {{
+            get: function(k) {{ return __mioclip_read_kv(globalThis.__mioclip_sync_storage_get, k); }},
+            set: noop,
+            remove: noop,
+            clear: noop,
+            keys: function() {{ return globalThis.__mioclip_sync_storage_keys(); }}
+        }},
+        secret: {{
+            get: function() {{ throw new Error("secret storage disabled during populateCommand"); }},
+            set: function() {{ throw new Error("secret storage disabled during populateCommand"); }},
+            remove: function() {{ throw new Error("secret storage disabled during populateCommand"); }},
+            clear: function() {{ throw new Error("secret storage disabled during populateCommand"); }},
+            keys: function() {{ throw new Error("secret storage disabled during populateCommand"); }}
+        }}
+    }}
+}};
+globalThis.mioclip.pasteboard = globalThis.mioclip.clipboard;
+globalThis.popclip = globalThis.mioclip;
+globalThis.pasteboard = globalThis.mioclip.clipboard;
+globalThis.defineExtension = function(def) {{ module.exports = def; return def; }};
+globalThis.console = {{ log: noop, debug: noop, info: noop, warn: noop, error: noop }};
+{MODULE_HELPERS_JS}
+function resolveTitle(v) {{
+    if (typeof v === "string") return v.trim();
+    if (v && typeof v === "object" && !Array.isArray(v)) {{
+        var lang = (__mioclip_context && typeof __mioclip_context.language === "string") ? __mioclip_context.language : "";
+        if (lang && typeof v[lang] === "string" && v[lang].trim()) return v[lang].trim();
+        var prefix = lang ? lang.split("-")[0] : "";
+        if (prefix && typeof v[prefix] === "string" && v[prefix].trim()) return v[prefix].trim();
+        if (typeof v["zh-CN"] === "string" && v["zh-CN"].trim()) return v["zh-CN"].trim();
+        if (typeof v.en === "string" && v.en.trim()) return v.en.trim();
+        var keys = Object.keys(v);
+        for (var ki = 0; ki < keys.length; ki++) {{
+            if (typeof v[keys[ki]] === "string" && v[keys[ki]].trim()) return v[keys[ki]].trim();
+        }}
+    }}
+    return "";
+}}
+function sanitizeItems(arr, depth) {{
+    var out = [];
+    if (!Array.isArray(arr) || depth > {MAX_DYNAMIC_DEPTH}) return out;
+    var limit = Math.min(arr.length, {MAX_DYNAMIC_ITEMS});
+    for (var i = 0; i < limit; i++) {{
+        var it = arr[i];
+        if (!it || typeof it !== "object") continue;
+        var children = Array.isArray(it.children) ? sanitizeItems(it.children, depth + 1) : [];
+        var rawId = (typeof it.id === "string") ? it.id.trim() : "";
+        if (rawId.length > 128) rawId = rawId.slice(0, 128);
+        var sep = !!it.separator;
+        var icon = (typeof it.icon === "string" && it.icon.trim()) ? it.icon.trim() : null;
+        if (sep && !rawId && children.length === 0) {{
+            if (out.length > 0 && !out[out.length - 1].separator) {{
+                out.push({{ id: "", title: "", icon: null, separator: true, children: [] }});
+            }}
+            continue;
+        }}
+        if (children.length > 0) {{
+            var groupTitle = resolveTitle(it.title) || "Group";
+            out.push({{ id: "", title: groupTitle, icon: icon, separator: false, children: children }});
+            continue;
+        }}
+        if (!rawId) continue;
+        out.push({{
+            id: rawId,
+            title: resolveTitle(it.title) || rawId,
+            icon: icon,
+            separator: false,
+            children: []
+        }});
+    }}
+    while (out.length > 0 && out[out.length - 1].separator) {{
+        out.pop();
+    }}
+    return out;
+}}
+eval(moduleCode);
+var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
+if (!__def || typeof __def.populateCommand !== "function") {{
+    return "[]";
+}}
+var __raw = __def.populateCommand(__mioclip_cmd_id, __mioclip_options, __mioclip_context);
+return JSON.stringify(sanitizeItems(__raw, 0));
+}})"#
+    );
+
+    let started = Instant::now();
+    let budget = timeout_ms.max(10);
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        started.elapsed().as_millis() as u64 > budget
+    })));
+
+    context.with(|ctx| -> Result<Vec<DynamicCommandItem>, ExecError> {
+        let globals = ctx.globals();
+        let st_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
+            let (dir, ext_id) = crate::current_storage_target()?;
+            let val = crate::storage::get(&dir, &ext_id, &key).ok()?;
+            serde_json::to_string(&val).ok()
+        })
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        let st_keys = rquickjs::Function::new(ctx.clone(), || -> Vec<String> {
+            let Some((dir, ext_id)) = crate::current_storage_target() else {
+                return Vec::new();
+            };
+            crate::storage::keys(&dir, &ext_id).unwrap_or_default()
+        })
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        let sync_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
+            let (dir, ext_id) = crate::current_sync_storage_target()?;
+            let val = crate::storage::get(&dir, &ext_id, &key).ok()?;
+            serde_json::to_string(&val).ok()
+        })
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        let sync_keys = rquickjs::Function::new(ctx.clone(), || -> Vec<String> {
+            let Some((dir, ext_id)) = crate::current_sync_storage_target() else {
+                return Vec::new();
+            };
+            crate::storage::keys(&dir, &ext_id).unwrap_or_default()
+        })
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        globals
+            .set("__mioclip_storage_get", st_get)
+            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        globals
+            .set("__mioclip_storage_keys", st_keys)
+            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        globals
+            .set("__mioclip_sync_storage_get", sync_get)
+            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        globals
+            .set("__mioclip_sync_storage_keys", sync_keys)
+            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+        let init_fn: rquickjs::Function = ctx
+            .eval(bootstrap)
+            .map_err(|e| map_js_call_error(&ctx, e))?;
+        let val: rquickjs::Value = init_fn
+            .call((
+                transformed.as_str(),
+                cmd_json.as_str(),
+                options_json.as_str(),
+                context_json.as_str(),
+                platform_json.as_str(),
+            ))
+            .map_err(|e| map_js_call_error(&ctx, e))?;
+        let json_str = val
+            .as_string()
+            .ok_or_else(|| ExecError::JavaScript("populateCommand did not return JSON".into()))?
+            .to_string()
+            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        serde_json::from_str::<Vec<DynamicCommandItem>>(&json_str)
+            .map_err(|e| ExecError::JavaScript(format!("invalid populateCommand output: {e}")))
+    })
+}
+
 /// Statelessly executes a declared extension command (`exports.commands[id]`,
-/// `exports.onCommand(id, ...)`, or legacy `exports.open(...)` when `command_id == "open"`).
+/// `exports.onCommand(id, options, context, itemId)`, or legacy `exports.open(...)`).
 pub fn execute_module_command(
     source: &ScriptSource,
     base: Option<&Path>,
     command_id: &str,
+    item_id: Option<&str>,
     secret_options: Option<&std::collections::HashSet<String>>,
     inv: &Invocation<'_>,
 ) -> Result<Effect, ExecError> {
     let transformed = prepare_module_source(source, base)?;
     let module_json = serde_json::to_string(&transformed).unwrap_or_else(|_| "\"\"".into());
     let cmd_json = serde_json::to_string(command_id).unwrap_or_else(|_| "\"open\"".into());
+    let item_json = serde_json::to_string(&item_id).unwrap_or_else(|_| "null".into());
     let secret_keys: Vec<&str> = secret_options
         .map(|s| s.iter().map(String::as_str).collect())
         .unwrap_or_default();
@@ -814,6 +1054,7 @@ globalThis.defineExtension = function(def) {{ module.exports = def; return def; 
 eval({module_json});
 var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
 var __cmdId = {cmd_json};
+var __itemId = {item_json};
 var __secretKeys = {secret_keys_json};
 var __mioclip_pop_options = Object.assign({{}}, mioclip.options);
 for (var __sk = 0; __sk < __secretKeys.length; __sk++) {{
@@ -827,11 +1068,11 @@ mioclip.showUI = function(d) {{
 }};
 var __ret = null;
 if (__def && __def.commands && typeof __def.commands[__cmdId] === "function") {{
-    __ret = await __def.commands[__cmdId](mioclip.options, mioclip.context);
+    __ret = await __def.commands[__cmdId](mioclip.options, mioclip.context, __itemId);
 }} else if (__def && typeof __def.onCommand === "function") {{
-    __ret = await __def.onCommand(__cmdId, mioclip.options, mioclip.context);
+    __ret = await __def.onCommand(__cmdId, mioclip.options, mioclip.context, __itemId);
 }} else if (__cmdId === "open" && __def && typeof __def.open === "function") {{
-    __ret = await __def.open(mioclip.options, mioclip.context);
+    __ret = await __def.open(mioclip.options, mioclip.context, __itemId);
 }} else {{
     return null;
 }}
@@ -2417,5 +2658,102 @@ exports.actions = (input) => {
 
         let ok2 = populate_module(&src, None, &test_inv("go", &opts), 300).unwrap();
         assert_eq!(ok2[0].title, "ok");
+    }
+
+    #[test]
+    fn populate_module_command_reads_storage_sanitizes_and_blocks_side_effects() {
+        let root = std::env::temp_dir().join(format!(
+            "mioclip_pop_cmd_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let local_dir = root.join("local");
+        let sync_dir = root.join("sync");
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&local_dir).unwrap();
+        std::fs::create_dir_all(&sync_dir).unwrap();
+        crate::storage::set(
+            &local_dir,
+            "com.test.ql",
+            "apps",
+            serde_json::json!(["VS Code"]),
+            None,
+        )
+        .unwrap();
+        crate::storage::set(
+            &sync_dir,
+            "com.test.ql",
+            "group",
+            serde_json::json!("Work"),
+            None,
+        )
+        .unwrap();
+
+        let src = ScriptSource::Inline(
+            r#"
+module.exports = {
+  populateCommand(cmdId) {
+    const apps = mioclip.storage.get("apps") || [];
+    const group = mioclip.storage.sync.get("group") || "Other";
+    mioclip.storage.set("ignored", true);
+    let blocked = { fetch: false, dialog: false, secret: false };
+    try { mioclip.fetch("https://example.com"); } catch (_e) { blocked.fetch = true; }
+    try { mioclip.dialog.openFile(); } catch (_e) { blocked.dialog = true; }
+    try { mioclip.storage.secret.get("k"); } catch (_e) { blocked.secret = true; }
+    return [
+      { id: "app-1", title: apps[0] || "missing", icon: "code" },
+      { separator: true },
+      { title: group, icon: "folder", children: [{ id: "g-1", title: "Docs" }] },
+      { id: "dbg", title: JSON.stringify(blocked) },
+      { separator: true },
+      { separator: true }
+    ];
+  },
+  onCommand(cmdId, _opts, _ctx, itemId) {
+    mioclip.showText(cmdId + ":" + String(itemId));
+  }
+};
+"#
+            .into(),
+        );
+        let opts = HashMap::new();
+        let inv = test_inv("", &opts);
+        let items = crate::with_extension_scope(
+            Some(local_dir.clone()),
+            Some(sync_dir.clone()),
+            Some(data_dir.clone()),
+            "com.test.ql".into(),
+            || super::populate_module_command(&src, None, "launch", &inv, 300),
+        )
+        .unwrap();
+        assert_eq!(items.len(), 4); // trailing dup separators stripped
+        assert_eq!(items[0].id, "app-1");
+        assert_eq!(items[0].title, "VS Code");
+        assert!(items[1].separator);
+        assert_eq!(items[2].title, "Work");
+        assert_eq!(items[2].children.len(), 1);
+        assert_eq!(items[2].children[0].id, "g-1");
+        assert_eq!(
+            items[3].title,
+            r#"{"fetch":true,"dialog":true,"secret":true}"#
+        );
+        assert!(
+            crate::storage::get(&local_dir, "com.test.ql", "ignored")
+                .unwrap()
+                .is_null()
+        );
+
+        let eff_item =
+            super::execute_module_command(&src, None, "launch", Some("app-1"), None, &inv).unwrap();
+        assert!(matches!(eff_item, Effect::ShowResult { ref text, .. } if text == "launch:app-1"));
+
+        let eff_root =
+            super::execute_module_command(&src, None, "launch", None, None, &inv).unwrap();
+        assert!(matches!(eff_root, Effect::ShowResult { ref text, .. } if text == "launch:null"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -77,6 +77,7 @@ pub enum LiveAction {
     ExtensionCommand {
         extension_id: String,
         command_id: String,
+        item_id: Option<String>,
     },
     /// Parent submenu holder for an extension exposing ≥2 enabled commands on the Tools Bar.
     ExtensionCommandGroup,

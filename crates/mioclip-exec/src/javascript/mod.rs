@@ -156,7 +156,7 @@ fn clean_path_candidate(raw: &str) -> &str {
     raw.trim().trim_matches(['"', '\'', '`']).trim()
 }
 
-fn current_platform() -> &'static str {
+pub(crate) fn current_platform() -> &'static str {
     if cfg!(target_os = "windows") {
         "windows"
     } else if cfg!(target_os = "macos") {

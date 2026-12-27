@@ -314,7 +314,160 @@ fn make_button(target: LiveAction) -> LiveButton {
     }
 }
 
+fn populate_dynamic_command_items(
+    entries: &[ExtensionEntry],
+    prefs: &Settings,
+    ext_id: &str,
+    command_id: &str,
+) -> Vec<mioclip_exec::module_rt::DynamicCommandItem> {
+    let Some(entry) = entries
+        .iter()
+        .find(|e| e.is_enabled() && entry_id(e) == ext_id)
+    else {
+        return Vec::new();
+    };
+    let Some(ext) = entry.extension.as_ref() else {
+        return Vec::new();
+    };
+    let Some(script_source) = super::find_module_script_source(&ext.actions) else {
+        return Vec::new();
+    };
+    let stored = prefs.merged_extension_options_for(ext_id);
+    let resolved = mioclip_runtime::catalog::resolve_extension_options(ext, stored.as_ref());
+    let boolean_options = mioclip_runtime::catalog::resolve_boolean_options(ext);
+    let number_options = mioclip_runtime::catalog::resolve_number_options(ext);
+    let secret_options = mioclip_runtime::catalog::resolve_secret_options(ext);
+    let mut safe_options = (*resolved).clone();
+    for secret_key in secret_options.iter() {
+        safe_options.remove(secret_key);
+    }
+    let inv = mioclip_exec::Invocation {
+        full_text: "",
+        matched: "",
+        html: None,
+        markdown: None,
+        options: &safe_options,
+        boolean_options: Some(&boolean_options),
+        number_options: Some(&number_options),
+        item: None,
+        modifiers: mioclip_ext::keycombo::Modifiers::default(),
+        can_paste: false,
+        can_cut: false,
+        app_name: "",
+        process: "",
+        copy_shortcut: mioclip_core::manifest::CopyShortcut::default(),
+        paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
+        paste_settle_ms: None,
+    };
+    let base_dir = (!entry.path.as_os_str().is_empty()).then(|| entry.path.clone());
+    let res = mioclip_exec::with_extension_scope_full(
+        mioclip_runtime::settings::storage_dir(),
+        mioclip_runtime::settings::sync_storage_dir(),
+        None,
+        mioclip_runtime::settings::extension_data_dir(),
+        ext_id.to_owned(),
+        || {
+            mioclip_exec::module_rt::populate_module_command(
+                &script_source,
+                base_dir.as_deref(),
+                command_id,
+                &inv,
+                200,
+            )
+        },
+    );
+    match res {
+        Ok(items) => items,
+        Err(e) => {
+            tracing::warn!(
+                ext = %ext_id,
+                cmd = %command_id,
+                error = %e,
+                "populateCommand failed"
+            );
+            mioclip_core::diag_log::warn(
+                &format!("ext:{ext_id}"),
+                &format!("populateCommand({command_id}) failed: {e}"),
+            );
+            Vec::new()
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_dynamic_command_entries(
+    items: &[mioclip_exec::module_rt::DynamicCommandItem],
+    ext_id: &str,
+    cmd_id: &str,
+    top_count: usize,
+    root_idx: usize,
+    extra_buttons: &mut Vec<LiveButton>,
+    extra_roots: &mut Vec<usize>,
+) -> Vec<Value> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut pending_sep = false;
+    for item in items {
+        if item.separator && item.id.is_empty() && item.children.is_empty() {
+            if !out.is_empty() {
+                pending_sep = true;
+            }
+            continue;
+        }
+        if !item.children.is_empty() {
+            let children = append_dynamic_command_entries(
+                &item.children,
+                ext_id,
+                cmd_id,
+                top_count,
+                root_idx,
+                extra_buttons,
+                extra_roots,
+            );
+            if children.is_empty() {
+                continue;
+            }
+            let sep = pending_sep || (!out.is_empty() && item.separator);
+            pending_sep = false;
+            out.push(json!({
+                "id": 0,
+                "title": item.title,
+                "icon": item.icon.clone().or_else(|| Some("folder".to_owned())),
+                "separator": sep,
+                "deferredWait": false,
+                "primaryAction": false,
+                "children": children,
+            }));
+            continue;
+        }
+        if item.id.is_empty() {
+            continue;
+        }
+        let sep = pending_sep || (!out.is_empty() && item.separator);
+        pending_sep = false;
+        let id = (top_count + extra_buttons.len()) as u32;
+        extra_buttons.push(make_button(LiveAction::ExtensionCommand {
+            extension_id: ext_id.to_owned(),
+            command_id: cmd_id.to_owned(),
+            item_id: Some(item.id.clone()),
+        }));
+        extra_roots.push(root_idx);
+        out.push(json!({
+            "id": id,
+            "title": item.title,
+            "icon": item.icon.clone().or_else(|| Some("zap".to_owned())),
+            "separator": sep,
+            "deferredWait": false,
+            "primaryAction": false,
+            "children": [],
+        }));
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_submenu_entries(
+    entries_src: &[ExtensionEntry],
+    prefs: &Settings,
     child_ids: &[String],
     by_id: &HashMap<&str, &ToolsLayoutItem>,
     top_count: usize,
@@ -341,6 +494,8 @@ fn build_submenu_entries(
                 continue;
             }
             let children = build_submenu_entries(
+                entries_src,
+                prefs,
                 &item.folder_items,
                 by_id,
                 top_count,
@@ -353,23 +508,13 @@ fn build_submenu_entries(
             if children.is_empty() {
                 continue;
             }
-            if pending_sep {
-                entries.push(json!({
-                    "id": 0,
-                    "title": "",
-                    "icon": null,
-                    "separator": true,
-                    "deferredWait": false,
-                    "primaryAction": false,
-                    "children": [],
-                }));
-                pending_sep = false;
-            }
+            let sep = pending_sep;
+            pending_sep = false;
             entries.push(json!({
                 "id": 0,
                 "title": item.title,
                 "icon": item.icon.clone().or_else(|| Some("folder".to_owned())),
-                "separator": false,
+                "separator": sep,
                 "deferredWait": false,
                 "primaryAction": false,
                 "children": children,
@@ -379,29 +524,51 @@ fn build_submenu_entries(
         if !item.enabled {
             continue;
         }
-        if pending_sep {
-            entries.push(json!({
-                "id": 0,
-                "title": "",
-                "icon": null,
-                "separator": true,
-                "deferredWait": false,
-                "primaryAction": false,
-                "children": [],
-            }));
-            pending_sep = false;
+        let sep = pending_sep;
+        pending_sep = false;
+        {
+            let dyn_items = populate_dynamic_command_items(
+                entries_src,
+                prefs,
+                &item.extension_id,
+                &item.command_id,
+            );
+            if !dyn_items.is_empty() {
+                let dyn_children = append_dynamic_command_entries(
+                    &dyn_items,
+                    &item.extension_id,
+                    &item.command_id,
+                    top_count,
+                    root_idx,
+                    extra_buttons,
+                    extra_roots,
+                );
+                if !dyn_children.is_empty() {
+                    entries.push(json!({
+                        "id": 0,
+                        "title": item.title,
+                        "icon": item.icon.clone().or_else(|| Some("zap".to_owned())),
+                        "separator": sep,
+                        "deferredWait": false,
+                        "primaryAction": false,
+                        "children": dyn_children,
+                    }));
+                    continue;
+                }
+            }
         }
         let id = (top_count + extra_buttons.len()) as u32;
         extra_buttons.push(make_button(LiveAction::ExtensionCommand {
             extension_id: item.extension_id.clone(),
             command_id: item.command_id.clone(),
+            item_id: None,
         }));
         extra_roots.push(root_idx);
         entries.push(json!({
             "id": id,
             "title": item.title,
             "icon": item.icon.clone().or_else(|| Some("zap".to_owned())),
-            "separator": false,
+            "separator": sep,
             "deferredWait": false,
             "primaryAction": false,
             "children": [],
@@ -488,13 +655,11 @@ pub fn build_tools_bar_payload(
     }
 
     // Reserve top-level slots lazily after filtering empty folders & deduping separators.
-    let mut filtered_top: Vec<(TopNode, Vec<Value>)> = Vec::new();
+    let mut filtered_top: Vec<(TopNode, bool, Vec<Value>)> = Vec::new();
     let mut extra_buttons: Vec<LiveButton> = Vec::new();
     let mut extra_roots: Vec<usize> = Vec::new();
     let mut pending_sep = false;
 
-    // Temporary ID offset; fixed up once `top_count` is known.
-    let mut id_patches: Vec<(usize, usize)> = Vec::new();
     for node in raw_top {
         match node {
             TopNode::Separator => {
@@ -502,12 +667,30 @@ pub fn build_tools_bar_payload(
                     pending_sep = true;
                 }
             }
-            TopNode::Command { .. } => {
-                if pending_sep {
-                    filtered_top.push((TopNode::Separator, Vec::new()));
-                    pending_sep = false;
-                }
-                filtered_top.push((node, Vec::new()));
+            TopNode::Command {
+                ref extension_id,
+                ref command_id,
+                ..
+            } => {
+                let root_idx = filtered_top.len();
+                let dyn_items =
+                    populate_dynamic_command_items(entries, prefs, extension_id, command_id);
+                let submenu = if dyn_items.is_empty() {
+                    Vec::new()
+                } else {
+                    append_dynamic_command_entries(
+                        &dyn_items,
+                        extension_id,
+                        command_id,
+                        0,
+                        root_idx,
+                        &mut extra_buttons,
+                        &mut extra_roots,
+                    )
+                };
+                let sep = pending_sep;
+                pending_sep = false;
+                filtered_top.push((node, sep, submenu));
             }
             TopNode::Folder {
                 ref title,
@@ -515,9 +698,11 @@ pub fn build_tools_bar_payload(
                 ref children,
             } => {
                 let before_len = extra_buttons.len();
-                let root_idx = filtered_top.len() + usize::from(pending_sep);
+                let root_idx = filtered_top.len();
                 let mut visiting = HashSet::new();
                 let sub = build_submenu_entries(
+                    entries,
+                    prefs,
                     children,
                     &by_id,
                     0,
@@ -531,18 +716,15 @@ pub fn build_tools_bar_payload(
                     extra_roots.truncate(before_len);
                     continue;
                 }
-                if pending_sep {
-                    filtered_top.push((TopNode::Separator, Vec::new()));
-                    pending_sep = false;
-                }
-                let node_pos = filtered_top.len();
-                id_patches.push((node_pos, before_len));
+                let sep = pending_sep;
+                pending_sep = false;
                 filtered_top.push((
                     TopNode::Folder {
                         title: title.clone(),
                         icon: icon.clone(),
                         children: Vec::new(),
                     },
+                    sep,
                     sub,
                 ));
             }
@@ -550,17 +732,13 @@ pub fn build_tools_bar_payload(
     }
 
     let top_count = filtered_top.len();
-    let any_real_item = filtered_top
-        .iter()
-        .any(|(n, _)| !matches!(n, TopNode::Separator));
-    if !any_real_item {
+    if filtered_top.is_empty() {
         return None;
     }
 
     fn shift_submenu_ids(entries: &mut [Value], offset: u32) {
         for e in entries {
             if let Some(id) = e.get("id").and_then(Value::as_u64)
-                && e.get("separator").and_then(Value::as_bool) != Some(true)
                 && e.get("children")
                     .and_then(Value::as_array)
                     .is_some_and(|c| c.is_empty())
@@ -575,38 +753,33 @@ pub fn build_tools_bar_payload(
 
     let mut top_buttons = Vec::with_capacity(top_count);
     let mut labels = Vec::with_capacity(top_count);
-    for (node, mut submenu) in filtered_top {
+    for (node, sep_before, mut submenu) in filtered_top {
         match node {
-            TopNode::Separator => {
-                top_buttons.push(make_button(LiveAction::ExtensionCommandGroup));
-                labels.push(json!({
-                    "title": "",
-                    "icon": null,
-                    "separator": true,
-                    "deferredWait": false,
-                    "hasSubmenu": false,
-                    "primaryAction": false,
-                    "submenu": [],
-                }));
-            }
+            TopNode::Separator => {}
             TopNode::Command {
                 title,
                 icon,
                 extension_id,
                 command_id,
+                ..
             } => {
+                let has_submenu = !submenu.is_empty();
+                if has_submenu {
+                    shift_submenu_ids(&mut submenu, top_count as u32);
+                }
                 top_buttons.push(make_button(LiveAction::ExtensionCommand {
                     extension_id,
                     command_id,
+                    item_id: None,
                 }));
                 labels.push(json!({
                     "title": title,
                     "icon": icon.or_else(|| Some("zap".to_owned())),
-                    "separator": false,
+                    "separator": sep_before,
                     "deferredWait": false,
-                    "hasSubmenu": false,
+                    "hasSubmenu": has_submenu,
                     "primaryAction": false,
-                    "submenu": [],
+                    "submenu": submenu,
                 }));
             }
             TopNode::Folder { title, icon, .. } => {
@@ -615,7 +788,7 @@ pub fn build_tools_bar_payload(
                 labels.push(json!({
                     "title": title,
                     "icon": icon.or_else(|| Some("folder".to_owned())),
-                    "separator": false,
+                    "separator": sep_before,
                     "deferredWait": false,
                     "hasSubmenu": true,
                     "primaryAction": false,
@@ -1222,5 +1395,235 @@ mod tests {
 
         entries[0].state = mioclip_ext::registry::ExtensionState::Disabled;
         assert!(!has_enabled_tools_commands(&entries, &prefs));
+    }
+
+    #[test]
+    fn dynamic_command_submenu_expands_top_level_and_inside_folder() {
+        let dir = std::env::temp_dir().join(format!(
+            "mioclip_dyn_cmd_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let pkg = dir.join("ql.mioclipext");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("Config.yaml"),
+            "name: Quick Launch\nidentifier: ext.ql\nicon: rocket\ncommands:\n  - id: launch\n    title: Quick Launch\n    icon: rocket\nmodule: main.js\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg.join("main.js"),
+            r#"
+module.exports = {
+  populateCommand() {
+    return [
+      { id: "vscode", title: "VS Code", icon: "code" },
+      { title: "Work", icon: "folder", children: [{ id: "docs", title: "Docs", icon: "file" }] }
+    ];
+  }
+};
+"#,
+        )
+        .unwrap();
+        let entry = mioclip_ext::registry::scan_directory(&dir)
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("scanned entry");
+        let prefs = Settings::default();
+        let (btns, roots, labels, _) = build_tools_bar_payload(
+            std::slice::from_ref(&entry),
+            &prefs,
+            100.0,
+            100.0,
+            Some([0.0, 0.0, 1920.0, 1080.0]),
+        )
+        .expect("dynamic payload");
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0]["hasSubmenu"], true);
+        assert_eq!(labels[0]["submenu"].as_array().unwrap().len(), 2);
+        assert_eq!(labels[0]["submenu"][0]["id"], 1);
+        assert_eq!(labels[0]["submenu"][1]["children"][0]["id"], 2);
+        assert_eq!(roots, vec![0, 0, 0]);
+        assert!(matches!(
+            &btns[1].target,
+            LiveAction::ExtensionCommand { extension_id, command_id, item_id }
+                if extension_id == "ext.ql" && command_id == "launch" && item_id.as_deref() == Some("vscode")
+        ));
+        assert!(matches!(
+            &btns[2].target,
+            LiveAction::ExtensionCommand { extension_id, command_id, item_id }
+                if extension_id == "ext.ql" && command_id == "launch" && item_id.as_deref() == Some("docs")
+        ));
+
+        // Inside a user folder, dynamic submenu nests cleanly too.
+        let mut prefs_folder = Settings::default();
+        prefs_folder.tools_folders.push(ExtensionFolder {
+            id: "mioclip.tools.folder.ql".into(),
+            name: "Apps".into(),
+            items: vec!["ext.ql#launch".into()],
+            icon: None,
+        });
+        prefs_folder.tools_order = vec!["mioclip.tools.folder.ql".into()];
+        let (btns_f, roots_f, labels_f, _) = build_tools_bar_payload(
+            &[entry],
+            &prefs_folder,
+            100.0,
+            100.0,
+            Some([0.0, 0.0, 1920.0, 1080.0]),
+        )
+        .expect("nested dynamic payload");
+        assert_eq!(labels_f.len(), 1);
+        assert_eq!(labels_f[0]["submenu"][0]["title"], "Quick Launch");
+        assert_eq!(labels_f[0]["submenu"][0]["children"][0]["id"], 1);
+        assert_eq!(btns_f.len(), 3);
+        assert_eq!(roots_f, vec![0, 0, 0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tools_bar_separators_attach_to_next_entry_without_empty_items() {
+        let dir = std::env::temp_dir().join(format!(
+            "mioclip_sep_cmd_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let pkg = dir.join("ql.mioclipext");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("Config.yaml"),
+            "name: Quick Launch\nidentifier: ext.ql\nicon: rocket\ncommands:\n  - id: launch\n    title: Quick Launch\n    icon: rocket\nmodule: main.js\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg.join("main.js"),
+            r#"
+module.exports = {
+  populateCommand() {
+    return [
+      { separator: true },
+      { id: "vscode", title: "VS Code", icon: "code" },
+      { separator: true },
+      { id: "__manage__", title: "管理快捷启动…", icon: "settings-2" }
+    ];
+  }
+};
+"#,
+        )
+        .unwrap();
+        let ql = mioclip_ext::registry::scan_directory(&dir)
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("scanned entry");
+        let clip = mk_entry(
+            "ext.clip",
+            "Clip",
+            Some("clipboard"),
+            vec![ExtensionCommand {
+                id: "open".into(),
+                title: "Clip".into(),
+                mode: CommandMode::Panel,
+                icon: None,
+            }],
+        );
+        let other = mk_entry(
+            "ext.other",
+            "Other",
+            Some("star"),
+            vec![ExtensionCommand {
+                id: "run".into(),
+                title: "Other".into(),
+                mode: CommandMode::Panel,
+                icon: None,
+            }],
+        );
+        let entries = vec![clip, ql, other];
+
+        // 1. Top-level separator + dynamic submenu separator.
+        let prefs = Settings {
+            tools_order: vec![
+                "ext.clip#open".into(),
+                "mioclip.tools.separator.1".into(),
+                "ext.ql#launch".into(),
+            ],
+            ..Default::default()
+        };
+        let (btns, roots, labels, _) = build_tools_bar_payload(
+            &entries,
+            &prefs,
+            100.0,
+            100.0,
+            Some([0.0, 0.0, 1920.0, 1080.0]),
+        )
+        .expect("payload with separators");
+        assert_eq!(labels.len(), 3);
+        assert!(
+            labels
+                .iter()
+                .all(|l| !l["title"].as_str().unwrap_or("").is_empty())
+        );
+        assert_eq!(labels[0]["title"], "Clip");
+        assert_eq!(labels[0]["separator"], false);
+        assert_eq!(labels[1]["title"], "Quick Launch");
+        assert_eq!(labels[1]["separator"], true);
+        assert_eq!(labels[2]["title"], "Other");
+        assert_eq!(labels[2]["separator"], false);
+
+        let ql_sub = labels[1]["submenu"].as_array().unwrap();
+        assert_eq!(ql_sub.len(), 2);
+        assert_eq!(ql_sub[0]["title"], "VS Code");
+        assert_eq!(ql_sub[0]["separator"], false);
+        assert_eq!(ql_sub[0]["id"], 3);
+        assert_eq!(ql_sub[1]["title"], "管理快捷启动…");
+        assert_eq!(ql_sub[1]["separator"], true);
+        assert_eq!(ql_sub[1]["id"], 4);
+        assert_eq!(roots, vec![0, 1, 2, 1, 1]);
+        assert!(matches!(
+            &btns[4].target,
+            LiveAction::ExtensionCommand { extension_id, command_id, item_id }
+                if extension_id == "ext.ql" && command_id == "launch" && item_id.as_deref() == Some("__manage__")
+        ));
+
+        // 2. Folder submenu separator attaches to next real entry (no empty item).
+        let mut prefs_folder = Settings::default();
+        prefs_folder.tools_folders.push(ExtensionFolder {
+            id: "mioclip.tools.folder.mix".into(),
+            name: "Mix".into(),
+            items: vec![
+                "ext.clip#open".into(),
+                "mioclip.tools.separator.in".into(),
+                "ext.other#run".into(),
+            ],
+            icon: None,
+        });
+        prefs_folder.tools_order = vec!["mioclip.tools.folder.mix".into()];
+        let (btns_f, roots_f, labels_f, _) = build_tools_bar_payload(
+            &entries,
+            &prefs_folder,
+            100.0,
+            100.0,
+            Some([0.0, 0.0, 1920.0, 1080.0]),
+        )
+        .expect("folder separator payload");
+        let f_sub = labels_f[0]["submenu"].as_array().unwrap();
+        assert_eq!(f_sub.len(), 2);
+        assert_eq!(f_sub[0]["title"], "Clip");
+        assert_eq!(f_sub[0]["separator"], false);
+        assert_eq!(f_sub[0]["id"], 2);
+        assert_eq!(f_sub[1]["title"], "Other");
+        assert_eq!(f_sub[1]["separator"], true);
+        assert_eq!(f_sub[1]["id"], 3);
+        // Top level has Mix (0) + unplaced Quick Launch (1); extra buttons are Mix(2,3) + QL(4,5).
+        assert_eq!(labels_f.len(), 2);
+        assert_eq!(btns_f.len(), 6);
+        assert_eq!(roots_f, vec![0, 1, 0, 0, 1, 1]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

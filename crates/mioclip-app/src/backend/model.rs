@@ -52,6 +52,7 @@ pub(crate) enum PreparedAction {
     RunExtensionCommand {
         extension_id: String,
         command_id: String,
+        item_id: Option<String>,
         target_hwnd: isize,
     },
 }
@@ -1391,9 +1392,11 @@ impl Model {
             mioclip_runtime::types::LiveAction::ExtensionCommand {
                 extension_id,
                 command_id,
+                item_id,
             } => {
                 let ext_id = extension_id.clone();
                 let cmd_id = command_id.clone();
+                let item_id = item_id.clone();
                 let target_hwnd = anchor.map_or(self.source, |a| a.3);
                 self.stats.record_extension(&ext_id, stats::LocalNow::now());
                 self.buttons.clear();
@@ -1409,6 +1412,7 @@ impl Model {
                 return Some(PreparedAction::RunExtensionCommand {
                     extension_id: ext_id,
                     command_id: cmd_id,
+                    item_id,
                     target_hwnd,
                 });
             }

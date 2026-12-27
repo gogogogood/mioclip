@@ -340,11 +340,15 @@ pub(crate) fn render_container_node(
             if let Some(mh) = max_height {
                 sc = sc.max_h(px(*mh));
             }
-            if height.is_none()
-                && max_height.is_none()
-                && st.as_ref().is_some_and(|s| s.flex.is_some())
-            {
-                sc = sc.flex_1();
+            if height.is_none() && max_height.is_none() {
+                if st
+                    .as_ref()
+                    .is_some_and(|s| s.flex.is_some() || s.height.is_some())
+                {
+                    sc = sc.flex_1();
+                } else if let Some(mh) = st.as_ref().and_then(|s| s.max_height) {
+                    sc = sc.max_h(px(mh));
+                }
             }
             if scrollbar
                 .as_deref()

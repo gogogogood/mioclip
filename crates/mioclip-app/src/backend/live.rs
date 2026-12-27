@@ -524,9 +524,15 @@ impl AppBackend for LiveBackend {
             PreparedAction::RunExtensionCommand {
                 extension_id,
                 command_id,
+                item_id,
                 target_hwnd,
             } => {
-                let _ = self.run_extension_command(&extension_id, &command_id, target_hwnd);
+                let _ = self.run_extension_command_with_item(
+                    &extension_id,
+                    &command_id,
+                    item_id.as_deref(),
+                    target_hwnd,
+                );
                 "done".into()
             }
             PreparedAction::RunModule {
@@ -754,10 +760,15 @@ impl AppBackend for LiveBackend {
                 PreparedAction::RunExtensionCommand {
                     extension_id,
                     command_id,
+                    item_id,
                     target_hwnd,
                 } => {
-                    let _ =
-                        LiveBackend.run_extension_command(&extension_id, &command_id, target_hwnd);
+                    let _ = LiveBackend.run_extension_command_with_item(
+                        &extension_id,
+                        &command_id,
+                        item_id.as_deref(),
+                        target_hwnd,
+                    );
                     "done".into()
                 }
                 PreparedAction::RunModule {
@@ -2151,6 +2162,18 @@ impl AppBackend for LiveBackend {
     }
 
     fn run_extension_command(&self, ext_id: &str, command_id: &str, target_hwnd: isize) -> bool {
+        self.run_extension_command_with_item(ext_id, command_id, None, target_hwnd)
+    }
+}
+
+impl LiveBackend {
+    fn run_extension_command_with_item(
+        &self,
+        ext_id: &str,
+        command_id: &str,
+        item_id: Option<&str>,
+        target_hwnd: isize,
+    ) -> bool {
         ensure_host_bridge_and_events();
         let (x, y) = self
             .cursor_pos_dip()
@@ -2252,6 +2275,7 @@ impl AppBackend for LiveBackend {
             (bid, ctx, effective_target, command_id.to_owned())
         };
         let (bubble_id, ctx, effective_target, cmd_id) = prepared;
+        let item_owned = item_id.map(str::to_owned);
         let anchor: PopupAnchor = (x, y, "below", effective_target, work_area);
         let _ = std::thread::Builder::new()
             .name("mioclip-ext-cmd".into())
@@ -2260,12 +2284,24 @@ impl AppBackend for LiveBackend {
                 let emitted_card = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let emitted_cb = Arc::clone(&emitted_card);
                 mioclip_exec::with_cancel(Arc::clone(&cancel), || {
-                    action_runner::run_module_command_with_callbacks(&ctx, &cmd_id, move |fb| {
-                        if matches!(fb, action_runner::ActionFeedback::Ui { .. }) {
-                            emitted_cb.store(true, Ordering::Release);
-                        }
-                        deliver_feedback_with_bubble(Some(anchor), None, 0, bubble_id, &c_fb, fb);
-                    });
+                    action_runner::run_module_command_with_callbacks(
+                        &ctx,
+                        &cmd_id,
+                        item_owned.as_deref(),
+                        move |fb| {
+                            if matches!(fb, action_runner::ActionFeedback::Ui { .. }) {
+                                emitted_cb.store(true, Ordering::Release);
+                            }
+                            deliver_feedback_with_bubble(
+                                Some(anchor),
+                                None,
+                                0,
+                                bubble_id,
+                                &c_fb,
+                                fb,
+                            );
+                        },
+                    );
                 });
                 let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
                 if m.ui_cancels

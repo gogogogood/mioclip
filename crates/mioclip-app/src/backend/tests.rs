@@ -703,8 +703,8 @@ fn tools_bar_builds_direct_button_for_single_command_and_submenu_for_multi_comma
     assert_eq!(roots, vec![0, 1, 2]);
     assert!(matches!(
         &btns[0].target,
-        mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id }
-            if extension_id == "ext.single" && command_id == "open"
+        mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id, item_id }
+            if extension_id == "ext.single" && command_id == "open" && item_id.is_none()
     ));
 
     // 2. Grouping multi-extension commands into a tools folder folds them into a submenu.
@@ -736,8 +736,8 @@ fn tools_bar_builds_direct_button_for_single_command_and_submenu_for_multi_comma
     assert_eq!(btns2.len(), 3);
     assert!(matches!(
         &btns2[2].target,
-        mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id }
-            if extension_id == "ext.multi" && command_id == "b"
+        mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id, item_id }
+            if extension_id == "ext.multi" && command_id == "b" && item_id.is_none()
     ));
 
     // 4. Disabling all commands hides all items (returns None).
