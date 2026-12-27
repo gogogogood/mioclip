@@ -363,7 +363,14 @@ pub(super) fn build_open_detached_bubble(
                 #[cfg(not(target_os = "macos"))]
                 let activate_on_open = !initial_on_top;
                 pin_attrs.activate = Some(activate_on_open);
-                pin_attrs.close_on_blur = Some(auto_dismiss);
+                // On Windows/Linux, destroying the transient selection bar right before opening
+                // an `auto_dismiss` panel can briefly bounce focus back to an open MioClip Main
+                // Window and immediately trigger `close_on_blur`. Arm it after focus settles.
+                #[cfg(target_os = "macos")]
+                let initial_close_on_blur = auto_dismiss;
+                #[cfg(not(target_os = "macos"))]
+                let initial_close_on_blur = false;
+                pin_attrs.close_on_blur = Some(initial_close_on_blur);
                 // Card sessions handle Escape via the 7-level priority chain (Confirm -> ViewStack pop -> close).
                 pin_attrs.close_on_escape = Some(auto_dismiss && res.ui_doc.is_none());
                 pin_attrs.focusable = Some(true);
@@ -779,6 +786,24 @@ pub(super) fn build_open_detached_bubble(
                                         let mut attrs = WindowAttributes::default();
                                         attrs.level = Some(WindowLevel::Normal);
                                         wr_norm.set(attrs);
+                                    }
+                                });
+                            });
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        if auto_dismiss {
+                            let wr_blur = wr.clone();
+                            let top_blur = always_on_top_sig;
+                            owner_pin.run(|| {
+                                spawn(async move {
+                                    timer(Duration::from_millis(180)).await;
+                                    let still_open = pinned_windows
+                                        .try_with(|wins| wins.iter().any(|e| e.pin_id == pin_id))
+                                        .unwrap_or(false);
+                                    if still_open && !top_blur.get_untracked() {
+                                        let mut attrs = WindowAttributes::default();
+                                        attrs.close_on_blur = Some(true);
+                                        wr_blur.set(attrs);
                                     }
                                 });
                             });

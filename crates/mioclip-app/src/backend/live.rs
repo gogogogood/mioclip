@@ -2639,7 +2639,10 @@ pub(super) fn trigger_tools_bar_with_source(
     let (target_hwnd, remember_hwnd, poll_source) = match actual_fg {
         Some(h) => {
             let raw = h.0 as isize;
-            (raw, !win::is_current_process_window(h), raw)
+            let is_own = win::is_current_process_window(h);
+            // Keep `poll_source = 0` when opened over MioClip's own window so transient
+            // foreground-PID observer lag cannot prematurely dismiss the bar.
+            (raw, !is_own, if is_own { 0 } else { raw })
         }
         None => (m.last_source, false, 0),
     };
