@@ -16,8 +16,7 @@
     {
       "name": "MioClip Extension",
       "extensions": [
-        "mioclipextz",
-        "popclipextz"
+        "mioclipextz"
       ],
       "role": "viewer"
     },

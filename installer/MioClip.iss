@@ -37,6 +37,7 @@ WizardStyle=modern
 CloseApplications=force
 CloseApplicationsFilter=*.exe
 RestartApplications=no
+ChangesAssociations=yes
 
 [Languages]
 Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
@@ -56,6 +57,25 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [Icons]
 Name: "{autoprograms}\MioClip"; Filename: "{app}\MioClip.exe"; AppUserModelID: "com.unifan.mioclip"
 Name: "{autodesktop}\MioClip"; Filename: "{app}\MioClip.exe"; AppUserModelID: "com.unifan.mioclip"; Tasks: desktopicon
+
+[Registry]
+; .mioclipextz extension package association
+Root: HKA; Subkey: "Software\Classes\.mioclipextz"; ValueType: string; ValueName: ""; ValueData: "MioClip.Extension"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\MioClip.Extension"; ValueType: string; ValueName: ""; ValueData: "MioClip Extension Package"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\MioClip.Extension\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\MioClip.exe,0"
+Root: HKA; Subkey: "Software\Classes\MioClip.Extension\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\MioClip.exe"" ""%1"""
+
+; .miocliprules rules file association
+Root: HKA; Subkey: "Software\Classes\.miocliprules"; ValueType: string; ValueName: ""; ValueData: "MioClip.Rules"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\MioClip.Rules"; ValueType: string; ValueName: ""; ValueData: "MioClip Rules File"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\MioClip.Rules\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\MioClip.exe,0"
+Root: HKA; Subkey: "Software\Classes\MioClip.Rules\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\MioClip.exe"" ""%1"""
+
+; mioclip:// URL scheme
+Root: HKA; Subkey: "Software\Classes\mioclip"; ValueType: string; ValueName: ""; ValueData: "URL:MioClip Protocol"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\mioclip"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\mioclip\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\MioClip.exe,0"
+Root: HKA; Subkey: "Software\Classes\mioclip\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\MioClip.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\MioClip.exe"; Description: "{cm:LaunchProgram,MioClip}"; Flags: nowait postinstall skipifsilent
