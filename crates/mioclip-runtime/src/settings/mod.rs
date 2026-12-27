@@ -80,6 +80,11 @@ fn prune_empty_nested_maps(
 /// Bumped when a change needs migrating rather than merely defaulting.
 pub const CURRENT_VERSION: u64 = 1;
 
+/// Current interactive onboarding wizard version.
+/// Stored as an integer in machine-local `local/locals.json` (`0` = not yet shown).
+/// Bump this integer to re-show onboarding to existing users when major new gestures ship.
+pub const CURRENT_ONBOARDING_VERSION: u32 = 1;
+
 pub const CURRENT_PLATFORM: &str = if cfg!(target_os = "windows") {
     "windows"
 } else if cfg!(target_os = "macos") {
@@ -455,6 +460,9 @@ pub struct Settings {
     /// (0 = Strict 6 DIP, 1 = Normal 10 DIP, 2 = Relaxed 16 DIP).
     /// Stored strictly in `local/locals.json`.
     pub tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity,
+    /// Machine-local completed onboarding wizard version (`0` = never shown).
+    /// Stored strictly in `local/locals.json` so each device runs interactive guides once.
+    pub onboarding_version: u32,
     /// Machine-local global hotkey that processes the current clipboard text directly.
     /// Non-empty means enabled; stored strictly in `local/locals.json`.
     pub clipboard_hotkey: String,
@@ -524,6 +532,7 @@ impl Default for Settings {
             tools_hotkey: String::new(),
             tools_extra_trigger: ToolsExtraTrigger::default(),
             tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity::default(),
+            onboarding_version: 0,
             clipboard_hotkey: String::new(),
             extension_app_filters: std::collections::HashMap::new(),
             store_sources: Vec::new(),
@@ -573,6 +582,7 @@ const KNOWN: &[&str] = &[
     "tools hotkey",
     "tools extra trigger",
     "tools middle hold sensitivity",
+    "onboarding version",
     "clipboard hotkey",
     "extension app filters",
     "store sources",
@@ -803,6 +813,18 @@ impl Settings {
             Some(other) => warnings.push(format!(
                 "\"tools middle hold sensitivity\" should be an integer, found {other}; using {}",
                 settings.tools_middle_hold_sensitivity.as_u8()
+            )),
+        }
+        match map.get("onboarding version") {
+            None => {}
+            Some(Value::Number(n)) => match n.as_u64().and_then(|v| u32::try_from(v).ok()) {
+                Some(ver) => settings.onboarding_version = ver,
+                None => warnings.push(format!(
+                    "\"onboarding version\" should be a non-negative integer, found {n}; using 0"
+                )),
+            },
+            Some(other) => warnings.push(format!(
+                "\"onboarding version\" should be an integer, found {other}; using 0"
             )),
         }
         if let Some(Value::Object(obj)) = map.get("command hotkeys") {
@@ -1413,6 +1435,7 @@ impl Settings {
             "tools hotkey": self.tools_hotkey,
             "tools extra trigger": self.tools_extra_trigger.as_u8(),
             "tools middle hold sensitivity": self.tools_middle_hold_sensitivity.as_u8(),
+            "onboarding version": self.onboarding_version,
             "clipboard hotkey": self.clipboard_hotkey,
         }) {
             Value::Object(map) => map,

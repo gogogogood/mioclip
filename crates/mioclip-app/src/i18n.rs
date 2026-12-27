@@ -158,6 +158,89 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "系统与快捷键" => "System and shortcuts",
         "快捷键与触发" => "Shortcuts & triggers",
         "启动与系统" => "Startup & system",
+        "欢迎使用 MioClip" => "Welcome to MioClip",
+        "选中文字即弹出" => "Pop up on selection",
+        "快捷粘贴" => "Quick Paste",
+        "输入框内长按或双击" => "Hold or double-click",
+        "随时呼出常用工具" => "Quick tools anywhere",
+        "新手引导" => "Onboarding Guide",
+        "打开新手引导" => "Open Guide",
+        "随时重新体验划词、长按/双击粘贴与快捷工具条" => {
+            "Replay selection, hold/double-click paste, and tools bar guide"
+        }
+        "轻量常驻的划词与快捷工具条。花 30 秒跟着动手体验 3 个核心操作。" => {
+            "A lightweight selection & quick tools bar. Try 3 core gestures in 30 seconds."
+        }
+        "长按快捷粘贴" => "Hold to Paste",
+        "授予辅助功能权限" => "Grant Accessibility Permission",
+        "macOS 需要此权限才能识别划词手势与长按操作，授权后会自动进入可用状态。" => {
+            "macOS requires this permission to detect selection and hold gestures."
+        }
+        "尚未检测到辅助功能权限，请点击下方按钮前往系统设置开启" => {
+            "Permission not granted yet. Click below to enable it in System Settings."
+        }
+        "已获得辅助功能权限，可以继续下一步体验" => {
+            "Accessibility permission granted. You're ready to continue."
+        }
+        "前往系统设置授权" => "Open System Settings",
+        "第一步：划词弹出动作条" => "Step 1: Select text to pop up",
+        "拖动选中下方示例框中的任意文字，真实体验动作条弹出。" => {
+            "Drag to select any text below to summon the live action bar."
+        }
+        "划词练习文本框" => "Selection practice text box",
+        "等待触发：请用鼠标拖动选中上方文字" => {
+            "Waiting: drag to select the text above"
+        }
+        "已弹出并复制成功！继续体验下一步吧" => {
+            "Action bar shown & copied! Ready for the next step."
+        }
+        "已弹出动作条！可点「复制」或「转大写」试试，也可以直接继续" => {
+            "Action bar popped up! Try Copy or Uppercase, or continue."
+        }
+        "第二步：长按或双击弹出粘贴" => "Step 2: Hold or double-click to paste",
+        "在下方可编辑输入框内按住鼠标左键约 0.5 秒不动，或直接双击输入框，即可弹出「粘贴」。" => {
+            "Press and hold for ~0.5s, or double-click inside the input below to pop up Paste."
+        }
+        "在这里长按左键或双击，弹出粘贴按钮" => {
+            "Hold or double-click here to pop up Paste"
+        }
+        "粘贴练习输入框" => "Paste practice input",
+        "等待触发：在上方输入框内长按左键不动，或直接双击" => {
+            "Waiting: press & hold or double-click inside the box above"
+        }
+        "已成功弹出并粘贴！继续最后一步" => {
+            "Pasted successfully! On to the final step."
+        }
+        "已弹出粘贴动作条！点击「粘贴」试试，也可以直接继续" => {
+            "Paste bar popped up! Try clicking Paste, or continue."
+        }
+        "第三步：快捷工具条" => "Step 3: Quick Tools Bar",
+        "长按鼠标中键约 0.3 秒即可在光标处呼出示例工具条（游戏与全屏自动静默）。" => {
+            "Hold the middle mouse button for ~0.3s to summon the demo tools bar (paused in games & fullscreen)."
+        }
+        "未检测到带中键的外接鼠标，点击下方按钮即可直接预览示例工具条。" => {
+            "No external 3-button mouse detected. Click below to preview the demo tools bar."
+        }
+        "使用触控板或没有鼠标中键？" => "Using a trackpad or no middle button?",
+        "日常可在「偏好设置 → 快捷键与触发」绑定快捷键" => {
+            "Bind a shortcut anytime in Settings -> Shortcuts & triggers"
+        }
+        "直接预览" => "Preview now",
+        "预览示例工具条" => "Preview demo tools bar",
+        "等待触发：长按鼠标中键或点击上方预览按钮" => {
+            "Waiting: hold middle-click or click the preview button above"
+        }
+        "体验完成！点击右下角即可进入 MioClip" => {
+            "All set! Click Finish to open MioClip."
+        }
+        "工具条已弹出！点一下示例命令试试，或直接完成引导" => {
+            "Tools bar opened! Try a demo command, or finish anytime."
+        }
+        "跳过引导" => "Skip",
+        "上一步" => "Back",
+        "开始体验" => "Get Started",
+        "下一步" => "Next",
+        "完成" => "Finish",
         "应用" => "Apply",
         "保存失败" => "Could not save settings",
         "快捷键已被占用或格式无效" => "Shortcut unavailable or invalid",

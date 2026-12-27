@@ -50,12 +50,13 @@ impl Engine {
 
     pub fn capture(&self, trigger: &Trigger, triggered_by_user: bool) -> Option<Selection> {
         let trigger_hwnd = win::to_hwnd(trigger.hwnd);
-        if !triggered_by_user && win::is_current_process_window(trigger_hwnd) {
+        let tutorial_own = crate::tutorial_allow_own_window();
+        if !triggered_by_user && !tutorial_own && win::is_current_process_window(trigger_hwnd) {
             tracing::debug!("gesture inside MioClip's own window; ignoring");
             return None;
         }
         let mut hwnd = win::foreground_window()?;
-        if !triggered_by_user && win::is_current_process_window(hwnd) {
+        if !triggered_by_user && !tutorial_own && win::is_current_process_window(hwnd) {
             // Right after dragging directly from MioClip onto another app's window, macOS
             // may momentarily still report MioClip as frontmost before activation settles.
             if trigger.hwnd != 0 && !win::is_current_process_window(trigger_hwnd) {
@@ -74,15 +75,62 @@ impl Engine {
                 return None;
             }
         }
+        let allow_tutorial_own = tutorial_own
+            && (win::is_current_process_window(hwnd)
+                || win::is_current_process_window(trigger_hwnd));
 
         let process = win::process_name(hwnd).unwrap_or_default();
+        let is_ibeam =
+            win::is_cursor_ibeam(trigger.down_cursor) || win::is_cursor_ibeam(trigger.up_cursor);
+
+        // Pure-memory onboarding fast path: never call AXUIElement on our own PID
+        // (HIServices invokes AppKit synchronously on this background thread -> SIGABRT),
+        // and never emit synthetic Cmd+C or touch the user's real clipboard.
+        if allow_tutorial_own {
+            if trigger.kind == TriggerKind::Hold {
+                if !is_ibeam {
+                    return None;
+                }
+                return Some(Selection {
+                    text: String::new(),
+                    html: None,
+                    deferred: false,
+                    method: CaptureMethod::None,
+                    pos_level: PosLevel::MouseSingle,
+                    mouse_start: trigger.mouse_start,
+                    mouse_end: trigger.mouse_end,
+                    process,
+                    hwnd: hwnd.0,
+                    trigger_kind: Some(TriggerKind::Hold),
+                    is_editable: true,
+                    prefer_place: None,
+                    ..Default::default()
+                });
+            }
+            if !(is_ibeam || trigger.saw_ibeam) {
+                return None;
+            }
+            return Some(Selection {
+                text: String::new(),
+                html: None,
+                deferred: true,
+                method: CaptureMethod::None,
+                pos_level: trigger.fallback_pos_level,
+                mouse_start: trigger.mouse_start,
+                mouse_end: trigger.mouse_end,
+                process,
+                hwnd: hwnd.0,
+                trigger_kind: Some(trigger.kind),
+                is_editable: false,
+                prefer_place: None,
+                ..Default::default()
+            });
+        }
+
         let fg_snap = win::window_snapshot(hwnd, Some(&process));
         let profile = self
             .rules
             .resolve_capture_profile(&fg_snap, None, None, None, None);
-
-        let is_ibeam =
-            win::is_cursor_ibeam(trigger.down_cursor) || win::is_cursor_ibeam(trigger.up_cursor);
 
         if !triggered_by_user && profile.is_trigger_disabled(trigger.kind) {
             tracing::debug!(
@@ -375,6 +423,12 @@ impl Default for Engine {
 }
 
 fn ax_focused_element(pid: i32) -> Option<CfGuard> {
+    // Calling AXUIElementCopyAttributeValue on our own PID from a background thread
+    // bypasses Mach IPC and invokes AppKit synchronously, triggering SIGABRT.
+    // Guard before AXUIElementCreateSystemWide() too, since it resolves to us when frontmost.
+    if pid > 0 && pid == std::process::id() as i32 {
+        return None;
+    }
     if pid > 0
         && let Some(app) = CfGuard::new(unsafe { AXUIElementCreateApplication(pid) })
         && let Some(focused) = ax_copy_attr(app.as_ptr().cast_mut(), "AXFocusedUIElement")
@@ -1236,5 +1290,10 @@ mod tests {
             Point::new(100, 210),
             Point::new(400, 210)
         ));
+    }
+
+    #[test]
+    fn ax_focused_element_refuses_own_pid() {
+        assert!(ax_focused_element(std::process::id() as i32).is_none());
     }
 }

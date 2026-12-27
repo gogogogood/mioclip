@@ -81,6 +81,7 @@ pub struct PreferencesParams<F> {
     pub updater: UpdaterController,
     pub has_update: Rc<dyn Fn() -> bool>,
     pub diag_log: DiagnosticLogController,
+    pub on_replay_onboarding: Rc<dyn Fn()>,
 }
 
 pub fn preferences_page<F>(params: PreferencesParams<F>) -> impl IntoElement
@@ -90,6 +91,7 @@ where
     let active_tab = params.active_tab;
     let updater = params.updater;
     let has_update_tab = params.has_update;
+    let on_replay_onboarding = params.on_replay_onboarding;
     let owner = Owner::current();
     let recorder_open = signal(false);
     let recorder_draft = signal(String::new());
@@ -966,6 +968,45 @@ where
                         move || gs_ext_upd().check_ext_updates_on_startup,
                         move |next| ch_ext_upd("checkExtUpdatesOnStartup", "", next),
                     ))
+                    .child({
+                        let on_replay_prefs = Rc::clone(&on_replay_onboarding);
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap(px(2.0))
+                                    .child(
+                                        text(|| t_owned("新手引导"))
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(|| {
+                                            t_owned("随时重新体验划词、长按/双击粘贴与快捷工具条")
+                                        })
+                                        .text_size(px(11.5))
+                                        .text_color(move || theme().muted_foreground),
+                                    ),
+                            )
+                            .child(
+                                choice(
+                                    Some(IconName::Sparkles),
+                                    move || t_owned("打开新手引导"),
+                                    false,
+                                    false,
+                                    move || on_replay_prefs(),
+                                )
+                                .test_id("prefs-replay-onboarding"),
+                            )
+                    })
                     .child(when(
                         move || login_err.get().is_some(),
                         move || {
@@ -1402,6 +1443,7 @@ where
                     Rc::new(move |next| {
                         ch_p("updatePriority", next, true);
                     }),
+                    Rc::clone(&on_replay_onboarding),
                 )
             },
         ))

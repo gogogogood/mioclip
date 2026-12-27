@@ -20,6 +20,7 @@ pub mod sub_bridge;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools_layout;
+pub mod tutorial;
 mod types;
 mod ui_streams;
 mod window_positions;
@@ -51,6 +52,7 @@ pub(crate) use model::{
 };
 use model::{MAX_PENDING_UI_BYTES, MAX_PENDING_UI_ENVELOPES, UI_QUEUE_CV};
 use preview_deliver::*;
+pub use tutorial::{TutorialProgress, TutorialStage};
 pub use types::*;
 pub use ui_streams::UiStreamEvent;
 pub(crate) use ui_streams::revoke_extension_uis;

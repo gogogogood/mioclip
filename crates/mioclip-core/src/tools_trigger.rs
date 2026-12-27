@@ -919,6 +919,69 @@ mod platform {
 
 pub use platform::{ToolsTriggerMonitor, is_gaming_or_fullscreen};
 
+/// Parses `ioreg -r -c IOHIDDevice -d 1` output and returns `true` when an external
+/// non-trackpad pointing device (e.g. USB/Bluetooth mouse) is attached.
+#[allow(dead_code)]
+pub(crate) fn parse_macos_ioreg_has_external_mouse(output: &str) -> bool {
+    for block in output.split("+-o ").skip(1) {
+        let mut usage_page_is_desktop = false;
+        let mut usage_is_mouse = false;
+        let mut built_in = false;
+        let mut product_lower = String::new();
+        for line in block.lines() {
+            let t = line.trim();
+            if t.starts_with("\"PrimaryUsagePage\" = ") {
+                usage_page_is_desktop = t.ends_with("= 1");
+            } else if t.starts_with("\"PrimaryUsage\" = ") {
+                usage_is_mouse = t.ends_with("= 2");
+            } else if t.starts_with("\"Built-In\" = ") {
+                built_in = t.ends_with("= Yes");
+            } else if let Some(rest) = t.strip_prefix("\"Product\" = ") {
+                product_lower = rest.trim_matches('"').to_ascii_lowercase();
+            }
+        }
+        if usage_page_is_desktop
+            && usage_is_mouse
+            && !built_in
+            && !product_lower.contains("trackpad")
+            && !product_lower.contains("magic mouse")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Best-effort detection of whether a mouse with a middle button (>= 3 buttons) is attached.
+/// Used by the onboarding wizard to highlight touchpad-friendly controls when no mouse is found.
+pub fn has_middle_button_mouse() -> bool {
+    #[cfg(windows)]
+    {
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                windows::Win32::UI::WindowsAndMessaging::SM_CMOUSEBUTTONS,
+            ) >= 3
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(out) = std::process::Command::new("ioreg")
+            .args(["-r", "-c", "IOHIDDevice", "-d", "1"])
+            .output()
+        else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        parse_macos_ioreg_has_external_mouse(&String::from_utf8_lossy(&out.stdout))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -984,6 +1047,44 @@ mod tests {
         assert_eq!(middle_hold_drift_dip(), 64);
         set_middle_hold_drift_dip(MIDDLE_HOLD_MAX_DRIFT_DIP);
         assert_eq!(middle_hold_drift_dip(), MIDDLE_HOLD_MAX_DRIFT_DIP);
+    }
+
+    #[test]
+    fn macos_ioreg_mouse_detection_distinguishes_trackpad_and_external_mouse() {
+        assert!(!parse_macos_ioreg_has_external_mouse(""));
+
+        let trackpad_only = r#"
++-o AppleInternalKeyboard@0 <class IOHIDDevice>
+  {
+    "Product" = "Apple Internal Keyboard / Trackpad"
+    "Built-In" = Yes
+    "PrimaryUsagePage" = 1
+    "PrimaryUsage" = 2
+  }
+"#;
+        assert!(!parse_macos_ioreg_has_external_mouse(trackpad_only));
+
+        let magic_mouse = r#"
++-o MagicMouse@1 <class IOHIDDevice>
+  {
+    "Product" = "Apple Magic Mouse"
+    "Built-In" = No
+    "PrimaryUsagePage" = 1
+    "PrimaryUsage" = 2
+  }
+"#;
+        assert!(!parse_macos_ioreg_has_external_mouse(magic_mouse));
+
+        let external_mouse = r#"
++-o USBReceiver@2 <class IOHIDDevice>
+  {
+    "Product" = "Logitech MX Master 3S"
+    "Built-In" = No
+    "PrimaryUsagePage" = 1
+    "PrimaryUsage" = 2
+  }
+"#;
+        assert!(parse_macos_ioreg_has_external_mouse(external_mouse));
     }
 
     #[cfg(windows)]

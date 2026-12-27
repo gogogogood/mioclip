@@ -642,6 +642,7 @@ impl Model {
             tools_hotkey: self.prefs.tools_hotkey.clone(),
             tools_extra_trigger: self.prefs.tools_extra_trigger.as_u8(),
             tools_middle_hold_sensitivity: self.prefs.tools_middle_hold_sensitivity.as_u8(),
+            onboarding_version: self.prefs.onboarding_version,
             clipboard_hotkey: self.prefs.clipboard_hotkey.clone(),
             accent: self
                 .prefs
@@ -1017,6 +1018,10 @@ impl Model {
                     .and_then(mioclip_runtime::settings::ToolsMiddleHoldSensitivity::from_u8)
                     .ok_or("Invalid preference")?;
                 next.tools_middle_hold_sensitivity = level;
+            }
+            "onboardingVersion" => {
+                let ver = value.parse::<u32>().map_err(|_| "Invalid preference")?;
+                next.onboarding_version = ver;
             }
             "toolsRule" if !value.is_empty() => {
                 if !enabled {

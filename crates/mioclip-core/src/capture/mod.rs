@@ -77,16 +77,59 @@ impl Engine {
         let capture_started = std::time::Instant::now();
         let hwnd = win::foreground_window()?;
         let trigger_hwnd = win::to_hwnd(trigger.hwnd);
-        if !triggered_by_user
-            && (win::is_current_process_window(hwnd)
-                || win::is_current_process_window(trigger_hwnd))
-        {
+        let is_own_window =
+            win::is_current_process_window(hwnd) || win::is_current_process_window(trigger_hwnd);
+        let allow_tutorial_own = crate::tutorial_allow_own_window() && is_own_window;
+        if !triggered_by_user && is_own_window && !allow_tutorial_own {
             tracing::debug!("gesture inside MioClip's own window; ignoring");
             return None;
         }
         let process = win::process_name(hwnd).unwrap_or_default();
         let is_ibeam =
             win::is_cursor_ibeam(trigger.down_cursor) || win::is_cursor_ibeam(trigger.up_cursor);
+
+        // Pure-memory onboarding fast path: avoid UIA self-queries, synthetic Ctrl+C,
+        // and any real clipboard side effects while practicing inside MioClip's own window.
+        if allow_tutorial_own {
+            if trigger.kind == crate::hook::gesture::TriggerKind::Hold {
+                if !is_ibeam {
+                    return None;
+                }
+                return Some(Selection {
+                    text: String::new(),
+                    html: None,
+                    deferred: false,
+                    method: CaptureMethod::None,
+                    pos_level: PosLevel::MouseSingle,
+                    mouse_start: trigger.mouse_start,
+                    mouse_end: trigger.mouse_end,
+                    process,
+                    hwnd: hwnd.0 as isize,
+                    trigger_kind: Some(crate::hook::gesture::TriggerKind::Hold),
+                    is_editable: true,
+                    prefer_place: None,
+                    ..Default::default()
+                });
+            }
+            if !(is_ibeam || trigger.saw_ibeam) {
+                return None;
+            }
+            return Some(Selection {
+                text: String::new(),
+                html: None,
+                deferred: true,
+                method: CaptureMethod::None,
+                pos_level: trigger.fallback_pos_level,
+                mouse_start: trigger.mouse_start,
+                mouse_end: trigger.mouse_end,
+                process,
+                hwnd: hwnd.0 as isize,
+                trigger_kind: Some(trigger.kind),
+                is_editable: false,
+                prefer_place: None,
+                ..Default::default()
+            });
+        }
 
         let point_hwnd = win::window_from_point(trigger.mouse_end);
         let start_hwnd = win::window_from_point(trigger.mouse_start);

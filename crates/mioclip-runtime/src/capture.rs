@@ -200,7 +200,8 @@ fn run(shared: &Shared, sink: fn(Message)) {
     let mut bar_shown_at: Option<u32> = None;
 
     loop {
-        let wanted = shared.clipboard_fallback.load(Ordering::Acquire);
+        let tutorial_active = mioclip_core::tutorial_allow_own_window();
+        let wanted = shared.clipboard_fallback.load(Ordering::Acquire) || tutorial_active;
         if wanted != clipboard_enabled {
             clipboard_enabled = wanted;
             engine.set_clipboard_enabled(wanted);
@@ -234,13 +235,18 @@ fn run(shared: &Shared, sink: fn(Message)) {
             bar_shown_at = Some(mioclip_core::win::tick_count());
         }
 
+        let hold_enabled = shared.hold_trigger.load(Ordering::Acquire) || tutorial_active;
+        let hold_ms = if tutorial_active {
+            shared.hold_ms.load(Ordering::Acquire).clamp(250, 500)
+        } else {
+            shared.hold_ms.load(Ordering::Acquire)
+        };
+
         // The long press lives on a dynamic deadline: only arm a bounded wait
         // while a stationary left-press hold is actually in flight.
-        if shared.hold_trigger.load(Ordering::Acquire)
-            && let Some(Event::Trigger(trigger)) = detector.tick(
-                mioclip_core::win::tick_count(),
-                shared.hold_ms.load(Ordering::Acquire),
-            )
+        if hold_enabled
+            && let Some(Event::Trigger(trigger)) =
+                detector.tick(mioclip_core::win::tick_count(), hold_ms)
             && trigger.kind == TriggerKind::Hold
             && mioclip_core::win::selection_allowed()
             && let Some(selection) = engine.capture(&trigger, false)
@@ -249,11 +255,8 @@ fn run(shared: &Shared, sink: fn(Message)) {
             bar_shown_at = Some(mioclip_core::win::tick_count());
         }
 
-        let hold_wait_ms = if shared.hold_trigger.load(Ordering::Acquire) {
-            detector.hold_remaining_ms(
-                mioclip_core::win::tick_count(),
-                shared.hold_ms.load(Ordering::Acquire),
-            )
+        let hold_wait_ms = if hold_enabled {
+            detector.hold_remaining_ms(mioclip_core::win::tick_count(), hold_ms)
         } else {
             None
         };
@@ -320,7 +323,7 @@ fn run(shared: &Shared, sink: fn(Message)) {
                 // Checked here rather than by not installing the hook: the
                 // dismiss events above still matter in passive mode, and the
                 // hook is what produces them.
-                if !shared.auto_trigger.load(Ordering::Acquire) {
+                if !shared.auto_trigger.load(Ordering::Acquire) && !tutorial_active {
                     continue;
                 }
                 if !win::selection_allowed() {

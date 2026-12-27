@@ -2352,6 +2352,38 @@ fn preferences_tools_extra_trigger_defaults_to_middle_hold_and_updates() -> Resu
 }
 
 #[test]
+fn onboarding_wizard_completes_and_skips_cleanly() -> Result<(), String> {
+    let state = MockBackend::with_sample_data();
+    {
+        let mut st = state.lock().unwrap();
+        st.snapshot.language = 1; // ZH
+        st.snapshot.onboarding_version = 0;
+    }
+    let driver = Arc::new(MockUpdateDriver {
+        available: Mutex::new(None),
+        installed: AtomicBool::new(false),
+    });
+    let st_run = Arc::clone(&state);
+    let id =
+        register_test_fixture(move || build_app_with_backend(MockBackend::new(st_run), driver, 0));
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(720.0), Points(620.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps { id }))
+    })
+    .expect("start onboarding ui test");
+
+    app.wait_for("欢迎使用 MioClip")?;
+    app.wait_for("跳过引导")?;
+    app.press("id:onboarding-skip")?;
+    app.wait_for_gone("id:onboarding-root", Duration::from_secs(2))?;
+    assert_eq!(
+        state.lock().unwrap().snapshot.onboarding_version,
+        mioclip_runtime::settings::CURRENT_ONBOARDING_VERSION
+    );
+    Ok(())
+}
+
+#[test]
 fn rules_tools_bar_tab_adds_and_removes_rule() -> Result<(), String> {
     let state = MockBackend::with_sample_data();
     {

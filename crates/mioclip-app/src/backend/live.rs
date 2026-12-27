@@ -326,6 +326,48 @@ impl AppBackend for LiveBackend {
         }
     }
 
+    fn set_tutorial_stage(&self, stage: TutorialStage) {
+        tutorial::set_stage(stage);
+        let (mode, sens, has_cmds) = {
+            let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+            if !m.started
+                && matches!(
+                    stage,
+                    TutorialStage::Select | TutorialStage::Paste | TutorialStage::Tools
+                )
+                && capture::spawn(m.shared.clone(), deliver).is_ok()
+            {
+                m.started = true;
+            }
+            m.dismiss();
+            (
+                m.prefs.tools_extra_trigger,
+                m.prefs.tools_middle_hold_sensitivity,
+                tools_layout::has_enabled_tools_commands(&m.entries, &m.prefs),
+            )
+        };
+        sync_tools_extra_trigger(mode, sens, has_cmds);
+    }
+
+    fn reset_tutorial_session(&self) {
+        tutorial::reset_session();
+    }
+
+    fn tutorial_progress(&self) -> TutorialProgress {
+        tutorial::progress()
+    }
+
+    fn trigger_tutorial_tools_bar(&self) -> bool {
+        if tutorial::stage() != TutorialStage::Tools {
+            return false;
+        }
+        trigger_tools_bar_with_source(mioclip_core::manifest::ToolsBarTriggerSource::Hotkey)
+    }
+
+    fn has_middle_button_mouse(&self) -> bool {
+        mioclip_core::tools_trigger::has_middle_button_mouse()
+    }
+
     fn copy_text(&self, text: &str) -> bool {
         mioclip_core::capture::clipboard::write_text(text)
     }
@@ -466,6 +508,45 @@ impl AppBackend for LiveBackend {
     }
 
     fn run(&self, revision: u32, index: u32) -> String {
+        let tutorial_outcome = {
+            let (anchor, english) = {
+                let m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                (m.last_anchor, m.is_english())
+            };
+            tutorial::try_handle_run(revision, index, anchor, english)
+        };
+        if let Some(outcome) = tutorial_outcome {
+            return match outcome {
+                tutorial::TutorialRunOutcome::Done => "done".into(),
+                tutorial::TutorialRunOutcome::ShowResult { text, anchor } => {
+                    if let Some((x, y, place, source_hwnd, work_area)) = anchor {
+                        let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                        let next_rev = m.revision.wrapping_add(1);
+                        m.revision = next_rev;
+                        m.buttons.clear();
+                        m.button_roots.clear();
+                        m.current_labels.clear();
+                        m.source = source_hwnd;
+                        m.event = serde_json::json!({
+                            "kind": "result",
+                            "x": x,
+                            "y": y,
+                            "place": place,
+                            "rev": next_rev,
+                            "text": text,
+                            "pastable": false,
+                            "large": false,
+                            "preview": false,
+                            "workArea": work_area,
+                        })
+                        .to_string();
+                        mioclip_core::hook::MouseHook::set_bar_active(true);
+                        EVENT_WAITER.notify();
+                    }
+                    "stay".into()
+                }
+            };
+        }
         let (prepared, cancel) = {
             let mut m = MODEL.lock().unwrap();
             let Some(prep) = m.prepare_action(revision, index) else {
@@ -2467,30 +2548,29 @@ pub(super) fn sync_tools_extra_trigger(
         let mut guard = TOOLS_TRIGGER_MONITOR
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        match mode {
-            mioclip_runtime::settings::ToolsExtraTrigger::MiddleButtonHold
-                if has_enabled_commands =>
-            {
-                if guard.is_none() {
-                    match mioclip_core::tools_trigger::ToolsTriggerMonitor::start(|| {
-                        let _ = std::thread::Builder::new()
-                            .name("mioclip-tools-trigger".into())
-                            .spawn(|| {
-                                let _ = trigger_tools_bar_with_source(
-                                    mioclip_core::manifest::ToolsBarTriggerSource::Extra,
-                                );
-                            });
-                    }) {
-                        Ok(mon) => *guard = Some(mon),
-                        Err(e) => {
-                            tracing::warn!(error = %e, "failed to start tools bar extra trigger monitor");
-                        }
+        let tutorial_tools = tutorial::stage() == TutorialStage::Tools;
+        let should_run = tutorial_tools
+            || (mode == mioclip_runtime::settings::ToolsExtraTrigger::MiddleButtonHold
+                && has_enabled_commands);
+        if should_run {
+            if guard.is_none() {
+                match mioclip_core::tools_trigger::ToolsTriggerMonitor::start(|| {
+                    let _ = std::thread::Builder::new()
+                        .name("mioclip-tools-trigger".into())
+                        .spawn(|| {
+                            let _ = trigger_tools_bar_with_source(
+                                mioclip_core::manifest::ToolsBarTriggerSource::Extra,
+                            );
+                        });
+                }) {
+                    Ok(mon) => *guard = Some(mon),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "failed to start tools bar extra trigger monitor");
                     }
                 }
             }
-            _ => {
-                *guard = None;
-            }
+        } else {
+            *guard = None;
         }
     }
     #[cfg(test)]
@@ -2512,6 +2592,13 @@ pub(super) fn trigger_tools_bar_with_source(
         .map(|(cx, cy)| (cx as f64, cy as f64))
         .unwrap_or((320.0, 220.0));
     let work_area = LiveBackend.cursor_work_area_dip();
+    if tutorial::stage() == TutorialStage::Tools {
+        let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        if m.is_tools_bar && m.source == 0 && !m.current_labels.is_empty() {
+            m.dismiss();
+        }
+        return tutorial::try_deliver_tools_bar(&mut m, x, y, work_area);
+    }
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let actual_fg = win::foreground_window();
     let (entries, prefs) = {

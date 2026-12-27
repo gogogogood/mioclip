@@ -426,7 +426,7 @@ fn macos_choose_file_script_filters_safely() {
     );
 }
 
-static MODEL_TEST_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static MODEL_TEST_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn dismiss_bar_keep_stream_preserves_cancel_and_queues_card_patches() {

@@ -389,6 +389,8 @@ pub struct AppSnapshot {
     #[serde(default = "default_tools_middle_hold_sensitivity")]
     pub tools_middle_hold_sensitivity: u8,
     #[serde(default)]
+    pub onboarding_version: u32,
+    #[serde(default)]
     pub clipboard_hotkey: String,
     #[serde(default = "default_accent")]
     pub accent: String,
@@ -504,6 +506,7 @@ impl Default for AppSnapshot {
             tools_hotkey: String::new(),
             tools_extra_trigger: default_tools_extra_trigger(),
             tools_middle_hold_sensitivity: default_tools_middle_hold_sensitivity(),
+            onboarding_version: 0,
             clipboard_hotkey: String::new(),
             accent: default_accent(),
             material: default_material(),

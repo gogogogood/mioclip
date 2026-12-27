@@ -357,8 +357,12 @@ pub fn bundle_path(pid: i32) -> Option<String> {
     })
 }
 
+fn is_own_pid(pid: i32) -> bool {
+    pid > 0 && pid == std::process::id() as i32
+}
+
 fn ax_focused_window(pid: i32) -> Option<CfGuard> {
-    if pid <= 0 {
+    if pid <= 0 || is_own_pid(pid) {
         return None;
     }
     let app_el = CfGuard::new(unsafe { AXUIElementCreateApplication(pid) })?;
@@ -461,7 +465,7 @@ pub fn active_browser_url_with(
     _is_adapter_browser: bool,
 ) -> Option<String> {
     let pid = hwnd.0 as i32;
-    if pid <= 0 || !accessibility_trusted() {
+    if pid <= 0 || is_own_pid(pid) || !accessibility_trusted() {
         return None;
     }
     let url_from_el = |el: *mut std::ffi::c_void| -> Option<String> {
@@ -615,7 +619,7 @@ pub(crate) fn was_woken_within(pid: i32, window: Duration) -> bool {
 /// Native/GPUI apps (such as Herdr) are skipped so we never disturb their accessibility or rendering state.
 pub fn wake_chromium_uia(hwnd: NativeWindow) -> bool {
     let pid = hwnd.0 as i32;
-    if pid <= 0 || pid == std::process::id() as i32 || !accessibility_trusted() {
+    if pid <= 0 || is_own_pid(pid) || !accessibility_trusted() {
         return false;
     }
     if let Ok(guard) = woken_map().lock()
@@ -801,7 +805,7 @@ fn search_menu_subtree(
 /// Uses the `SelectedTextKit` / PopClip search order: starts at index 3 (usually Edit) and
 /// expands outward, bounded to 120 AX nodes and depth 3 so lookups stay fast (< 2 ms).
 pub fn find_edit_menu_item(pid: i32, item: EditMenuItem) -> Option<(CfGuard, bool)> {
-    if pid <= 0 || !accessibility_trusted() {
+    if pid <= 0 || is_own_pid(pid) || !accessibility_trusted() {
         return None;
     }
     let app_el = CfGuard::new(unsafe { AXUIElementCreateApplication(pid) })?;

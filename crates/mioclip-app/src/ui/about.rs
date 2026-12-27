@@ -26,6 +26,7 @@ pub fn about_page(
     updater: UpdaterController,
     priority: impl Fn() -> String + 'static,
     on_priority: Rc<dyn Fn(&str)>,
+    on_replay_onboarding: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let ver = updater.version_text();
 
@@ -90,10 +91,91 @@ pub fn about_page(
             QQ_GROUP_URL,
         ));
 
+    let guide_row = style_card_surface(view())
+        .p_4()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            view()
+                .flex_1()
+                .gap(px(2.0))
+                .child(
+                    text(move || {
+                        SharedString::from(if english() {
+                            "Onboarding Guide"
+                        } else {
+                            "新手引导"
+                        })
+                    })
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(text_primary),
+                )
+                .child(
+                    text(move || {
+                        SharedString::from(if english() {
+                            "Replay the interactive gesture and tools bar tutorial"
+                        } else {
+                            "随时重新体验划词、长按/双击粘贴与快捷工具条交互引导"
+                        })
+                    })
+                    .text_size(px(12.0))
+                    .text_color(text_muted),
+                ),
+        )
+        .child(
+            button()
+                .test_id("about-replay-onboarding")
+                .h(px(30.0))
+                .px(px(12.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.10),
+                    rgb(0xFFFFFF).opacity(0.13),
+                ))
+                .bg(AdaptiveColor::new(
+                    rgb(0xFFFFFF).opacity(0.85),
+                    rgb(0xFFFFFF).opacity(0.09),
+                ))
+                .shadow_2xs()
+                .hover(|s| {
+                    s.bg(AdaptiveColor::new(
+                        rgb(0x000000).opacity(0.05),
+                        rgb(0xFFFFFF).opacity(0.14),
+                    ))
+                })
+                .active(|s| if reduce_motion() { s } else { s.scale(0.97) })
+                .focus_visible(|s| s.border_color(move || theme().primary))
+                .transition_transform()
+                .duration(150.0)
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(5.0))
+                .on_press(move || on_replay_onboarding())
+                .child(icon(IconName::Sparkles, 13.0, 2.0, move || theme().primary))
+                .child(
+                    text(move || {
+                        SharedString::from(if english() {
+                            "Start Guide"
+                        } else {
+                            "开始引导"
+                        })
+                    })
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(text_primary),
+                ),
+        );
+
     view()
         .gap(px(12.0))
         .child(hero)
         .child(update_card(updater, priority, on_priority))
+        .child(guide_row)
 }
 
 fn round_link_btn(

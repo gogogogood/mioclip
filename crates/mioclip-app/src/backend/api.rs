@@ -58,6 +58,22 @@ pub trait AppBackend: Send + Sync + 'static {
     fn open_accessibility_settings(&self) -> bool {
         false
     }
+    /// Update the active interactive onboarding wizard stage (virtual sandbox, never mutates prefs).
+    fn set_tutorial_stage(&self, _stage: super::TutorialStage) {}
+    /// Reset progress and virtual clipboard for a fresh onboarding run.
+    fn reset_tutorial_session(&self) {}
+    /// Snapshot of interactive onboarding exercise completion progress.
+    fn tutorial_progress(&self) -> super::TutorialProgress {
+        super::TutorialProgress::default()
+    }
+    /// Summon the virtual demo Tools Bar immediately (trackpad / keyboard-accessible preview).
+    fn trigger_tutorial_tools_bar(&self) -> bool {
+        false
+    }
+    /// Best-effort detection of whether a mouse with a middle button is currently attached.
+    fn has_middle_button_mouse(&self) -> bool {
+        true
+    }
     /// Read manifest and text script files for an extension bundle.
     fn extension_source(&self, _id: &str) -> Result<ExtensionSourceView, String> {
         Err("不支持查看源码".into())

@@ -120,6 +120,7 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         shortcut_enabled: true,
         tools_extra_trigger: 1,
         tools_middle_hold_sensitivity: 1,
+        onboarding_version: mioclip_runtime::settings::CURRENT_ONBOARDING_VERSION,
         clipboard_hotkey: String::new(),
         accent: "blue".to_owned(),
         material: "window".to_owned(),
@@ -715,6 +716,11 @@ impl AppBackend for MockBackend {
                     && level <= 2
                 {
                     st.snapshot.tools_middle_hold_sensitivity = level;
+                }
+            }
+            "onboardingVersion" => {
+                if let Ok(ver) = value.parse::<u32>() {
+                    st.snapshot.onboarding_version = ver;
                 }
             }
             "toolsRule" => {

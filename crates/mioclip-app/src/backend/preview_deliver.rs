@@ -298,11 +298,14 @@ pub(super) fn offer_label(
 }
 
 pub(super) fn deliver(event: Message) {
-    let mut m = MODEL.lock().unwrap();
+    let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
     let Message::Show(s, hotkey) = event else {
         m.dismiss();
         return;
     };
+    if tutorial::is_active() && tutorial::try_deliver_selection(&mut m, &s) {
+        return;
+    }
     let deliver_started = std::time::Instant::now();
     let trigger_ok = hotkey
         || if s.is_hold() {

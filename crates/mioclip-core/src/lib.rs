@@ -41,6 +41,22 @@ pub use rules::{
 pub mod tools_trigger;
 pub use types::{Anchor, CaptureMethod, Place, Point, PosLevel, Rect, Selection};
 
+static TUTORIAL_ALLOW_OWN_WINDOW: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Temporarily allow MioClip's own window (the interactive onboarding wizard) to participate
+/// in selection and long-press capture without mutating user rules or settings.
+pub fn set_tutorial_allow_own_window(allow: bool) {
+    TUTORIAL_ALLOW_OWN_WINDOW.store(allow, std::sync::atomic::Ordering::Release);
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    hook::MouseHook::wake();
+}
+
+/// Whether MioClip's own window is temporarily permitted to trigger capture during onboarding.
+pub fn tutorial_allow_own_window() -> bool {
+    TUTORIAL_ALLOW_OWN_WINDOW.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Read the current clipboard plain text without simulating copy or mutating the clipboard.
 pub fn read_clipboard_text() -> Option<String> {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

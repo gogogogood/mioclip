@@ -14,6 +14,7 @@ pub mod extensions;
 pub mod icon_picker;
 pub mod icons;
 pub mod installer;
+pub mod onboarding;
 pub mod overview;
 pub mod preferences;
 pub mod rule_subscriptions;

@@ -298,6 +298,7 @@ fn save_then_load_is_the_identity() {
         tools_hotkey: "Ctrl+Shift+Space".into(),
         tools_extra_trigger: ToolsExtraTrigger::MiddleButtonHold,
         tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity::Normal,
+        onboarding_version: 0,
         tools_rules: Vec::new(),
         other_platform_tools_rules: std::collections::HashMap::new(),
         clipboard_hotkey: String::new(),
@@ -995,6 +996,47 @@ fn tools_extra_trigger_is_local_int_enum_and_tools_rules_round_trip_per_os() {
         ToolsMiddleHoldSensitivity::Relaxed
     );
     assert_eq!(reloaded.tools_rules, s.tools_rules);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn onboarding_version_is_local_int_and_round_trips() {
+    let def = Settings::default();
+    assert_eq!(def.onboarding_version, 0);
+    assert!(def.sync_value().get("onboarding version").is_none());
+    assert_eq!(def.local_value()["onboarding version"], json!(0));
+
+    let (v2, w) = Settings::from_value(&json!({ "onboarding version": 2 }));
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(v2.onboarding_version, 2);
+
+    let (bad, bw) = Settings::from_value(&json!({ "onboarding version": "yes" }));
+    assert_eq!(bad.onboarding_version, 0);
+    assert_eq!(bw.len(), 1);
+
+    let dir = std::env::temp_dir().join("mioclip-settings-onboarding-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+
+    let s = Settings {
+        onboarding_version: CURRENT_ONBOARDING_VERSION,
+        ..Default::default()
+    };
+    s.save(&path).unwrap();
+
+    let sync_raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(sync_raw.get("onboarding version").is_none());
+    let local_raw: Value =
+        serde_json::from_slice(&std::fs::read(Settings::locals_path(&path)).unwrap()).unwrap();
+    assert_eq!(
+        local_raw["onboarding version"],
+        json!(CURRENT_ONBOARDING_VERSION)
+    );
+
+    let (reloaded, rw) = Settings::load(&path);
+    assert!(rw.is_empty(), "{rw:?}");
+    assert_eq!(reloaded.onboarding_version, CURRENT_ONBOARDING_VERSION);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

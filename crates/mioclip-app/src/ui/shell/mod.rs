@@ -43,6 +43,7 @@ use crate::{
         extensions::{ExtensionListParams, extensions_page},
         icons::{IconName, icon},
         installer::InstallerController,
+        onboarding::{OnboardingParams, onboarding_view},
         overview::{OverviewParams, overview_page},
         preferences::{PreferencesParams, ShortcutController, preferences_page},
         rule_subscriptions::RuleSubscriptionController,
@@ -85,6 +86,9 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
     };
     let silent_launch =
         !headless && initial_snap.silent_start && !launch_args.iter().any(|a| !a.trim().is_empty());
+    let needs_onboarding =
+        initial_snap.onboarding_version < mioclip_runtime::settings::CURRENT_ONBOARDING_VERSION;
+    let pending_silent_hud = Rc::new(std::cell::Cell::new(silent_launch && needs_onboarding));
 
     let initial_ext_update_pref = initial_snap.check_ext_updates_on_startup;
     let tray_auto = signal(initial_snap.auto);
@@ -118,14 +122,16 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             )
         })
     });
-    let main_open = signal(!silent_launch);
+    let main_open = signal(!silent_launch && !needs_onboarding);
+    let onboarding_open = signal(needs_onboarding);
     if !headless && os().is_desktop() {
         effect(move || {
-            let open = main_open.get();
+            let open = main_open.get() || onboarding_open.get();
             set_macos_dock_visible(open);
         });
     }
     let main_win: Stored<Option<WindowRef>> = stored(None);
+    let onboarding_win: Stored<Option<WindowRef>> = stored(None);
     let prev_ui_scale: Stored<u8> = stored(snapshot.with_untracked(|s| s.ui_scale));
     let global_err = signal(None::<String>);
     let needs_ax_permission = signal(backend.needs_accessibility_permission());
@@ -135,7 +141,8 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let b_ax = backend.clone();
         Rc::new(move || {
             if headless
-                || !untracked(|| main_open.try_get()).unwrap_or(false)
+                || (!untracked(|| main_open.try_get()).unwrap_or(false)
+                    && !untracked(|| onboarding_open.try_get()).unwrap_or(false))
                 || !untracked(|| needs_ax_permission.try_get()).unwrap_or(false)
                 || ax_poll_running.try_with(|r| *r).unwrap_or(true)
             {
@@ -147,7 +154,9 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 spawn(async move {
                     loop {
                         timer(Duration::from_secs(1)).await;
-                        if !untracked(|| main_open.try_get()).unwrap_or(false) {
+                        if !untracked(|| main_open.try_get()).unwrap_or(false)
+                            && !untracked(|| onboarding_open.try_get()).unwrap_or(false)
+                        {
                             let _ = ax_poll_running.try_with(|r| *r = false);
                             break;
                         }
@@ -166,7 +175,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let b_recheck = backend.clone();
         let start_poll_cb = Rc::clone(&start_ax_poll);
         effect(move || {
-            let is_open = main_open.get();
+            let is_open = main_open.get() || onboarding_open.get();
             let _is_active = lifecycle() == nsh_core::platform::Lifecycle::Active;
             if !is_open {
                 return;
@@ -312,6 +321,34 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
     });
 
     let hud = StartupHudState::new();
+    let show_silent_hud: Rc<dyn Fn()> = Rc::new(move || {
+        let (shortcut_enabled, hotkey, auto_on, hold_on) =
+            snapshot.with_untracked(|s| (s.shortcut_enabled, s.hotkey.clone(), s.auto, s.hold));
+        let sub_text = if shortcut_enabled && !hotkey.is_empty() {
+            #[cfg(target_os = "macos")]
+            let display_hotkey = hotkey
+                .split('+')
+                .map(|part| match part.trim() {
+                    "Win" | "Cmd" | "Command" => "⌘",
+                    "Alt" | "Opt" | "Option" => "⌥",
+                    "Ctrl" | "Control" => "⌃",
+                    "Shift" => "⇧",
+                    other => other,
+                })
+                .collect::<Vec<_>>()
+                .join("+");
+            #[cfg(not(target_os = "macos"))]
+            let display_hotkey = hotkey.clone();
+            format!("{} {}", t("划词即刻弹出，或按"), display_hotkey)
+        } else if auto_on {
+            t("选中文本即刻弹出工具条").to_owned()
+        } else if hold_on {
+            t("长按输入区即可弹出粘贴").to_owned()
+        } else {
+            t("点击托盘图标打开主界面").to_owned()
+        };
+        hud.show(SharedString::from(sub_text));
+    });
     let owner = Owner::current();
 
     let updater =
@@ -366,6 +403,14 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
 
     let refresh_show = refresh_snapshot.clone();
     let show_main: Rc<dyn Fn()> = Rc::new(move || {
+        if untracked(|| onboarding_open.try_get()).unwrap_or(false) {
+            let _ = onboarding_win.try_with(|slot| {
+                if let Some(wr) = slot {
+                    wr.focus();
+                }
+            });
+            return;
+        }
         let _ = idle_trim_gen.try_with(|g| *g = g.wrapping_add(1));
         hud.dismiss();
         refresh_show();
@@ -926,31 +971,10 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         if !cb_hk.trim().is_empty() {
             clipboard_shortcut_ctrl.bind(cb_hk.clone(), true, false);
         }
-        if silent_launch {
-            let sub_text = if shortcut_enabled && !hotkey.is_empty() {
-                #[cfg(target_os = "macos")]
-                let display_hotkey = hotkey
-                    .split('+')
-                    .map(|part| match part.trim() {
-                        "Win" | "Cmd" | "Command" => "⌘",
-                        "Alt" | "Opt" | "Option" => "⌥",
-                        "Ctrl" | "Control" => "⌃",
-                        "Shift" => "⇧",
-                        other => other,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("+");
-                #[cfg(not(target_os = "macos"))]
-                let display_hotkey = hotkey.clone();
-                format!("{} {}", t("划词即刻弹出，或按"), display_hotkey)
-            } else if auto_on {
-                t("选中文本即刻弹出工具条").to_owned()
-            } else if hold_on {
-                t("长按输入区即可弹出粘贴").to_owned()
-            } else {
-                t("点击托盘图标打开主界面").to_owned()
-            };
-            hud.show(SharedString::from(sub_text));
+        let show_silent_hud_boot = Rc::clone(&show_silent_hud);
+        let _ = (shortcut_enabled, hotkey, auto_on, hold_on);
+        if silent_launch && !needs_onboarding {
+            show_silent_hud_boot();
         }
 
         // Launch CLI deep-links/packages
@@ -1456,6 +1480,8 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let sub_c = sub_ctrl.clone();
         let ext_upd_c = ext_update_count.clone();
         let run_command_c = trigger_extension_command.clone();
+        let on_open_ax_c = Rc::clone(&on_open_ax_settings);
+        let pending_hud_main = Rc::clone(&pending_silent_hud);
 
         move || {
             if !headless {
@@ -1582,7 +1608,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 ))
                                 .child(accessibility_permission_banner(
                                     needs_ax_permission,
-                                    on_open_ax_settings.clone(),
+                                    on_open_ax_c.clone(),
                                 ))
                                 .child(when(move || tab.get() == 0, {
                                     move || {
@@ -1660,7 +1686,19 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                     let thkc = apply_tools_hk_c.clone();
                                     let cbhkc = apply_cb_hk_c.clone();
                                     let hu_prefs = has_update.clone();
+                                    let pending_hud_prefs = Rc::clone(&pending_hud_main);
                                     move || {
+                                        let b_replay = bc.clone();
+                                        let pending_hud_replay = Rc::clone(&pending_hud_prefs);
+                                        let on_replay_onboarding: Rc<dyn Fn()> =
+                                            Rc::new(move || {
+                                                pending_hud_replay.set(false);
+                                                b_replay.reset_tutorial_session();
+                                                b_replay.set_tutorial_stage(
+                                                    crate::backend::TutorialStage::Welcome,
+                                                );
+                                                onboarding_open.set(true);
+                                            });
                                         preferences_page(PreferencesParams {
                                             backend: bc.clone(),
                                             on_refresh_snapshot: rfc.clone(),
@@ -1674,6 +1712,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                             updater,
                                             has_update: hu_prefs.clone(),
                                             diag_log,
+                                            on_replay_onboarding,
                                         })
                                     }
                                 })),
@@ -1809,8 +1848,54 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         }
     };
 
+    let include_perm_step =
+        cfg!(target_os = "macos") && untracked(|| needs_ax_permission.try_get()).unwrap_or(false);
+    let b_onb_finish = backend.clone();
+    let rf_onb_finish = refresh_snapshot.clone();
+    let show_main_onb = Rc::clone(&show_main);
+    let pending_hud_finish = Rc::clone(&pending_silent_hud);
+    let show_silent_hud_finish = Rc::clone(&show_silent_hud);
+    let finish_onboarding: Rc<dyn Fn()> = Rc::new(move || {
+        b_onb_finish.set_tutorial_stage(crate::backend::TutorialStage::Off);
+        b_onb_finish.change(
+            "onboardingVersion",
+            &mioclip_runtime::settings::CURRENT_ONBOARDING_VERSION.to_string(),
+            true,
+        );
+        rf_onb_finish();
+        onboarding_open.set(false);
+        let play_silent_hud = pending_hud_finish.replace(false);
+        if play_silent_hud {
+            show_silent_hud_finish();
+        } else if !headless {
+            show_main_onb();
+        }
+    });
+    let onb_params = OnboardingParams {
+        backend: backend.clone(),
+        open: onboarding_open,
+        include_permission: include_perm_step,
+        headless,
+        needs_ax_permission,
+        on_open_ax_settings: Rc::clone(&on_open_ax_settings),
+        on_complete: Rc::clone(&finish_onboarding),
+        on_skip: Rc::clone(&finish_onboarding),
+    };
+
     if headless {
-        return build_main_content().into_element();
+        return view()
+            .relative()
+            .w_full()
+            .h_full()
+            .child(when(
+                move || !onboarding_open.get(),
+                move || build_main_content().into_element(),
+            ))
+            .child(when(move || onboarding_open.get(), {
+                let p = onb_params.clone();
+                move || onboarding_view(p.clone()).into_element()
+            }))
+            .into_element();
     }
 
     let b_trim = backend.clone();
@@ -1856,11 +1941,52 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         })
         .content(build_main_content);
 
+    let finish_onb_close = Rc::clone(&finish_onboarding);
+    let onboarding_window_el = app_window()
+        .id("onboarding")
+        .kind(WindowKind::Normal)
+        .title("MioClip")
+        .default_size(size(px(620.0), px(548.0)))
+        .default_position(WindowPosition::Center)
+        .open(move || onboarding_open.get())
+        .attributes(move || {
+            let mat = snapshot.with(|s| WindowMaterial::parse(&s.material));
+            let mut attrs = WindowAttributes::for_kind(WindowKind::Normal);
+            attrs.close_on_press = Some(false);
+            attrs.resizable = Some(false);
+            attrs.minimizable = Some(false);
+            attrs.backdrop = Some(effective_material(mat).to_backdrop());
+            let mut tb = TitleBarOptions::default();
+            tb.style = TitleBarStyle::Hidden;
+            tb.height = Some(px(38.0));
+            attrs.title_bar = Some(tb);
+            attrs
+        })
+        .on_close_press(move |_| {
+            finish_onb_close();
+        })
+        .content(move || {
+            let wr = current_window();
+            let _ = onboarding_win.try_with(|slot| *slot = Some(wr));
+            cleanup(move || {
+                let _ = onboarding_win.try_with(|slot| *slot = None);
+            });
+            let p = onb_params.clone();
+            view().w_full().h_full().child(when(
+                move || onboarding_open.get(),
+                move || onboarding_view(p.clone()).into_element(),
+            ))
+        });
+
     let hud_el = startup_hud_window(hud, move || {
         show_main();
     });
 
-    view().child(main_window_el).child(hud_el).into_element()
+    view()
+        .child(main_window_el)
+        .child(onboarding_window_el)
+        .child(hud_el)
+        .into_element()
 }
 
 pub(crate) fn build_nsh_file_dialog(
