@@ -196,6 +196,18 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "快捷键" => "Shortcut",
         "工具条快捷键" => "Tools Bar Shortcut",
         "设置工具条快捷键" => "Set Tools Bar Shortcut",
+        "工具条额外触发方式" => "Tools bar extra trigger",
+        "无需快捷键，用鼠标直接呼出工具条（游戏与全屏自动静默）" => {
+            "Trigger tools bar with mouse (auto-paused in games & fullscreen)"
+        }
+        "长按鼠标中键" => "Hold middle mouse button",
+        "工具条规则" => "Tools Bar",
+        "屏蔽额外触发" => "Block extra trigger",
+        "屏蔽快捷键" => "Block shortcut",
+        "全部屏蔽" => "Block all",
+        "全屏或游戏中会自动暂停鼠标触发；在应用规则中设为「完全静默」的应用也会默认屏蔽额外触发。" => {
+            "Mouse triggers auto-pause in fullscreen/games; apps set to Silent also block extra triggers by default."
+        }
         "启用命令" => "Enable command",
         "静默启动" => "Silent startup",
         "启动时检查扩展更新" => "Check extension updates on startup",

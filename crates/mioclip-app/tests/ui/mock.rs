@@ -115,10 +115,11 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         offset: 8,
         offset_x: 0,
         hotkey: "Ctrl+Alt+Q".to_owned(),
-        tools_hotkey: "Ctrl+Shift+Space".to_owned(),
+        tools_hotkey: String::new(),
         update_priority: "mirror".to_owned(),
         shortcut_enabled: true,
         tools_shortcut_enabled: false,
+        tools_extra_trigger: 1,
         clipboard_hotkey: String::new(),
         clipboard_shortcut_enabled: false,
         accent: "blue".to_owned(),
@@ -369,6 +370,7 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
             pattern: "Code.exe".into(),
             mode: "pure_uia".into(),
         }],
+        tools_rules: Vec::new(),
         sites: vec!["github.com".into()],
         subscriptions: vec![RuleSubscriptionView {
             id: "official".into(),
@@ -679,6 +681,42 @@ impl AppBackend for MockBackend {
                     && let Some(app) = st.snapshot.apps.iter_mut().find(|a| a.pattern == name)
                 {
                     app.mode = mode;
+                }
+            }
+            "toolsExtraTrigger" => {
+                if let Ok(mode) = value.parse::<u8>()
+                    && mode <= 1
+                {
+                    st.snapshot.tools_extra_trigger = mode;
+                }
+            }
+            "toolsRule" => {
+                if !enabled {
+                    st.snapshot
+                        .tools_rules
+                        .retain(|r| !r.pattern.eq_ignore_ascii_case(value));
+                } else if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(value)
+                    && let Some(pattern) = parsed.get("pattern").and_then(|v| v.as_str())
+                    && let Some(policy) = parsed
+                        .get("policy")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u8::try_from(v).ok())
+                {
+                    if let Some(existing) = st
+                        .snapshot
+                        .tools_rules
+                        .iter_mut()
+                        .find(|r| r.pattern.eq_ignore_ascii_case(pattern))
+                    {
+                        existing.policy = policy;
+                    } else {
+                        st.snapshot
+                            .tools_rules
+                            .push(mioclip_app::backend::ToolsBarRuleItem {
+                                pattern: pattern.to_owned(),
+                                policy,
+                            });
+                    }
                 }
             }
             "site" => {

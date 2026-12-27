@@ -609,6 +609,7 @@ impl Model {
                 .unwrap_or(false),
             tools_hotkey: self.prefs.tools_hotkey.clone(),
             tools_shortcut_enabled: self.prefs.tools_shortcut_enabled,
+            tools_extra_trigger: self.prefs.tools_extra_trigger.as_u8(),
             clipboard_hotkey: self.prefs.clipboard_hotkey.clone(),
             clipboard_shortcut_enabled: self.prefs.clipboard_shortcut_enabled,
             accent: self
@@ -644,6 +645,15 @@ impl Model {
             extensions: entries,
             preview: Some(preview),
             apps: rules,
+            tools_rules: self
+                .prefs
+                .tools_rules
+                .iter()
+                .map(|r| ToolsBarRuleItem {
+                    pattern: r.pattern.clone(),
+                    policy: r.policy.as_u8(),
+                })
+                .collect(),
             sites: self.prefs.excluded_urls.clone(),
             subscriptions,
             active_rule_count: Some(self.compiled_rules.active_rule_count()),
@@ -917,6 +927,62 @@ impl Model {
                 next.tools_hotkey = value.trim().to_string();
                 next.tools_shortcut_enabled = enabled && !next.tools_hotkey.is_empty();
             }
+            "toolsExtraTrigger" => {
+                let mode = value
+                    .parse::<u8>()
+                    .ok()
+                    .and_then(mioclip_runtime::settings::ToolsExtraTrigger::from_u8)
+                    .ok_or("Invalid preference")?;
+                next.tools_extra_trigger = mode;
+            }
+            "toolsRule" if !value.is_empty() => {
+                if !enabled {
+                    next.tools_rules
+                        .retain(|r| !r.pattern.eq_ignore_ascii_case(value));
+                } else if value.starts_with('{') {
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(value).map_err(|_| "Invalid tools rule")?;
+                    let pattern = parsed
+                        .get("pattern")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("Invalid tools rule pattern")?;
+                    let policy_raw = parsed
+                        .get("policy")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|v| u8::try_from(v).ok())
+                        .and_then(mioclip_core::ToolsBarRulePolicy::from_u8)
+                        .ok_or("Invalid tools rule policy")?;
+                    if let Some(existing) = next
+                        .tools_rules
+                        .iter_mut()
+                        .find(|r| r.pattern.eq_ignore_ascii_case(pattern))
+                    {
+                        existing.policy = policy_raw;
+                    } else {
+                        next.tools_rules
+                            .push(mioclip_core::ToolsBarRule::new(pattern, policy_raw));
+                    }
+                } else if let Some(existing) = next
+                    .tools_rules
+                    .iter_mut()
+                    .find(|r| r.pattern.eq_ignore_ascii_case(value))
+                {
+                    existing.policy = match existing.policy {
+                        mioclip_core::ToolsBarRulePolicy::DisableExtra => {
+                            mioclip_core::ToolsBarRulePolicy::DisableHotkey
+                        }
+                        mioclip_core::ToolsBarRulePolicy::DisableHotkey => {
+                            mioclip_core::ToolsBarRulePolicy::DisableAll
+                        }
+                        _ => mioclip_core::ToolsBarRulePolicy::DisableExtra,
+                    };
+                } else {
+                    next.tools_rules
+                        .push(mioclip_core::ToolsBarRule::disable_extra(value));
+                }
+            }
             "clipboardShortcut" if !value.is_empty() || !enabled => {
                 next.clipboard_hotkey = value.trim().to_string();
                 next.clipboard_shortcut_enabled = enabled && !next.clipboard_hotkey.is_empty();
@@ -997,7 +1063,7 @@ impl Model {
             .hold_ms
             .store(next.hold_trigger_ms, Ordering::Release);
         mioclip_core::hook::MouseHook::wake();
-        let update_rules = matches!(key, "app" | "mode" | "site");
+        let update_rules = matches!(key, "app" | "mode" | "site" | "toolsRule");
         if matches!(
             key,
             "language"
@@ -1026,6 +1092,10 @@ impl Model {
         #[cfg(not(test))]
         if matches!(key, "extension" | "options" | "refresh" | "language") {
             event_bus::sync_extensions(&self.entries, &self.prefs);
+        }
+        #[cfg(not(test))]
+        if key == "toolsExtraTrigger" {
+            super::live::sync_tools_extra_trigger(self.prefs.tools_extra_trigger);
         }
         if update_rules {
             self.refresh_rules();

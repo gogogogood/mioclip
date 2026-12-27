@@ -491,3 +491,93 @@ fn negative_matchers_priority_shortcuts_triggers_and_insets_work() {
     );
     assert_eq!(wt_password.paste_settle_ms, None);
 }
+
+#[test]
+fn tools_bar_trigger_rules_respect_priority_and_disabled_fallback() {
+    use crate::rules::{AppCaptureMode, AppRule, ToolsBarRule, ToolsBarRulePolicy};
+
+    let manifest_json = r#"{
+        "schema": "mioclip.rules/v1",
+        "id": "tools-test",
+        "name": "Tools Test",
+        "version": "1.0.0",
+        "rules": [
+            {
+                "id": "sub-extra",
+                "name": "Sub Extra",
+                "kind": "adapter",
+                "match": { "process": ["blender.exe"] },
+                "adapter": { "disableTriggers": ["tools_extra"] }
+            },
+            {
+                "id": "sub-hotkey",
+                "name": "Sub Hotkey",
+                "kind": "adapter",
+                "match": { "process": ["figma.exe"] },
+                "adapter": { "disableTriggers": ["tools_hotkey"] }
+            },
+            {
+                "id": "sub-all",
+                "name": "Sub All",
+                "kind": "adapter",
+                "match": { "process": ["valorant.exe"] },
+                "adapter": { "disableTriggers": ["tools_bar"] }
+            }
+        ]
+    }"#;
+    let manifest =
+        parse_and_validate_manifest_for_platform(manifest_json, "0.5.1", RulePlatform::Windows)
+            .unwrap();
+    let local_apps = vec![
+        AppRule::new("silent-app.exe", AppCaptureMode::Disabled),
+        AppRule::new("blender.exe", AppCaptureMode::Disabled),
+    ];
+    let local_tools_rules = vec![
+        ToolsBarRule::new("blender.exe", ToolsBarRulePolicy::Allow),
+        ToolsBarRule::disable_all("unity.exe"),
+        ToolsBarRule::disable_hotkey("notion.exe"),
+        ToolsBarRule::disable_extra("obs64.exe"),
+    ];
+    let compiled = CompiledRules::compile_with_tools_rules(
+        &local_apps,
+        &[],
+        &local_tools_rules,
+        &manifest.items,
+    );
+
+    // 1. Explicit local tools rule overrides BOTH subscribed rule and AppCaptureMode::Disabled
+    let blender = WindowSnapshot::from_process("blender.exe");
+    assert!(!compiled.is_tools_bar_trigger_disabled(&blender, ToolsBarTriggerSource::Extra));
+    assert!(!compiled.is_tools_bar_trigger_disabled(&blender, ToolsBarTriggerSource::Hotkey));
+
+    let unity = WindowSnapshot::from_process("unity.exe");
+    assert!(compiled.is_tools_bar_trigger_disabled(&unity, ToolsBarTriggerSource::Extra));
+    assert!(compiled.is_tools_bar_trigger_disabled(&unity, ToolsBarTriggerSource::Hotkey));
+
+    let notion = WindowSnapshot::from_process("notion.exe");
+    assert!(!compiled.is_tools_bar_trigger_disabled(&notion, ToolsBarTriggerSource::Extra));
+    assert!(compiled.is_tools_bar_trigger_disabled(&notion, ToolsBarTriggerSource::Hotkey));
+
+    let obs = WindowSnapshot::from_process("obs64.exe");
+    assert!(compiled.is_tools_bar_trigger_disabled(&obs, ToolsBarTriggerSource::Extra));
+    assert!(!compiled.is_tools_bar_trigger_disabled(&obs, ToolsBarTriggerSource::Hotkey));
+
+    // 2. Subscribed adapter.disableTriggers
+    let figma = WindowSnapshot::from_process("figma.exe");
+    assert!(!compiled.is_tools_bar_trigger_disabled(&figma, ToolsBarTriggerSource::Extra));
+    assert!(compiled.is_tools_bar_trigger_disabled(&figma, ToolsBarTriggerSource::Hotkey));
+
+    let val = WindowSnapshot::from_process("valorant.exe");
+    assert!(compiled.is_tools_bar_trigger_disabled(&val, ToolsBarTriggerSource::Extra));
+    assert!(compiled.is_tools_bar_trigger_disabled(&val, ToolsBarTriggerSource::Hotkey));
+
+    // 3. Fallback linkage with AppCaptureMode::Disabled: blocks Extra, keeps Hotkey
+    let silent = WindowSnapshot::from_process("silent-app.exe");
+    assert!(compiled.is_tools_bar_trigger_disabled(&silent, ToolsBarTriggerSource::Extra));
+    assert!(!compiled.is_tools_bar_trigger_disabled(&silent, ToolsBarTriggerSource::Hotkey));
+
+    // 4. Unmatched app allows both
+    let chrome = WindowSnapshot::from_process("chrome.exe");
+    assert!(!compiled.is_tools_bar_trigger_disabled(&chrome, ToolsBarTriggerSource::Extra));
+    assert!(!compiled.is_tools_bar_trigger_disabled(&chrome, ToolsBarTriggerSource::Hotkey));
+}

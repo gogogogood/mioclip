@@ -828,3 +828,57 @@ fn clipboard_shortcut_deliver_hides_copy_and_cut_and_keeps_text_actions() {
         "unexpected Cut in {titles:?}"
     );
 }
+
+#[test]
+fn tools_extra_trigger_and_tools_rules_update_model_and_suppress_triggers() {
+    let _guard = MODEL_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("mioclip_tools_rules_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg_path = dir.join("settings.json");
+
+    let mut m = super::MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    let prev_prefs = m.prefs.clone();
+    let prev_rules = std::sync::Arc::clone(&m.compiled_rules);
+    m.prefs = mioclip_runtime::settings::Settings::default();
+    assert_eq!(
+        m.prefs.tools_extra_trigger,
+        mioclip_runtime::settings::ToolsExtraTrigger::MiddleButtonHold
+    );
+
+    // Note: change() writes to config_path(), so exercise compiled rules & snapshot mapping directly.
+    m.prefs.tools_extra_trigger = mioclip_runtime::settings::ToolsExtraTrigger::Off;
+    m.prefs.tools_rules = vec![
+        mioclip_core::ToolsBarRule::disable_extra("blender.exe"),
+        mioclip_core::ToolsBarRule::disable_all("unity.exe"),
+    ];
+    let compiled = m.subs.compile(&m.prefs);
+    m.compiled_rules = std::sync::Arc::new(compiled);
+
+    let snap = m.snapshot();
+    assert_eq!(snap.tools_extra_trigger, 0);
+    assert_eq!(snap.tools_rules.len(), 2);
+    assert_eq!(snap.tools_rules[0].pattern, "blender.exe");
+    assert_eq!(snap.tools_rules[0].policy, 1);
+
+    let blender = mioclip_core::manifest::WindowSnapshot::from_process("blender.exe");
+    assert!(m.compiled_rules.is_tools_bar_trigger_disabled(
+        &blender,
+        mioclip_core::manifest::ToolsBarTriggerSource::Extra
+    ));
+    assert!(!m.compiled_rules.is_tools_bar_trigger_disabled(
+        &blender,
+        mioclip_core::manifest::ToolsBarTriggerSource::Hotkey
+    ));
+
+    let unity = mioclip_core::manifest::WindowSnapshot::from_process("unity.exe");
+    assert!(m.compiled_rules.is_tools_bar_trigger_disabled(
+        &unity,
+        mioclip_core::manifest::ToolsBarTriggerSource::Hotkey
+    ));
+
+    m.prefs = prev_prefs;
+    m.compiled_rules = prev_rules;
+    let _ = std::fs::remove_file(&cfg_path);
+    let _ = std::fs::remove_dir_all(&dir);
+}

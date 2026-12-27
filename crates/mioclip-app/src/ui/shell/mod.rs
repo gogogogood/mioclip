@@ -1811,6 +1811,9 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                             },
                                             get_apps: move || snapshot.with(|s| s.apps.clone()),
                                             get_sites: move || snapshot.with(|s| s.sites.clone()),
+                                            get_tools_rules: move || {
+                                                snapshot.with(|s| s.tools_rules.clone())
+                                            },
                                         })
                                     }
                                 }))

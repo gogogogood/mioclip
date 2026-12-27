@@ -79,56 +79,7 @@ impl AppBackend for LiveBackend {
     }
 
     fn trigger_tools_bar(&self) -> bool {
-        let (x, y) = self
-            .cursor_pos_dip()
-            .map(|(cx, cy)| (cx as f64, cy as f64))
-            .unwrap_or((320.0, 220.0));
-        let work_area = self.cursor_work_area_dip();
-        let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
-        if m.is_tools_bar && !m.buttons.is_empty() {
-            m.dismiss();
-            return true;
-        }
-        let Some((buttons, button_roots, labels, place)) =
-            m.build_tools_bar_payload(x, y, work_area)
-        else {
-            return false;
-        };
-        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-        let actual_fg = win::foreground_window();
-        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-        #[allow(clippy::unnecessary_cast)]
-        let (target_hwnd, remember_hwnd) = match actual_fg {
-            Some(h) => (h.0 as isize, !win::is_current_process_window(h)),
-            None => (m.last_source, false),
-        };
-        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-        let (target_hwnd, remember_hwnd) = (m.last_source, false);
-
-        let rev = m.revision.wrapping_add(1);
-        m.revision = rev;
-        m.buttons = buttons;
-        m.button_roots = button_roots;
-        m.current_labels = labels.clone();
-        m.source = target_hwnd;
-        if remember_hwnd && target_hwnd != 0 {
-            m.last_source = target_hwnd;
-        }
-        m.is_tools_bar = true;
-        m.last_anchor = Some((x, y, place, target_hwnd, work_area));
-        crate::backend::model::clear_and_cancel(&mut m.active_cancel);
-        m.event = serde_json::json!({
-            "x": x,
-            "y": y,
-            "place": place,
-            "labels": labels,
-            "rev": rev,
-            "workArea": work_area,
-        })
-        .to_string();
-        mioclip_core::hook::MouseHook::set_bar_active(true);
-        EVENT_WAITER.notify();
-        true
+        trigger_tools_bar_with_source(mioclip_core::manifest::ToolsBarTriggerSource::Hotkey)
     }
 
     fn trigger_clipboard_bar(&self) -> bool {
@@ -2462,14 +2413,133 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
     }
 }
 
+#[cfg(not(test))]
+static TOOLS_TRIGGER_MONITOR: std::sync::LazyLock<
+    std::sync::Mutex<Option<mioclip_core::tools_trigger::ToolsTriggerMonitor>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn sync_tools_extra_trigger(mode: mioclip_runtime::settings::ToolsExtraTrigger) {
+    #[cfg(not(test))]
+    {
+        let mut guard = TOOLS_TRIGGER_MONITOR
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match mode {
+            mioclip_runtime::settings::ToolsExtraTrigger::Off => {
+                *guard = None;
+            }
+            mioclip_runtime::settings::ToolsExtraTrigger::MiddleButtonHold => {
+                if guard.is_none() {
+                    match mioclip_core::tools_trigger::ToolsTriggerMonitor::start(|| {
+                        let _ = trigger_tools_bar_with_source(
+                            mioclip_core::manifest::ToolsBarTriggerSource::Extra,
+                        );
+                    }) {
+                        Ok(mon) => *guard = Some(mon),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "failed to start tools bar extra trigger monitor");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(test)]
+    let _ = mode;
+}
+
+pub(super) fn trigger_tools_bar_with_source(
+    source: mioclip_core::manifest::ToolsBarTriggerSource,
+) -> bool {
+    if source == mioclip_core::manifest::ToolsBarTriggerSource::Extra
+        && mioclip_core::tools_trigger::is_gaming_or_fullscreen()
+    {
+        tracing::debug!("tools bar extra trigger suppressed: gaming/fullscreen");
+        return false;
+    }
+
+    let (x, y) = LiveBackend
+        .cursor_pos_dip()
+        .map(|(cx, cy)| (cx as f64, cy as f64))
+        .unwrap_or((320.0, 220.0));
+    let work_area = LiveBackend.cursor_work_area_dip();
+    let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    if m.is_tools_bar && !m.buttons.is_empty() {
+        m.dismiss();
+        return true;
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    let actual_fg = win::foreground_window();
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    if let Some(h) = actual_fg
+        && !win::is_current_process_window(h)
+    {
+        let snap = win::window_snapshot(h, None);
+        if m.compiled_rules
+            .is_tools_bar_trigger_disabled(&snap, source)
+        {
+            tracing::debug!(
+                process = %snap.process,
+                ?source,
+                "tools bar trigger suppressed by rule"
+            );
+            return false;
+        }
+    }
+
+    let Some((buttons, button_roots, labels, place)) = m.build_tools_bar_payload(x, y, work_area)
+    else {
+        return false;
+    };
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[allow(clippy::unnecessary_cast)]
+    let (target_hwnd, remember_hwnd) = match actual_fg {
+        Some(h) => (h.0 as isize, !win::is_current_process_window(h)),
+        None => (m.last_source, false),
+    };
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    let (target_hwnd, remember_hwnd) = (m.last_source, false);
+
+    let rev = m.revision.wrapping_add(1);
+    m.revision = rev;
+    m.buttons = buttons;
+    m.button_roots = button_roots;
+    m.current_labels = labels.clone();
+    m.source = target_hwnd;
+    if remember_hwnd && target_hwnd != 0 {
+        m.last_source = target_hwnd;
+    }
+    m.is_tools_bar = true;
+    m.last_anchor = Some((x, y, place, target_hwnd, work_area));
+    crate::backend::model::clear_and_cancel(&mut m.active_cancel);
+    m.event = serde_json::json!({
+        "x": x,
+        "y": y,
+        "place": place,
+        "labels": labels,
+        "rev": rev,
+        "workArea": work_area,
+    })
+    .to_string();
+    mioclip_core::hook::MouseHook::set_bar_active(true);
+    EVENT_WAITER.notify();
+    true
+}
+
 fn ensure_host_bridge_and_events() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         mioclip_exec::host_bridge::register_host_action_bridge(Arc::new(LiveHostActionBridge));
         #[cfg(not(test))]
         {
-            let m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
-            event_bus::sync_extensions(&m.entries, &m.prefs);
+            let (entries, prefs) = {
+                let m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                (m.entries.clone(), m.prefs.clone())
+            };
+            event_bus::sync_extensions(&entries, &prefs);
+            sync_tools_extra_trigger(prefs.tools_extra_trigger);
         }
     });
 }

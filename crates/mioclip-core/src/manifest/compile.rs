@@ -1,4 +1,4 @@
-use crate::rules::{AppCaptureMode, AppRule};
+use crate::rules::{AppCaptureMode, AppRule, ToolsBarRule, ToolsBarRulePolicy};
 
 use super::schema::*;
 
@@ -84,6 +84,7 @@ struct CompiledAppEntry {
 #[derive(Debug, Clone, Default)]
 pub struct CompiledRules {
     local_apps: Vec<AppRule>,
+    local_tools_rules: Vec<ToolsBarRule>,
     subscribed_rules: Vec<CompiledAppEntry>,
     website_patterns: Vec<String>,
     active_rule_count: usize,
@@ -91,12 +92,21 @@ pub struct CompiledRules {
 
 impl CompiledRules {
     pub fn from_local(local_apps: &[AppRule], local_sites: &[String]) -> Self {
-        Self::compile(local_apps, local_sites, &[])
+        Self::compile_with_tools_rules(local_apps, local_sites, &[], &[])
     }
 
     pub fn compile(
         local_apps: &[AppRule],
         local_sites: &[String],
+        subscribed: &[ResolvedRuleItem],
+    ) -> Self {
+        Self::compile_with_tools_rules(local_apps, local_sites, &[], subscribed)
+    }
+
+    pub fn compile_with_tools_rules(
+        local_apps: &[AppRule],
+        local_sites: &[String],
+        local_tools_rules: &[ToolsBarRule],
         subscribed: &[ResolvedRuleItem],
     ) -> Self {
         let mut subscribed_rules = Vec::new();
@@ -140,9 +150,13 @@ impl CompiledRules {
 
         Self {
             local_apps: local_apps.to_vec(),
+            local_tools_rules: local_tools_rules.to_vec(),
             subscribed_rules,
             website_patterns,
-            active_rule_count: local_apps.len() + local_sites.len() + active_subscribed,
+            active_rule_count: local_apps.len()
+                + local_sites.len()
+                + local_tools_rules.len()
+                + active_subscribed,
         }
     }
 
@@ -168,6 +182,40 @@ impl CompiledRules {
 
     pub fn is_process_disabled(&self, process: &str) -> bool {
         self.resolve_process_mode(process) == Some(AppCaptureMode::Disabled)
+    }
+
+    /// Returns whether a Tools Bar trigger (`Hotkey` or `Extra` mouse trigger) is blocked
+    /// for `snap`, following priority:
+    /// 1. Explicit local `tools_rules`
+    /// 2. Subscribed `adapter.disable_triggers` (`tools_bar` / `tools_hotkey` / `tools_extra`)
+    /// 3. Fallback linkage: `AppCaptureMode::Disabled` silences `Extra` while keeping `Hotkey`
+    pub fn is_tools_bar_trigger_disabled(
+        &self,
+        snap: &WindowSnapshot,
+        source: ToolsBarTriggerSource,
+    ) -> bool {
+        if let Some(policy) =
+            crate::rules::match_tools_bar_rule(&snap.process, &self.local_tools_rules)
+        {
+            return match policy {
+                ToolsBarRulePolicy::Allow => false,
+                ToolsBarRulePolicy::DisableExtra => source == ToolsBarTriggerSource::Extra,
+                ToolsBarRulePolicy::DisableHotkey => source == ToolsBarTriggerSource::Hotkey,
+                ToolsBarRulePolicy::DisableAll => true,
+            };
+        }
+
+        let profile = self.resolve_capture_profile(snap, None, None, None, None);
+        if profile.disable_triggers.iter().any(|k| match k {
+            RuleTriggerKind::ToolsBar => true,
+            RuleTriggerKind::ToolsHotkey => source == ToolsBarTriggerSource::Hotkey,
+            RuleTriggerKind::ToolsExtra => source == ToolsBarTriggerSource::Extra,
+            _ => false,
+        }) {
+            return true;
+        }
+
+        source == ToolsBarTriggerSource::Extra && profile.mode == Some(AppCaptureMode::Disabled)
     }
 
     /// Resolves clipboard staging delay, copy allowance, and copy/paste shortcuts for a window.

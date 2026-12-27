@@ -2152,3 +2152,69 @@ fn ui_engine_virtualized_scroll_to_nearest_follows_selection_and_jumps_unmounted
     app.wait_for("Clip Row 00")?;
     Ok(())
 }
+
+#[test]
+fn preferences_tools_extra_trigger_defaults_to_middle_hold_and_updates() -> Result<(), String> {
+    let state = MockBackend::with_sample_data();
+    {
+        let mut st = state.lock().unwrap();
+        st.snapshot.language = 1; // ZH
+        assert_eq!(st.snapshot.tools_extra_trigger, 1);
+    }
+    let driver = Arc::new(MockUpdateDriver {
+        available: Mutex::new(None),
+        installed: AtomicBool::new(false),
+    });
+    let st_run = Arc::clone(&state);
+    let id =
+        register_test_fixture(move || build_app_with_backend(MockBackend::new(st_run), driver, 4));
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(880.0), Points(720.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps { id }))
+    })
+    .expect("start tools extra trigger ui test");
+
+    app.wait_for("工具条额外触发方式")?;
+    app.wait_for("长按鼠标中键")?;
+    Ok(())
+}
+
+#[test]
+fn rules_tools_bar_tab_adds_and_removes_rule() -> Result<(), String> {
+    let state = MockBackend::with_sample_data();
+    {
+        let mut st = state.lock().unwrap();
+        st.snapshot.language = 1; // ZH
+    }
+    let driver = Arc::new(MockUpdateDriver {
+        available: Mutex::new(None),
+        installed: AtomicBool::new(false),
+    });
+    let st_run = Arc::clone(&state);
+    let id =
+        register_test_fixture(move || build_app_with_backend(MockBackend::new(st_run), driver, 2));
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(880.0), Points(680.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps { id }))
+    })
+    .expect("start tools bar rules ui test");
+
+    app.wait_for("工具条规则")?;
+    app.press("工具条规则")?;
+    app.wait_for("id:tools-rule-input")?;
+    app.type_text("id:tools-rule-input", "blender.exe")?;
+    app.press("添加规则")?;
+    app.wait_for("blender.exe")?;
+    app.wait_for("屏蔽额外触发")?;
+    {
+        let st = state.lock().unwrap();
+        assert_eq!(st.snapshot.tools_rules.len(), 1);
+        assert_eq!(st.snapshot.tools_rules[0].pattern, "blender.exe");
+        assert_eq!(st.snapshot.tools_rules[0].policy, 1);
+    }
+
+    app.press("移除 blender.exe")?;
+    app.wait_for_gone("blender.exe", Duration::from_secs(1))?;
+    assert!(state.lock().unwrap().snapshot.tools_rules.is_empty());
+    Ok(())
+}

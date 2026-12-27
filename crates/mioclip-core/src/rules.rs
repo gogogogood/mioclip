@@ -95,6 +95,143 @@ impl AppRule {
     }
 }
 
+/// Trigger suppression policy for an independent Tools Bar app rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ToolsBarRulePolicy {
+    /// Explicitly allow both shortcut and extra mouse trigger in this app.
+    Allow = 0,
+    /// Block extra mouse trigger (e.g. middle-button hold) while keeping shortcut.
+    #[default]
+    DisableExtra = 1,
+    /// Block Tools Bar hotkey while keeping extra mouse trigger.
+    DisableHotkey = 2,
+    /// Block both shortcut and extra mouse trigger.
+    DisableAll = 3,
+}
+
+impl ToolsBarRulePolicy {
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Allow),
+            1 => Some(Self::DisableExtra),
+            2 => Some(Self::DisableHotkey),
+            3 => Some(Self::DisableAll),
+            _ => None,
+        }
+    }
+}
+
+impl serde::Serialize for ToolsBarRulePolicy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(self.as_u8())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ToolsBarRulePolicy {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PolicyVisitor;
+        impl serde::de::Visitor<'_> for PolicyVisitor {
+            type Value = ToolsBarRulePolicy;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("integer 0..=3 or policy string")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                u8::try_from(v)
+                    .ok()
+                    .and_then(ToolsBarRulePolicy::from_u8)
+                    .ok_or_else(|| E::custom(format!("invalid tools bar rule policy: {v}")))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                u8::try_from(v)
+                    .ok()
+                    .and_then(ToolsBarRulePolicy::from_u8)
+                    .ok_or_else(|| E::custom(format!("invalid tools bar rule policy: {v}")))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "allow" | "0" => Ok(ToolsBarRulePolicy::Allow),
+                    "disable_extra" | "extra" | "1" => Ok(ToolsBarRulePolicy::DisableExtra),
+                    "disable_hotkey" | "hotkey" | "2" => Ok(ToolsBarRulePolicy::DisableHotkey),
+                    "disable_all" | "all" | "3" => Ok(ToolsBarRulePolicy::DisableAll),
+                    _ => Err(E::custom(format!("invalid tools bar rule policy: {v}"))),
+                }
+            }
+        }
+        deserializer.deserialize_any(PolicyVisitor)
+    }
+}
+
+/// Independent per-app rule controlling Tools Bar shortcut and extra mouse triggers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ToolsBarRule {
+    pub pattern: String,
+    #[serde(default)]
+    pub policy: ToolsBarRulePolicy,
+}
+
+impl ToolsBarRule {
+    pub fn new(pattern: impl Into<String>, policy: ToolsBarRulePolicy) -> Self {
+        Self {
+            pattern: pattern.into(),
+            policy,
+        }
+    }
+
+    pub fn disable_extra(pattern: impl Into<String>) -> Self {
+        Self::new(pattern, ToolsBarRulePolicy::DisableExtra)
+    }
+
+    pub fn disable_hotkey(pattern: impl Into<String>) -> Self {
+        Self::new(pattern, ToolsBarRulePolicy::DisableHotkey)
+    }
+
+    pub fn disable_all(pattern: impl Into<String>) -> Self {
+        Self::new(pattern, ToolsBarRulePolicy::DisableAll)
+    }
+}
+
+/// Match a process name against Tools Bar rules, returning the first matching policy.
+pub fn match_tools_bar_rule(
+    process_name: &str,
+    rules: &[ToolsBarRule],
+) -> Option<ToolsBarRulePolicy> {
+    if process_name.is_empty() || rules.is_empty() {
+        return None;
+    }
+
+    let proc_clean = process_name.trim();
+    let proc_stem = proc_clean.strip_suffix(".exe").unwrap_or(proc_clean);
+
+    for rule in rules {
+        let r = rule.pattern.trim();
+        if r.is_empty() {
+            continue;
+        }
+        let r_stem = r.strip_suffix(".exe").unwrap_or(r);
+        if r.contains('*') || r.contains('?') {
+            if glob_match(r, proc_clean) || glob_match(r, proc_stem) {
+                return Some(rule.policy);
+            }
+        } else if proc_clean.eq_ignore_ascii_case(r)
+            || proc_stem.eq_ignore_ascii_case(r_stem)
+            || proc_clean.eq_ignore_ascii_case(&format!("{r_stem}.exe"))
+        {
+            return Some(rule.policy);
+        }
+    }
+
+    None
+}
+
 /// Match a process name against application rules and return the matching capture mode,
 /// or `None` if no rule matches.
 pub fn match_app_rule(process_name: &str, rules: &[AppRule]) -> Option<AppCaptureMode> {
@@ -996,5 +1133,51 @@ mod tests {
             AppCaptureMode::PureUia
         );
         assert_eq!(AppCaptureMode::default(), AppCaptureMode::PureUia);
+    }
+
+    #[test]
+    fn test_tools_bar_rule_serde_and_matching() {
+        let rules = vec![
+            ToolsBarRule::disable_extra("blender.exe"),
+            ToolsBarRule::disable_hotkey("figma.exe"),
+            ToolsBarRule::disable_all("*game*"),
+            ToolsBarRule::new("allowed.exe", ToolsBarRulePolicy::Allow),
+        ];
+
+        assert_eq!(
+            match_tools_bar_rule("BLENDER.EXE", &rules),
+            Some(ToolsBarRulePolicy::DisableExtra)
+        );
+        assert_eq!(
+            match_tools_bar_rule("blender", &rules),
+            Some(ToolsBarRulePolicy::DisableExtra)
+        );
+        assert_eq!(
+            match_tools_bar_rule("figma.exe", &rules),
+            Some(ToolsBarRulePolicy::DisableHotkey)
+        );
+        assert_eq!(
+            match_tools_bar_rule("my_game_client.exe", &rules),
+            Some(ToolsBarRulePolicy::DisableAll)
+        );
+        assert_eq!(
+            match_tools_bar_rule("allowed", &rules),
+            Some(ToolsBarRulePolicy::Allow)
+        );
+        assert_eq!(match_tools_bar_rule("chrome.exe", &rules), None);
+
+        // Integer serialization round-trip
+        let json = serde_json::to_string(&rules[0]).unwrap();
+        assert!(json.contains("\"policy\":1"), "got {json}");
+        let round: ToolsBarRule = serde_json::from_str(&json).unwrap();
+        assert_eq!(round, rules[0]);
+
+        // String alias deserialization compatibility
+        let from_str: ToolsBarRule =
+            serde_json::from_str(r#"{"pattern":"unity.exe","policy":"disable_all"}"#).unwrap();
+        assert_eq!(from_str.policy, ToolsBarRulePolicy::DisableAll);
+        assert!(
+            serde_json::from_str::<ToolsBarRule>(r#"{"pattern":"bad.exe","policy":99}"#).is_err()
+        );
     }
 }

@@ -6,7 +6,7 @@ use nsh_base::{PopoverEvent, SelectItem, button, popover, theme};
 use nsh_core::{element::input, prelude::*};
 
 use crate::{
-    backend::{AppBackend, AppRuleItem},
+    backend::{AppBackend, AppRuleItem, ToolsBarRuleItem},
     i18n::{english, t_owned, tr},
     ui::{
         controls::{
@@ -27,6 +27,7 @@ pub enum RulesTab {
     Subs,
     Apps,
     Sites,
+    Tools,
 }
 
 impl RulesTab {
@@ -35,6 +36,7 @@ impl RulesTab {
             Self::Subs => "subs",
             Self::Apps => "apps",
             Self::Sites => "sites",
+            Self::Tools => "tools",
         }
     }
 
@@ -42,33 +44,39 @@ impl RulesTab {
         match s {
             "apps" => Self::Apps,
             "sites" => Self::Sites,
+            "tools" => Self::Tools,
             _ => Self::Subs,
         }
     }
 }
 
-pub struct RulesPageParams<FS, FA, FW> {
+pub struct RulesPageParams<FS, FA, FW, FT> {
     pub backend: Rc<dyn AppBackend>,
     pub sub_ctrl: RuleSubscriptionController,
     pub on_change: crate::ui::ChangeCallback,
     pub get_subs: FS,
     pub get_apps: FA,
     pub get_sites: FW,
+    pub get_tools_rules: FT,
 }
 
-pub fn rules_page<FS, FA, FW>(params: RulesPageParams<FS, FA, FW>) -> impl IntoElement
+pub fn rules_page<FS, FA, FW, FT>(params: RulesPageParams<FS, FA, FW, FT>) -> impl IntoElement
 where
     FS: Fn() -> Vec<crate::backend::RuleSubscriptionView> + Clone + 'static,
     FA: Fn() -> Vec<AppRuleItem> + Clone + 'static,
     FW: Fn() -> Vec<String> + Clone + 'static,
+    FT: Fn() -> Vec<ToolsBarRuleItem> + Clone + 'static,
 {
     let active_tab = signal(RulesTab::Subs);
 
     let sub_section = params.sub_ctrl.clone();
     let get_subs = params.get_subs;
-    let backend_apps = params.backend;
+    let backend_apps = params.backend.clone();
     let on_change_apps = params.on_change.clone();
     let get_apps = params.get_apps;
+    let backend_tools = params.backend;
+    let on_change_tools = params.on_change.clone();
+    let get_tools = params.get_tools_rules;
     let on_change_sites = params.on_change;
     let get_sites = params.get_sites;
 
@@ -84,11 +92,12 @@ where
                     untracked(move || {
                         apple_segmented(
                             false,
-                            Some(330.0),
+                            Some(420.0),
                             vec![
                                 SegmentedOption::new("subs", t_owned("规则订阅")),
                                 SegmentedOption::new("apps", t_owned("应用规则")),
                                 SegmentedOption::new("sites", t_owned("网址规则")),
+                                SegmentedOption::new("tools", t_owned("工具条规则")),
                             ],
                             move || SharedString::from(active_tab.get().as_str()),
                             || false,
@@ -119,9 +128,68 @@ where
             let get_sites = get_sites.clone();
             move || sites_section(on_change_sites.clone(), get_sites.clone())
         }))
+        .child(when(move || active_tab.get() == RulesTab::Tools, {
+            let backend_tools = backend_tools.clone();
+            let on_change_tools = on_change_tools.clone();
+            let get_tools = get_tools.clone();
+            move || {
+                tools_rules_section(
+                    backend_tools.clone(),
+                    on_change_tools.clone(),
+                    get_tools.clone(),
+                )
+            }
+        }))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RuleListKind {
+    App,
+    Tools,
 }
 
 fn apps_section<F>(
+    backend: Rc<dyn AppBackend>,
+    on_change: crate::ui::ChangeCallback,
+    get_apps: F,
+) -> impl IntoElement
+where
+    F: Fn() -> Vec<AppRuleItem> + Clone + 'static,
+{
+    let get_rows = move || {
+        get_apps()
+            .into_iter()
+            .map(|r| AppRuleItem {
+                pattern: r.pattern,
+                mode: r.mode,
+            })
+            .collect()
+    };
+    app_or_tools_rules_section(RuleListKind::App, backend, on_change, get_rows)
+}
+
+fn tools_rules_section<F>(
+    backend: Rc<dyn AppBackend>,
+    on_change: crate::ui::ChangeCallback,
+    get_tools: F,
+) -> impl IntoElement
+where
+    F: Fn() -> Vec<ToolsBarRuleItem> + Clone + 'static,
+{
+    let get_rows = move || {
+        get_tools()
+            .into_iter()
+            .map(|r| AppRuleItem {
+                pattern: r.pattern,
+                mode: r.policy.to_string(),
+            })
+            .collect()
+    };
+    app_or_tools_rules_section(RuleListKind::Tools, backend, on_change, get_rows)
+}
+
+fn app_or_tools_rules_section<F>(
+    kind: RuleListKind,
     backend: Rc<dyn AppBackend>,
     on_change: crate::ui::ChangeCallback,
     get_apps: F,
@@ -159,7 +227,17 @@ where
             return;
         }
         let _ = local_err.try_set(None);
-        on_add_submit("app", &pattern, true);
+        match kind {
+            RuleListKind::App => on_add_submit("app", &pattern, true),
+            RuleListKind::Tools => {
+                if let Ok(payload) = serde_json::to_string(&serde_json::json!({
+                    "pattern": pattern,
+                    "policy": 1,
+                })) {
+                    on_add_submit("toolsRule", &payload, true);
+                }
+            }
+        }
         let _ = draft.try_set(String::new());
         let _ = picker_open.try_set(false);
     });
@@ -187,7 +265,10 @@ where
                 .gap_2()
                 .child(
                     style_input_surface(input())
-                        .test_id("app-rule-input")
+                        .test_id(match kind {
+                            RuleListKind::App => "app-rule-input",
+                            RuleListKind::Tools => "tools-rule-input",
+                        })
                         .flex_1()
                         .min_w(px(0.0))
                         .h(px(36.0))
@@ -353,11 +434,18 @@ where
                             .into_element();
                     }
 
-                    let mode_items = vec![
-                        SelectItem::new("disabled", t_owned("完全静默")),
-                        SelectItem::new("pure_uia", t_owned("无感取词")),
-                        SelectItem::new("aggressive", t_owned("剪贴板增强")),
-                    ];
+                    let mode_items = match kind {
+                        RuleListKind::App => vec![
+                            SelectItem::new("disabled", t_owned("完全静默")),
+                            SelectItem::new("pure_uia", t_owned("无感取词")),
+                            SelectItem::new("aggressive", t_owned("剪贴板增强")),
+                        ],
+                        RuleListKind::Tools => vec![
+                            SelectItem::new("1", t_owned("屏蔽额外触发")),
+                            SelectItem::new("2", t_owned("屏蔽快捷键")),
+                            SelectItem::new("3", t_owned("全部屏蔽")),
+                        ],
+                    };
                     let mut col = view().flex_col().gap(px(6.0));
                     for rule in apps {
                         let pat_mode = rule.pattern.clone();
@@ -396,13 +484,36 @@ where
                                             false,
                                             Some(148.0),
                                             move |next| {
-                                                if next != current_mode
-                                                    && let Ok(payload) = serde_json::to_string(&(
-                                                        pat_mode.clone(),
-                                                        next,
-                                                    ))
-                                                {
-                                                    on_mode("mode", &payload, true);
+                                                if next != current_mode {
+                                                    match kind {
+                                                        RuleListKind::App => {
+                                                            if let Ok(payload) =
+                                                                serde_json::to_string(&(
+                                                                    pat_mode.clone(),
+                                                                    next,
+                                                                ))
+                                                            {
+                                                                on_mode("mode", &payload, true);
+                                                            }
+                                                        }
+                                                        RuleListKind::Tools => {
+                                                            if let Ok(policy) = next.parse::<u8>()
+                                                                && let Ok(payload) =
+                                                                    serde_json::to_string(
+                                                                        &serde_json::json!({
+                                                                            "pattern": pat_mode.clone(),
+                                                                            "policy": policy,
+                                                                        }),
+                                                                    )
+                                                            {
+                                                                on_mode(
+                                                                    "toolsRule",
+                                                                    &payload,
+                                                                    true,
+                                                                );
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             },
                                         ))
@@ -416,7 +527,12 @@ where
                                             false,
                                             true,
                                             false,
-                                            move || on_rm("app", &pat_rm, false),
+                                            move || match kind {
+                                                RuleListKind::App => on_rm("app", &pat_rm, false),
+                                                RuleListKind::Tools => {
+                                                    on_rm("toolsRule", &pat_rm, false)
+                                                }
+                                            },
                                         )),
                                 ),
                         );
@@ -584,13 +700,27 @@ where
         ));
 
     let get_cnt = get_apps_cnt;
+    let (card_title, card_sub, card_icon) = match kind {
+        RuleListKind::App => (
+            t_owned("应用规则"),
+            SharedString::from(tr(
+                "新添加的应用默认静默。可为每个应用单独选择取词方式。",
+                "New rules silence the toolbar. Select a capture mode for each app.",
+            )),
+            IconName::AppWindow,
+        ),
+        RuleListKind::Tools => (
+            t_owned("工具条规则"),
+            t_owned(
+                "全屏或游戏中会自动暂停鼠标触发；在应用规则中设为「完全静默」的应用也会默认屏蔽额外触发。",
+            ),
+            IconName::Sparkles,
+        ),
+    };
     apple_card_spaced(
-        t_owned("应用规则"),
-        Some(SharedString::from(tr(
-            "新添加的应用默认静默。可为每个应用单独选择取词方式。",
-            "New rules silence the toolbar. Select a capture mode for each app.",
-        ))),
-        Some(IconName::AppWindow),
+        card_title,
+        Some(card_sub),
+        Some(card_icon),
         None,
         Some(
             text(move || get_cnt().len().to_string())

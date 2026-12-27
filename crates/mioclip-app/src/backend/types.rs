@@ -201,6 +201,13 @@ pub struct AppRuleItem {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ToolsBarRuleItem {
+    pub pattern: String,
+    pub policy: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RuleItemView {
     pub id: String,
     pub name: String,
@@ -340,10 +347,12 @@ pub struct AppSnapshot {
     pub update_priority: String,
     #[serde(default)]
     pub shortcut_enabled: bool,
-    #[serde(default = "default_tools_hotkey")]
+    #[serde(default)]
     pub tools_hotkey: String,
     #[serde(default)]
     pub tools_shortcut_enabled: bool,
+    #[serde(default = "default_tools_extra_trigger")]
+    pub tools_extra_trigger: u8,
     #[serde(default)]
     pub clipboard_hotkey: String,
     #[serde(default)]
@@ -374,6 +383,8 @@ pub struct AppSnapshot {
     pub preview: Option<Vec<ActionOffer>>,
     #[serde(default)]
     pub apps: Vec<AppRuleItem>,
+    #[serde(default)]
+    pub tools_rules: Vec<ToolsBarRuleItem>,
     #[serde(default)]
     pub sites: Vec<String>,
     #[serde(default)]
@@ -420,8 +431,8 @@ fn default_bar_size() -> u8 {
 fn default_hotkey() -> String {
     "Ctrl+Alt+Q".to_owned()
 }
-fn default_tools_hotkey() -> String {
-    "Ctrl+Shift+Space".to_owned()
+fn default_tools_extra_trigger() -> u8 {
+    1
 }
 fn default_update_priority() -> String {
     "mirror".to_owned()
@@ -452,8 +463,9 @@ impl Default for AppSnapshot {
             hotkey: default_hotkey(),
             update_priority: default_update_priority(),
             shortcut_enabled: false,
-            tools_hotkey: default_tools_hotkey(),
+            tools_hotkey: String::new(),
             tools_shortcut_enabled: false,
+            tools_extra_trigger: default_tools_extra_trigger(),
             clipboard_hotkey: String::new(),
             clipboard_shortcut_enabled: false,
             accent: default_accent(),
@@ -469,6 +481,7 @@ impl Default for AppSnapshot {
             extensions: Vec::new(),
             preview: None,
             apps: Vec::new(),
+            tools_rules: Vec::new(),
             sites: Vec::new(),
             subscriptions: Vec::new(),
             active_rule_count: Some(0),

@@ -247,7 +247,12 @@ impl SubscriptionManager {
                 }
             }
         }
-        CompiledRules::compile(&settings.app_rules, &settings.excluded_urls, &active_items)
+        CompiledRules::compile_with_tools_rules(
+            &settings.app_rules,
+            &settings.excluded_urls,
+            &settings.tools_rules,
+            &active_items,
+        )
     }
 
     /// Snapshots due (or forced/startup) sync targets so HTTP requests run outside any mutex.

@@ -294,6 +294,9 @@ fn save_then_load_is_the_identity() {
         disabled_commands: Vec::new(),
         tools_hotkey: "Ctrl+Shift+Space".into(),
         tools_shortcut_enabled: false,
+        tools_extra_trigger: ToolsExtraTrigger::MiddleButtonHold,
+        tools_rules: Vec::new(),
+        other_platform_tools_rules: std::collections::HashMap::new(),
         clipboard_hotkey: String::new(),
         clipboard_shortcut_enabled: false,
         extra: Map::new(),
@@ -827,6 +830,11 @@ fn extension_position_modes_stay_local_and_canonicalize() {
 
 #[test]
 fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
+    let defaults = Settings::default();
+    assert_eq!(defaults.hotkey, "Ctrl+Alt+Q");
+    assert!(defaults.tools_hotkey.is_empty());
+    assert!(defaults.clipboard_hotkey.is_empty());
+
     let (mut parsed, warnings) = Settings::from_value(&json!({
         "disabled commands": ["ext.a#cmd1", "ext.a#cmd1", "ext.b#cmd2"],
         "tools hotkey": "Alt+Space",
@@ -864,4 +872,52 @@ fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
 
     parsed.remove_extension("ext.a");
     assert_eq!(parsed.disabled_commands, vec!["ext.b#cmd2".to_owned()]);
+}
+
+#[test]
+fn tools_extra_trigger_is_local_int_enum_and_tools_rules_round_trip_per_os() {
+    let def = Settings::default();
+    assert_eq!(def.tools_extra_trigger, ToolsExtraTrigger::MiddleButtonHold);
+    assert_eq!(def.tools_extra_trigger.as_u8(), 1);
+    assert!(def.sync_value().get("tools extra trigger").is_none());
+    assert_eq!(def.local_value()["tools extra trigger"], json!(1));
+
+    let (off, warnings) = Settings::from_value(&json!({ "tools extra trigger": 0 }));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(off.tools_extra_trigger, ToolsExtraTrigger::Off);
+
+    let (bad, bad_warnings) = Settings::from_value(&json!({ "tools extra trigger": 9 }));
+    assert_eq!(bad.tools_extra_trigger, ToolsExtraTrigger::MiddleButtonHold);
+    assert_eq!(bad_warnings.len(), 1);
+
+    let dir = std::env::temp_dir().join("mioclip-settings-tools-rules-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+
+    let s = Settings {
+        tools_extra_trigger: ToolsExtraTrigger::Off,
+        tools_rules: vec![
+            mioclip_core::ToolsBarRule::disable_extra("blender.exe"),
+            mioclip_core::ToolsBarRule::disable_all("*game*"),
+        ],
+        ..Default::default()
+    };
+    s.save(&path).unwrap();
+
+    // Sync JSON carries tools rules, NOT tools extra trigger.
+    let sync_raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(sync_raw.get("tools extra trigger").is_none());
+    assert!(sync_raw.get("tools rules").is_some());
+
+    // Local JSON carries tools extra trigger.
+    let local_raw: Value =
+        serde_json::from_slice(&std::fs::read(Settings::locals_path(&path)).unwrap()).unwrap();
+    assert_eq!(local_raw["tools extra trigger"], json!(0));
+
+    let (reloaded, w) = Settings::load(&path);
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(reloaded.tools_extra_trigger, ToolsExtraTrigger::Off);
+    assert_eq!(reloaded.tools_rules, s.tools_rules);
+    let _ = std::fs::remove_dir_all(&dir);
 }

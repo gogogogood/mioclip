@@ -218,7 +218,14 @@ pub enum PasteShortcut {
     Unknown,
 }
 
-/// Mouse gesture trigger kinds that an `adapter` rule can selectively suppress.
+/// Source that requested opening the Tools Bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolsBarTriggerSource {
+    Hotkey,
+    Extra,
+}
+
+/// Mouse gesture and Tools Bar trigger kinds that an `adapter` rule can selectively suppress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleTriggerKind {
@@ -226,6 +233,9 @@ pub enum RuleTriggerKind {
     DoubleClick,
     ShiftClick,
     Hold,
+    ToolsHotkey,
+    ToolsExtra,
+    ToolsBar,
     #[serde(other)]
     Unknown,
 }

@@ -34,9 +34,11 @@ pub mod win;
 
 pub use html::html_to_markdown;
 pub use rules::{
-    AppCaptureMode, AppRule, contains_ignore_case, is_browser_page_excluded, is_url_excluded,
-    match_app_rule, matches_excluded_app,
+    AppCaptureMode, AppRule, ToolsBarRule, ToolsBarRulePolicy, contains_ignore_case,
+    is_browser_page_excluded, is_url_excluded, match_app_rule, match_tools_bar_rule,
+    matches_excluded_app,
 };
+pub mod tools_trigger;
 pub use types::{Anchor, CaptureMethod, Place, Point, PosLevel, Rect, Selection};
 
 /// Read the current clipboard plain text without simulating copy or mutating the clipboard.

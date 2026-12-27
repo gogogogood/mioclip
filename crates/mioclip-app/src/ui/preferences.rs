@@ -133,6 +133,7 @@ where
     let gs_cfb = params.get_snapshot.clone();
     let gs_hk = params.get_snapshot.clone();
     let gs_tools_hk = params.get_snapshot.clone();
+    let gs_tools_extra = params.get_snapshot.clone();
     let gs_cb_hk = params.get_snapshot.clone();
     let gs_prio = params.get_snapshot.clone();
     let gs_backup = params.get_snapshot.clone();
@@ -156,6 +157,7 @@ where
     let ch_prio = params.on_change.clone();
     let ch_backup = params.on_change.clone();
     let ch_ext_upd = params.on_change.clone();
+    let ch_tools_extra = params.on_change.clone();
     let ch_sil = params.on_change;
     let shortcut = params.shortcut;
     let tools_shortcut = params.tools_shortcut;
@@ -384,6 +386,8 @@ where
             let t_gs_sw = gs_tools_hk.clone();
             let t_gs_btn = gs_tools_hk.clone();
             let t_gs_open = gs_tools_hk;
+            let t_extra_gs = gs_tools_extra.clone();
+            let t_extra_ch = ch_tools_extra.clone();
             let t_sw_chk = tools_shortcut.clone();
             let t_sw_act = tools_shortcut.clone();
             let t_open = tools_shortcut.clone();
@@ -745,6 +749,63 @@ where
                                         },
                                     )),
                             ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .min_h(px(46.0))
+                            .items_center()
+                            .gap_3()
+                            .px(px(14.0))
+                            .py(px(8.0))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap(px(2.0))
+                                    .child(
+                                        text(|| t_owned("工具条额外触发方式"))
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(|| {
+                                            t_owned(
+                                                "无需快捷键，用鼠标直接呼出工具条（游戏与全屏自动静默）",
+                                            )
+                                        })
+                                        .text_size(px(11.5))
+                                        .text_color(text_muted),
+                                    ),
+                            )
+                            .child(dynamic(move || {
+                                let _ = crate::i18n::language();
+                                let gs_val = t_extra_gs.clone();
+                                let ch_val = t_extra_ch.clone();
+                                untracked(move || {
+                                    let items = vec![
+                                        SelectItem::new("0", t_owned("关闭")),
+                                        SelectItem::new("1", t_owned("长按鼠标中键")),
+                                    ];
+                                    view().test_id("tools-extra-trigger-select").child(
+                                        apple_select(
+                                            items,
+                                            move || {
+                                                SharedString::from(
+                                                    gs_val().tools_extra_trigger.to_string(),
+                                                )
+                                            },
+                                            t_owned("工具条额外触发方式"),
+                                            false,
+                                            Some(168.0),
+                                            move |next| {
+                                                ch_val("toolsExtraTrigger", next, true);
+                                            },
+                                        ),
+                                    )
+                                })
+                            })),
                     )
                     .child(when(
                         move || login_available.get(),

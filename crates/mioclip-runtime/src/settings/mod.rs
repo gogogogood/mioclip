@@ -97,6 +97,31 @@ fn normalize_platform_key(raw: &str) -> String {
 /// Serialized as an integer in `settings.json` for forward extensibility:
 /// `0` = Off (close immediately without confirmation feedback),
 /// `1` = Confirmation Capsule (default).
+/// Extra mouse trigger mode for summoning the Tools Bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ToolsExtraTrigger {
+    /// Disabled (keyboard shortcut only).
+    Off = 0,
+    /// Hold the middle mouse button briefly without dragging (default).
+    #[default]
+    MiddleButtonHold = 1,
+}
+
+impl ToolsExtraTrigger {
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Off),
+            1 => Some(Self::MiddleButtonHold),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum ClickFeedback {
@@ -340,6 +365,11 @@ pub struct Settings {
     /// Application rules belonging to other operating systems, preserved across
     /// load/save/sync so multi-OS backups never overwrite each other.
     pub other_platform_app_rules: std::collections::HashMap<String, Vec<mioclip_core::AppRule>>,
+    /// Independent per-app rules controlling Tools Bar triggers for the current OS.
+    pub tools_rules: Vec<mioclip_core::ToolsBarRule>,
+    /// Tools Bar rules belonging to other operating systems, preserved across load/save/sync.
+    pub other_platform_tools_rules:
+        std::collections::HashMap<String, Vec<mioclip_core::ToolsBarRule>>,
     /// List of website / domain rules excluded from automatic selection popup.
     pub excluded_urls: Vec<String>,
     /// UI Theme mode: 0 = System, 1 = Dark, 2 = Light.
@@ -374,6 +404,9 @@ pub struct Settings {
     pub tools_hotkey: String,
     /// Whether `tools_hotkey` is currently enabled (stored strictly in `local/locals.json`).
     pub tools_shortcut_enabled: bool,
+    /// Machine-local extra mouse trigger mode for the Tools Bar (0 = Off, 1 = MiddleButtonHold).
+    /// Stored strictly in `local/locals.json`.
+    pub tools_extra_trigger: ToolsExtraTrigger,
     /// Machine-local global hotkey that processes the current clipboard text directly.
     /// Stored strictly in `local/locals.json`.
     pub clipboard_hotkey: String,
@@ -424,6 +457,8 @@ impl Default for Settings {
             extension_folders: Vec::new(),
             app_rules: Vec::new(),
             other_platform_app_rules: std::collections::HashMap::new(),
+            tools_rules: Vec::new(),
+            other_platform_tools_rules: std::collections::HashMap::new(),
             excluded_urls: Vec::new(),
             theme: 0,
             language: 0,
@@ -437,8 +472,9 @@ impl Default for Settings {
             extension_hotkeys: std::collections::HashMap::new(),
             extension_position_modes: std::collections::HashMap::new(),
             disabled_commands: Vec::new(),
-            tools_hotkey: "Ctrl+Shift+Space".into(),
+            tools_hotkey: String::new(),
             tools_shortcut_enabled: false,
+            tools_extra_trigger: ToolsExtraTrigger::default(),
             clipboard_hotkey: String::new(),
             clipboard_shortcut_enabled: false,
             extension_app_filters: std::collections::HashMap::new(),
@@ -469,6 +505,7 @@ const KNOWN: &[&str] = &[
     "extension icons",
     "extension folders",
     "app rules",
+    "tools rules",
     "excluded urls",
     "theme",
     "language",
@@ -484,6 +521,7 @@ const KNOWN: &[&str] = &[
     "disabled commands",
     "tools hotkey",
     "tools shortcut enabled",
+    "tools extra trigger",
     "clipboard hotkey",
     "clipboard shortcut enabled",
     "extension app filters",
@@ -679,6 +717,24 @@ impl Settings {
         if let Some(raw) = map.get("tools hotkey").and_then(Value::as_str) {
             settings.tools_hotkey = raw.trim().to_owned();
         }
+        match map.get("tools extra trigger") {
+            None => {}
+            Some(Value::Number(n)) => match n
+                .as_u64()
+                .and_then(|v| u8::try_from(v).ok())
+                .and_then(ToolsExtraTrigger::from_u8)
+            {
+                Some(mode) => settings.tools_extra_trigger = mode,
+                None => warnings.push(format!(
+                    "\"tools extra trigger\" should be 0 (Off) or 1 (MiddleButtonHold), found {n}; using {}",
+                    settings.tools_extra_trigger.as_u8()
+                )),
+            },
+            Some(other) => warnings.push(format!(
+                "\"tools extra trigger\" should be an integer, found {other}; using {}",
+                settings.tools_extra_trigger.as_u8()
+            )),
+        }
         if let Some(Value::Object(obj)) = map.get("extension hotkeys") {
             for (k, v) in obj {
                 if let Some(spec) = v.as_str() {
@@ -750,6 +806,30 @@ impl Settings {
                     serde_json::from_value::<Vec<mioclip_core::AppRule>>(rules_val.clone())
                 {
                     settings.app_rules = rules;
+                }
+            }
+            _ => {}
+        }
+        match map.get("tools rules") {
+            Some(Value::Object(by_os)) => {
+                for (os_key, rules_val) in by_os {
+                    if let Ok(rules) =
+                        serde_json::from_value::<Vec<mioclip_core::ToolsBarRule>>(rules_val.clone())
+                    {
+                        let norm = normalize_platform_key(os_key);
+                        if norm == CURRENT_PLATFORM {
+                            settings.tools_rules = rules;
+                        } else {
+                            settings.other_platform_tools_rules.insert(norm, rules);
+                        }
+                    }
+                }
+            }
+            Some(rules_val @ Value::Array(_)) => {
+                if let Ok(rules) =
+                    serde_json::from_value::<Vec<mioclip_core::ToolsBarRule>>(rules_val.clone())
+                {
+                    settings.tools_rules = rules;
                 }
             }
             _ => {}
@@ -1170,6 +1250,19 @@ impl Settings {
         }
         let app_rules_val = Value::Object(by_os);
 
+        let mut tools_by_os = Map::new();
+        for (os_key, rules) in &self.other_platform_tools_rules {
+            if let Ok(val) = serde_json::to_value(rules) {
+                tools_by_os.insert(os_key.clone(), val);
+            }
+        }
+        if (!self.tools_rules.is_empty() || !tools_by_os.is_empty())
+            && let Ok(val) = serde_json::to_value(&self.tools_rules)
+        {
+            tools_by_os.insert(CURRENT_PLATFORM.to_owned(), val);
+        }
+        let tools_rules_val = Value::Object(tools_by_os);
+
         let mut map = match json!({
             "version": CURRENT_VERSION,
             "auto trigger": self.auto_trigger,
@@ -1189,6 +1282,7 @@ impl Settings {
             "extension icons": self.extension_icons,
             "extension folders": self.extension_folders,
             "app rules": app_rules_val,
+            "tools rules": tools_rules_val,
             "excluded urls": self.excluded_urls,
             "theme": self.theme,
             "language": self.language,
@@ -1203,6 +1297,7 @@ impl Settings {
             "extension position modes": self.extension_position_modes,
             "tools hotkey": self.tools_hotkey,
             "tools shortcut enabled": self.tools_shortcut_enabled,
+            "tools extra trigger": self.tools_extra_trigger.as_u8(),
             "clipboard hotkey": self.clipboard_hotkey,
             "clipboard shortcut enabled": self.clipboard_shortcut_enabled,
         }) {
@@ -1270,6 +1365,7 @@ impl Settings {
                 | "extension folders"
                 | "store sources"
                 | "app rules"
+                | "tools rules"
                 | "extension app filters"
                 | "excluded urls"
                 | "language"
