@@ -61,6 +61,16 @@ fn compare(old: Option<&str>, new: Option<&str>) -> Result<()> {
         VersionCompare::Upgrade => Ok(()),
     }
 }
+fn is_local_install_kind(kind: &str) -> bool {
+    matches!(kind, "file" | "drop" | "bytes" | "snippet")
+}
+fn validate_version_for_kind(kind: &str, old: Option<&str>, new: Option<&str>) -> Result<()> {
+    if is_local_install_kind(kind) {
+        Ok(())
+    } else {
+        compare(old, new)
+    }
+}
 fn current_update_priority() -> String {
     MODEL
         .lock()
@@ -216,7 +226,7 @@ pub fn prepare(kind: &str, value: String) -> Result<String> {
     );
     let old = existing.map(|e| e.extension.as_ref().and_then(|x| x.version.clone()));
     let version = entry.extension.as_ref().and_then(|e| e.version.as_deref());
-    compare(old.as_ref().and_then(|v| v.as_deref()), version)?;
+    validate_version_for_kind(kind, old.as_ref().and_then(|v| v.as_deref()), version)?;
     let target = existing.map(|e| e.path.clone()).unwrap_or_else(|| {
         let slug: String = id
             .chars()
@@ -754,6 +764,19 @@ mod tests {
         assert!(compare(Some("1.9.0"), Some("v1.10.0")).is_ok());
         assert!(compare(Some("1.0.0"), Some("1.0.0")).is_err());
         assert!(compare(Some("2.0.0"), Some("1.0.0")).is_err());
+    }
+    #[test]
+    fn local_install_allows_same_and_older_versions_while_online_updates_reject_them() {
+        for kind in ["file", "drop", "bytes", "snippet"] {
+            assert!(validate_version_for_kind(kind, Some("1.0.0"), Some("1.1.0")).is_ok());
+            assert!(validate_version_for_kind(kind, Some("1.0.0"), Some("1.0.0")).is_ok());
+            assert!(validate_version_for_kind(kind, Some("2.0.0"), Some("1.0.0")).is_ok());
+        }
+        for kind in ["update", "url"] {
+            assert!(validate_version_for_kind(kind, Some("1.0.0"), Some("1.1.0")).is_ok());
+            assert!(validate_version_for_kind(kind, Some("1.0.0"), Some("1.0.0")).is_err());
+            assert!(validate_version_for_kind(kind, Some("2.0.0"), Some("1.0.0")).is_err());
+        }
     }
     #[test]
     fn invalid_package_and_insecure_links_fail_before_install() {

@@ -139,10 +139,50 @@ with open("nsh.json", "r", encoding="utf-8") as f:
     meta = json.load(f)
 
 app_name = meta["name"]
+bundle_id = meta["id"]
+known_uti_specs = {
+    "mioclipextz": ("extension", ["public.zip-archive", "public.data"]),
+    "miocliprules": ("rules", ["public.json", "public.text", "public.data"]),
+}
+doc_types = []
+exported_utis = []
+for ft in meta.get("fileTypes", []):
+    exts = [str(e).strip().lstrip(".").lower() for e in ft.get("extensions", []) if str(e).strip()]
+    if not exts:
+        continue
+    role = str(ft.get("role", "viewer")).strip().capitalize() or "Viewer"
+    type_name = ft.get("name") or app_name
+    uti_ids = []
+    for ext in exts:
+        uti_suffix, conforms_to = known_uti_specs.get(ext, (ext, ["public.data"]))
+        uti_id = f"{bundle_id}.{uti_suffix}"
+        uti_ids.append(uti_id)
+        exported_utis.append(
+            {
+                "UTTypeIdentifier": uti_id,
+                "UTTypeDescription": type_name,
+                "UTTypeConformsTo": conforms_to,
+                "UTTypeIconFile": "AppIcon",
+                "UTTypeTagSpecification": {
+                    "public.filename-extension": [ext],
+                },
+            }
+        )
+    doc_types.append(
+        {
+            "CFBundleTypeName": type_name,
+            "CFBundleTypeRole": role,
+            "CFBundleTypeIconFile": "AppIcon",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": uti_ids,
+            "CFBundleTypeExtensions": exts,
+        }
+    )
+
 plist_data = {
     "CFBundleDevelopmentRegion": "en",
     "CFBundleExecutable": app_name,
-    "CFBundleIdentifier": meta["id"],
+    "CFBundleIdentifier": bundle_id,
     "CFBundleName": app_name,
     "CFBundleDisplayName": app_name,
     "CFBundlePackageType": "APPL",
@@ -156,25 +196,13 @@ plist_data = {
     "CFBundleLocalizations": ["en", "zh"],
     "CFBundleURLTypes": [
         {
-            "CFBundleURLName": meta["id"],
+            "CFBundleURLName": bundle_id,
             "CFBundleURLSchemes": meta.get("schemes", ["mioclip"]),
             "CFBundleTypeRole": "Viewer",
         }
     ],
-    "CFBundleDocumentTypes": [
-        {
-            "CFBundleTypeName": "MioClip Extension",
-            "CFBundleTypeRole": "Viewer",
-            "LSHandlerRank": "Alternate",
-            "CFBundleTypeExtensions": ["mioclipextz", "popclipextz"],
-        },
-        {
-            "CFBundleTypeName": "MioClip Rules",
-            "CFBundleTypeRole": "Viewer",
-            "LSHandlerRank": "Alternate",
-            "CFBundleTypeExtensions": ["miocliprules"],
-        },
-    ],
+    "CFBundleDocumentTypes": doc_types,
+    "UTExportedTypeDeclarations": exported_utis,
 }
 
 with open(os.path.join(app_dir, "Contents", "Info.plist"), "wb") as f:
@@ -222,6 +250,15 @@ app_dir, app_name = sys.argv[1], sys.argv[2]
 with open(os.path.join(app_dir, "Contents", "Info.plist"), "rb") as f:
     info = plistlib.load(f)
 assert str(info.get("LSMinimumSystemVersion", "")) == "13.0", info.get("LSMinimumSystemVersion")
+doc_types = info.get("CFBundleDocumentTypes") or []
+doc_exts = [ext for dt in doc_types for ext in (dt.get("CFBundleTypeExtensions") or [])]
+assert "mioclipextz" in doc_exts and "miocliprules" in doc_exts, doc_exts
+assert "popclipextz" not in doc_exts, doc_exts
+for dt in doc_types:
+    assert dt.get("LSHandlerRank") == "Owner", dt
+    assert dt.get("CFBundleTypeIconFile") == "AppIcon", dt
+uti_ids = {u.get("UTTypeIdentifier") for u in (info.get("UTExportedTypeDeclarations") or [])}
+assert "com.unifan.mioclip.extension" in uti_ids and "com.unifan.mioclip.rules" in uti_ids, uti_ids
 bin_path = os.path.join(app_dir, "Contents", "MacOS", app_name)
 assert os.path.isfile(bin_path) and os.access(bin_path, os.X_OK), f"Missing binary: {bin_path}"
 

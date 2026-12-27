@@ -245,5 +245,23 @@ mod tests {
         assert!(iss.contains(r"Software\Classes\.miocliprules"));
         assert!(iss.contains("MioClip.Rules"));
         assert!(!iss.contains(".popclipextz"));
+
+        let pkg_macos =
+            std::fs::read_to_string(root.join("scripts").join("package-macos.sh")).unwrap();
+        assert!(
+            pkg_macos
+                .lines()
+                .filter(|line| line.contains("popclipextz"))
+                .all(|line| {
+                    let trimmed = line.trim();
+                    trimmed.starts_with("assert ") && trimmed.contains("not in")
+                }),
+            "package-macos.sh must only reference popclipextz in negative assertions"
+        );
+        assert!(pkg_macos.contains("fileTypes"));
+        assert!(pkg_macos.contains("UTExportedTypeDeclarations"));
+        assert!(pkg_macos.contains("LSItemContentTypes"));
+        assert!(pkg_macos.contains("\"Owner\""));
+        assert!(pkg_macos.contains("CFBundleTypeIconFile"));
     }
 }

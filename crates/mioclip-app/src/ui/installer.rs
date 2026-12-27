@@ -38,6 +38,87 @@ pub fn format_bilingual_error(raw: &str) -> String {
     format_bilingual_error_for(raw, english())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreviewReplaceKind {
+    New,
+    Upgrade,
+    SameVersion,
+    Downgrade,
+}
+
+fn classify_preview_replace(
+    existing: bool,
+    previous: Option<&str>,
+    version: Option<&str>,
+) -> PreviewReplaceKind {
+    if !existing {
+        return PreviewReplaceKind::New;
+    }
+    let parse_ver = |raw: Option<&str>| {
+        raw.map(|s| s.trim().trim_start_matches('v'))
+            .filter(|s| !s.is_empty())
+            .and_then(|s| semver::Version::parse(s).ok())
+    };
+    if let (Some(old), Some(new)) = (parse_ver(previous), parse_ver(version)) {
+        return match new.cmp_precedence(&old) {
+            std::cmp::Ordering::Equal => PreviewReplaceKind::SameVersion,
+            std::cmp::Ordering::Less => PreviewReplaceKind::Downgrade,
+            std::cmp::Ordering::Greater => PreviewReplaceKind::Upgrade,
+        };
+    }
+    fn norm(raw: Option<&str>) -> Option<&str> {
+        raw.map(str::trim).filter(|s| !s.is_empty())
+    }
+    if let (Some(old), Some(new)) = (norm(previous), norm(version))
+        && old == new
+    {
+        return PreviewReplaceKind::SameVersion;
+    }
+    PreviewReplaceKind::Upgrade
+}
+
+fn format_preview_version_for(
+    existing: bool,
+    previous: Option<&str>,
+    version: Option<&str>,
+    is_english: bool,
+) -> String {
+    let fmt_ver = |v: Option<&str>| -> String {
+        v.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if is_english {
+                    "Unknown version"
+                } else {
+                    "版本未知"
+                }
+                .to_owned()
+            })
+    };
+    if !existing {
+        return fmt_ver(version);
+    }
+    let base = format!("{} → {}", fmt_ver(previous), fmt_ver(version));
+    match classify_preview_replace(existing, previous, version) {
+        PreviewReplaceKind::SameVersion => {
+            if is_english {
+                format!("{base} (Overwrite same version)")
+            } else {
+                format!("{base}（同版本覆盖）")
+            }
+        }
+        PreviewReplaceKind::Downgrade => {
+            if is_english {
+                format!("{base} (Downgrade overwrite)")
+            } else {
+                format!("{base}（降级覆盖）")
+            }
+        }
+        PreviewReplaceKind::New | PreviewReplaceKind::Upgrade => base,
+    }
+}
+
 pub fn extract_required_app_version(raw: &str) -> Option<String> {
     let parse_after = |s: &str, needle: &str| -> Option<String> {
         let pos = s.find(needle)?;
@@ -814,21 +895,17 @@ impl InstallerController {
                 let me_yes = me_body.clone();
                 let me_busy = me_body.clone();
                 let me_err = me_body.clone();
-                let fmt_ver = |v: Option<&str>| -> String {
-                    v.filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| tr("版本未知", "Unknown version").to_owned())
-                };
-                let ver_text = if prev.existing {
-                    format!(
-                        "{} → {}",
-                        fmt_ver(prev.previous.as_deref()),
-                        fmt_ver(prev.version.as_deref())
-                    )
-                } else {
-                    fmt_ver(prev.version.as_deref())
-                };
-                let existing = prev.existing;
+                let replace_kind = classify_preview_replace(
+                    prev.existing,
+                    prev.previous.as_deref(),
+                    prev.version.as_deref(),
+                );
+                let ver_text = format_preview_version_for(
+                    prev.existing,
+                    prev.previous.as_deref(),
+                    prev.version.as_deref(),
+                    english(),
+                );
 
                 view()
                     .w(px(430.0))
@@ -919,10 +996,13 @@ impl InstallerController {
                             .child(choice(
                                 None,
                                 move || {
-                                    SharedString::from(if existing {
-                                        tr("确认替换", "Replace")
-                                    } else {
-                                        tr("确认安装", "Install")
+                                    SharedString::from(match replace_kind {
+                                        PreviewReplaceKind::New => tr("确认安装", "Install"),
+                                        PreviewReplaceKind::SameVersion
+                                        | PreviewReplaceKind::Downgrade => {
+                                            tr("确认覆盖", "Overwrite")
+                                        }
+                                        PreviewReplaceKind::Upgrade => tr("确认替换", "Replace"),
                                     })
                                 },
                                 true,
@@ -1333,6 +1413,54 @@ mod tests {
         assert_eq!(
             extract_required_app_version("Download failed (HTTP 404)"),
             None
+        );
+    }
+
+    #[test]
+    fn preview_version_formats_new_upgrade_same_and_downgrade() {
+        assert_eq!(
+            format_preview_version_for(false, None, Some("1.0.0"), false),
+            "1.0.0"
+        );
+        assert_eq!(
+            format_preview_version_for(false, None, None, true),
+            "Unknown version"
+        );
+        assert_eq!(
+            format_preview_version_for(true, Some("1.0.0"), Some("1.2.0"), false),
+            "1.0.0 → 1.2.0"
+        );
+        assert_eq!(
+            format_preview_version_for(true, Some("1.0.0"), Some("v1.0.0"), false),
+            "1.0.0 → v1.0.0（同版本覆盖）"
+        );
+        assert_eq!(
+            format_preview_version_for(true, Some("1.0.0"), Some("1.0.0"), true),
+            "1.0.0 → 1.0.0 (Overwrite same version)"
+        );
+        assert_eq!(
+            format_preview_version_for(true, Some("2.0.0"), Some("1.5.0"), false),
+            "2.0.0 → 1.5.0（降级覆盖）"
+        );
+        assert_eq!(
+            format_preview_version_for(true, Some("2.0.0"), Some("1.5.0"), true),
+            "2.0.0 → 1.5.0 (Downgrade overwrite)"
+        );
+        assert_eq!(
+            classify_preview_replace(true, Some("1.0.0"), Some("1.0.0")),
+            PreviewReplaceKind::SameVersion
+        );
+        assert_eq!(
+            classify_preview_replace(true, Some("2.0.0"), Some("1.0.0")),
+            PreviewReplaceKind::Downgrade
+        );
+        assert_eq!(
+            classify_preview_replace(true, Some("1.0.0"), Some("2.0.0")),
+            PreviewReplaceKind::Upgrade
+        );
+        assert_eq!(
+            classify_preview_replace(false, None, Some("1.0.0")),
+            PreviewReplaceKind::New
         );
     }
 }
