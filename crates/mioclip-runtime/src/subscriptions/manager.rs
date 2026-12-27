@@ -610,46 +610,6 @@ impl SubscriptionManager {
             })
             .collect()
     }
-
-    /// Serializes all installed subscriptions for the UI snapshot.
-    pub fn describe_all(&self, english: bool) -> Vec<Value> {
-        self.records
-            .iter()
-            .map(|rec| {
-                if let Some(manifest) = self.manifests.get(&rec.id) {
-                    describe_manifest_fields(
-                        manifest,
-                        Some(rec),
-                        rec.url.as_deref(),
-                        rec.enabled,
-                        manifest.ttl_sec,
-                        english,
-                        None,
-                        None,
-                    )
-                } else {
-                    json!({
-                        "id": rec.id,
-                        "name": rec.id,
-                        "description": "",
-                        "author": null,
-                        "homepage": null,
-                        "version": "",
-                        "url": rec.url,
-                        "isLocal": rec.url.is_none(),
-                        "enabled": rec.enabled,
-                        "lastSyncedMs": rec.last_synced_ms,
-                        "lastError": rec.last_error,
-                        "lastErrorCode": rec.last_error_code,
-                        "activeCount": 0,
-                        "totalCount": 0,
-                        "incompatibleCount": 0,
-                        "rules": [],
-                    })
-                }
-            })
-            .collect()
-    }
 }
 
 fn manifest_path_in(dir: &std::path::Path, id: &str, is_local: bool) -> PathBuf {

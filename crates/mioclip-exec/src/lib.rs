@@ -765,64 +765,8 @@ fn perform(action: &CompiledAction, inv: &Invocation<'_>) -> Result<PerformOutco
                 failure_status: out.failure_status,
             })
         }
-        CompiledKind::Module { source } => {
-            match module_rt::execute_module_action(
-                source,
-                action.base.as_deref(),
-                &[0],
-                action.after,
-                action.restore_pasteboard,
-                None,
-                inv,
-            )? {
-                Effect::ShowResult {
-                    text,
-                    large,
-                    preview,
-                    window,
-                    ..
-                } => Ok(PerformOutcome {
-                    text: Some(text),
-                    explicit_show: true,
-                    show_large: large,
-                    show_preview: preview,
-                    show_window: window,
-                    ..Default::default()
-                }),
-                Effect::ShowUi(doc) => Ok(PerformOutcome {
-                    show_ui: Some(*doc),
-                    ..Default::default()
-                }),
-                Effect::ShowImage {
-                    svg,
-                    data_uri,
-                    file_path,
-                    caption,
-                    width,
-                    height,
-                    window,
-                } => Ok(PerformOutcome {
-                    show_image: Some(ImagePayload {
-                        svg,
-                        data_uri,
-                        file_path,
-                        caption,
-                        width,
-                        height,
-                        window,
-                    }),
-                    ..Default::default()
-                }),
-                Effect::ShowSettings => Ok(PerformOutcome {
-                    show_settings: true,
-                    ..Default::default()
-                }),
-                Effect::ShowStatus { ok: false } => Ok(PerformOutcome {
-                    failure_status: true,
-                    ..Default::default()
-                }),
-                _ => Ok(PerformOutcome::default()),
-            }
+        CompiledKind::Module { .. } => {
+            unreachable!("CompiledKind::Module is dispatched early in run()")
         }
 
         CompiledKind::Unsupported { kind, reason } => Err(ExecError::Unsupported { kind, reason }),

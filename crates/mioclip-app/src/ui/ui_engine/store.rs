@@ -1639,6 +1639,3 @@ impl UiSessionHandle {
         }
     }
 }
-
-#[allow(dead_code)]
-fn _keep_apply_result_used(_: ApplyResult) {}

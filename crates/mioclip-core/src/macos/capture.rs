@@ -1071,33 +1071,6 @@ fn frontmost_pid_and_bundle() -> (i32, Option<String>) {
     (pid, bid)
 }
 
-pub fn fetch_deferred_text(_process: &str) -> Option<String> {
-    let (pid, bid) = frontmost_pid_and_bundle();
-    clipboard::capture_via_clipboard(pid, bid.as_deref(), crate::manifest::CopyShortcut::CtrlC, 0)
-        .map(|(t, _)| t)
-}
-
-pub fn fetch_deferred_text_with(
-    _staged_write_ms: Option<u32>,
-    allow_ctrl_c: bool,
-) -> Option<String> {
-    let shortcut = if allow_ctrl_c {
-        crate::manifest::CopyShortcut::CtrlC
-    } else {
-        crate::manifest::CopyShortcut::None
-    };
-    let (pid, bid) = frontmost_pid_and_bundle();
-    clipboard::capture_via_clipboard(pid, bid.as_deref(), shortcut, 0).map(|(t, _)| t)
-}
-
-pub fn fetch_deferred_text_with_shortcut(
-    _staged_write_ms: Option<u32>,
-    copy_shortcut: crate::manifest::CopyShortcut,
-) -> Option<String> {
-    let (pid, bid) = frontmost_pid_and_bundle();
-    clipboard::capture_via_clipboard(pid, bid.as_deref(), copy_shortcut, 0).map(|(t, _)| t)
-}
-
 pub fn fetch_deferred_selection_with_shortcut(
     _staged_write_ms: Option<u32>,
     copy_shortcut: crate::manifest::CopyShortcut,

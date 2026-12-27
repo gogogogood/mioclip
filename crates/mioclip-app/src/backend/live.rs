@@ -2120,7 +2120,7 @@ impl AppBackend for LiveBackend {
             m.window_positions.clone()
         };
         if let Some(dir) = settings::local_dir() {
-            save_window_positions(&dir.join("window_positions.json"), &snapshot);
+            enqueue_save_window_positions(dir.join("window_positions.json"), snapshot);
         }
     }
 

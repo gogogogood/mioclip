@@ -56,4 +56,8 @@ pub use ui_streams::UiStreamEvent;
 pub(crate) use ui_streams::revoke_extension_uis;
 use ui_streams::*;
 pub use window_positions::RememberedWindowBounds;
-use window_positions::{MAX_WINDOW_POSITIONS, load_window_positions, save_window_positions};
+#[cfg(test)]
+use window_positions::save_window_positions;
+use window_positions::{
+    MAX_WINDOW_POSITIONS, enqueue_save_window_positions, load_window_positions,
+};

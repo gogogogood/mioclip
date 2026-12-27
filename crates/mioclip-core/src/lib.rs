@@ -66,10 +66,7 @@ pub fn read_clipboard_html() -> Option<String> {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub use capture::{
-    Engine, fetch_deferred_selection_with_shortcut, fetch_deferred_text, fetch_deferred_text_with,
-    fetch_deferred_text_with_shortcut,
-};
+pub use capture::{Engine, fetch_deferred_selection_with_shortcut};
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub use hook::MouseHook;
 pub use hook::gesture::{

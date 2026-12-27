@@ -1023,28 +1023,6 @@ impl Engine {
     }
 }
 
-/// Read the text of a deferred selection without an [`Engine`].
-pub fn fetch_deferred_text(_process: &str) -> Option<String> {
-    clipboard::ClipboardTier.fetch_on_demand(None, true)
-}
-
-/// Read the text of a deferred selection using rule-supplied clipboard policy.
-pub fn fetch_deferred_text_with(
-    staged_write_ms: Option<u32>,
-    allow_ctrl_c: bool,
-) -> Option<String> {
-    clipboard::ClipboardTier.fetch_on_demand(staged_write_ms, allow_ctrl_c)
-}
-
-/// Read the text of a deferred selection using a rule-configured copy shortcut.
-pub fn fetch_deferred_text_with_shortcut(
-    staged_write_ms: Option<u32>,
-    copy_shortcut: crate::manifest::CopyShortcut,
-) -> Option<String> {
-    let _ = clipboard::take_last_captured_html();
-    clipboard::ClipboardTier.fetch_on_demand_with(staged_write_ms, copy_shortcut)
-}
-
 /// Read both plain text and optional `CF_HTML` fragment of a deferred selection.
 pub fn fetch_deferred_selection_with_shortcut(
     staged_write_ms: Option<u32>,

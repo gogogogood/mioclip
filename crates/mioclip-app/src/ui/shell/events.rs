@@ -66,27 +66,23 @@ pub(crate) fn parse_toolbar_event(raw: &str) -> ToolbarEvent {
     if trimmed == "hide" || trimmed == "null" || trimmed == "\"hide\"" {
         return ToolbarEvent::Hide;
     }
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
-        && val.get("kind").and_then(|v| v.as_str()) == Some("installSnippet")
-    {
-        if let Some(snip) = val.get("snippet").and_then(|v| v.as_str()) {
-            return ToolbarEvent::InstallSnippet(snip.to_owned());
-        }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
         return ToolbarEvent::Empty;
-    }
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
-        && val.get("kind").and_then(|v| v.as_str()) == Some("open-settings")
-    {
-        if let Some(ext_id) = val.get("extensionId").and_then(|v| v.as_str()) {
-            return ToolbarEvent::OpenSettings(ext_id.to_owned());
-        }
-        return ToolbarEvent::Empty;
-    }
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
-        && val.get("kind").and_then(|v| v.as_str()) == Some("result")
-    {
-        if let Ok(res) = serde_json::from_value::<ResultPayload>(val) {
-            return ToolbarEvent::Result(Box::new(ResultBubbleState {
+    };
+    match val.get("kind").and_then(|v| v.as_str()) {
+        Some("installSnippet") => match val.get("snippet").and_then(|v| v.as_str()) {
+            Some(snip) => ToolbarEvent::InstallSnippet(snip.to_owned()),
+            None => ToolbarEvent::Empty,
+        },
+        Some("open-settings") => match val.get("extensionId").and_then(|v| v.as_str()) {
+            Some(ext_id) => ToolbarEvent::OpenSettings(ext_id.to_owned()),
+            None => ToolbarEvent::Empty,
+        },
+        Some("result") => {
+            let Ok(res) = serde_json::from_value::<ResultPayload>(val) else {
+                return ToolbarEvent::Empty;
+            };
+            ToolbarEvent::Result(Box::new(ResultBubbleState {
                 x: res.x,
                 y: res.y,
                 rev: res.rev,
@@ -107,21 +103,22 @@ pub(crate) fn parse_toolbar_event(raw: &str) -> ToolbarEvent {
                 window: res.window,
                 ui_doc: res.ui_doc,
                 work_area: res.work_area,
-            }));
+            }))
         }
-        return ToolbarEvent::Empty;
+        _ => {
+            let Ok(payload) = serde_json::from_value::<BarPayload>(val) else {
+                return ToolbarEvent::Empty;
+            };
+            ToolbarEvent::Show(ActionBarState {
+                x: payload.x,
+                y: payload.y,
+                rev: payload.rev,
+                place: BarPlace::parse(payload.place.as_deref()),
+                labels: payload.labels,
+                work_area: payload.work_area,
+            })
+        }
     }
-    let Ok(payload) = serde_json::from_str::<BarPayload>(trimmed) else {
-        return ToolbarEvent::Empty;
-    };
-    ToolbarEvent::Show(ActionBarState {
-        x: payload.x,
-        y: payload.y,
-        rev: payload.rev,
-        place: BarPlace::parse(payload.place.as_deref()),
-        labels: payload.labels,
-        work_area: payload.work_area,
-    })
 }
 
 pub(crate) fn result_bubble_frame_scaled(

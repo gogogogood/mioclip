@@ -263,29 +263,6 @@ fn capture_via_primary(triggered_by_user: bool) -> Option<(String, Option<String
     text::is_meaningful(&text::clean(&raw)).then(|| (raw, clipboard::read_primary_html()))
 }
 
-pub fn fetch_deferred_text(_process: &str) -> Option<String> {
-    clipboard::capture_via_clipboard(crate::manifest::CopyShortcut::CtrlC, 0).map(|(t, _)| t)
-}
-
-pub fn fetch_deferred_text_with(
-    _staged_write_ms: Option<u32>,
-    allow_ctrl_c: bool,
-) -> Option<String> {
-    let shortcut = if allow_ctrl_c {
-        crate::manifest::CopyShortcut::CtrlC
-    } else {
-        crate::manifest::CopyShortcut::None
-    };
-    clipboard::capture_via_clipboard(shortcut, 0).map(|(t, _)| t)
-}
-
-pub fn fetch_deferred_text_with_shortcut(
-    _staged_write_ms: Option<u32>,
-    copy_shortcut: crate::manifest::CopyShortcut,
-) -> Option<String> {
-    clipboard::capture_via_clipboard(copy_shortcut, 0).map(|(t, _)| t)
-}
-
 pub fn fetch_deferred_selection_with_shortcut(
     _staged_write_ms: Option<u32>,
     copy_shortcut: crate::manifest::CopyShortcut,
