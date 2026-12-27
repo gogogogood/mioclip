@@ -813,12 +813,55 @@ fn render_result_bubble_inner(
         };
         let show_settings_btn = state.window.allow_settings_button();
         let settings_tip: SharedString = if en { "Settings" } else { "设置" }.into();
+        let sess_for_help = session.clone();
+        let help_label: SharedString = if en { "Help" } else { "帮助说明" }.into();
+        let help_btn_el = dynamic(move || {
+            let help_opt = sess_for_help
+                .top_meta_sig
+                .get()
+                .help
+                .filter(|s| !s.trim().is_empty());
+            let Some(help_text) = help_opt else {
+                return view().into_element();
+            };
+            let tip = SharedString::from(help_text);
+            view()
+                .child(
+                    button()
+                        .test_id("result-help-btn")
+                        .accessibility_label(help_label.clone())
+                        .tooltip(crate::ui::controls::wrapping_tooltip(tip))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .hover(|s| {
+                            s.bg(AdaptiveColor::new(
+                                rgb(0x000000).opacity(0.07),
+                                rgb(0xFFFFFF).opacity(0.12),
+                            ))
+                        })
+                        .active(|s| {
+                            s.bg(AdaptiveColor::new(
+                                rgb(0x000000).opacity(0.13),
+                                rgb(0xFFFFFF).opacity(0.18),
+                            ))
+                        })
+                        .child(icon(IconName::Info, 14.5, 1.9, move || {
+                            theme().muted_foreground
+                        })),
+                )
+                .into_element()
+        });
         let card_icon_opt = card_initial.icon.clone();
         let top_controls = view()
             .flex_row()
             .items_center()
             .gap(px(2.0))
             .flex_shrink_0()
+            .child(help_btn_el)
             .child(has_copy_txt.then(|| {
                 bubble_icon_btn(IconName::Copy, copy_tip, "result-copy-btn", move || {
                     let meta = sess_for_copy.top_meta_snapshot();

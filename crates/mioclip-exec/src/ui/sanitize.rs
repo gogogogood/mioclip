@@ -81,6 +81,12 @@ pub(crate) fn sanitize_menu_items(items: &mut Vec<UiMenuItem>) {
             continue;
         }
         clamp_text(&mut item.label);
+        if let Some(sc) = item.shortcut.take() {
+            let trimmed = sc.trim();
+            if !trimmed.is_empty() {
+                item.shortcut = Some(trimmed.chars().take(32).collect());
+            }
+        }
         let shorthand = UiActionSpec {
             copy: item.copy.take(),
             paste: item.paste.take(),
@@ -628,6 +634,13 @@ impl UiDoc {
             .map(|x| x.clamp(160.0, 640.0));
         if let Some(title) = &mut self.title {
             clamp_text(title);
+        }
+        if let Some(help) = self.help.take() {
+            let mut clamped = help;
+            clamp_text(&mut clamped);
+            if !clamped.trim().is_empty() {
+                self.help = Some(clamped);
+            }
         }
         if let Some(src) = &mut self.source {
             clamp_text(src);

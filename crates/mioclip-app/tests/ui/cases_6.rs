@@ -330,6 +330,7 @@ fn detached_resizable_flex_scroll_expands_with_window_height() -> Result<(), Str
         .collect();
     let doc: UiDoc = serde_json::from_value::<UiDoc>(serde_json::json!({
         "frameless": true,
+        "help": "Line 1\nLine 2",
         "width": 520,
         "maxHeight": 620,
         "window": {
@@ -429,6 +430,7 @@ fn detached_resizable_flex_scroll_expands_with_window_height() -> Result<(), Str
     })
     .expect("start detached resizable flex scroll test");
     app.wait_for("id:card-blocks-flex")?;
+    app.wait_for("id:result-help-btn")?;
     app.wait_for("id:card-node-clipList")?;
     app.wait_for("id:card-node-ftr")?;
 
@@ -925,7 +927,7 @@ fn card_menu_renders_dropdown_dropup_and_dispatches_actions() -> Result<(), Stri
                 "label": "更多操作",
                 "placement": "auto",
                 "items": [
-                    { "id": "export", "label": "导出数据", "icon": "download", "action": "menu_export" },
+                    { "id": "export", "label": "导出数据", "shortcut": "Ctrl+↵", "icon": "download", "action": "menu_export" },
                     { "divider": true },
                     {
                         "id": "purge",
@@ -993,6 +995,7 @@ fn card_menu_renders_dropdown_dropup_and_dispatches_actions() -> Result<(), Stri
     // Open menu and click a regular item.
     app.press("id:card-menu-more_actions")?;
     app.wait_for("id:card-menu-item-more_actions-export")?;
+    app.wait_for("text:Ctrl+↵")?;
     app.press("id:card-menu-item-more_actions-export")?;
     app.wait_for_gone(
         "id:card-menu-item-more_actions-export",

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{
     i18n::t_owned,
     ui::{
-        controls::{apple_select, apple_switch, button_tooltip},
+        controls::{apple_select, apple_switch, button_tooltip, wrapping_tooltip},
         icons::{IconName, icon},
         surface::{text_muted, text_primary},
         ui_engine::{
@@ -128,7 +128,13 @@ pub(crate) fn render_control_node(
                 });
             }
             if let Some(tip) = tooltip {
-                btn = btn.tooltip(button_tooltip(SharedString::from(tip.clone())));
+                let tip_str = SharedString::from(tip.clone());
+                let el = if tip.contains('\n') || tip.chars().count() > 28 {
+                    wrapping_tooltip(tip_str)
+                } else {
+                    button_tooltip(tip_str)
+                };
+                btn = btn.tooltip(el);
             }
             if let Some(nid) = &common.id {
                 btn = btn.test_id(&format!("card-btn-{nid}"));
@@ -305,7 +311,13 @@ pub(crate) fn render_control_node(
                 .gap(px(5.0))
                 .disabled_style(|s| s.opacity(0.4));
             if let Some(tip) = tooltip {
-                trigger_btn = trigger_btn.tooltip(button_tooltip(SharedString::from(tip.clone())));
+                let tip_str = SharedString::from(tip.clone());
+                let el = if tip.contains('\n') || tip.chars().count() > 28 {
+                    wrapping_tooltip(tip_str)
+                } else {
+                    button_tooltip(tip_str)
+                };
+                trigger_btn = trigger_btn.tooltip(el);
             }
             if let Some(nid) = &common.id {
                 trigger_btn = trigger_btn.test_id(&format!("card-menu-{nid}"));
@@ -445,11 +457,23 @@ pub(crate) fn render_control_node(
                     }
                     row_btn = row_btn.child(
                         text(item.label)
+                            .flex_1()
+                            .min_w(px(0.0))
                             .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(item_color)
-                            .number_of_lines(1),
+                            .number_of_lines(1)
+                            .truncate(),
                     );
+                    if let Some(sc) = item.shortcut.as_deref().filter(|s| !s.trim().is_empty()) {
+                        row_btn = row_btn.child(
+                            text(SharedString::from(sc.to_owned()))
+                                .flex_shrink_0()
+                                .text_size(px(11.0))
+                                .text_color(text_muted())
+                                .number_of_lines(1),
+                        );
+                    }
                     col = col.child(row_btn);
                 }
                 col

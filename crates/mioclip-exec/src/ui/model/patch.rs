@@ -805,6 +805,7 @@ impl UiModel {
         UiDoc {
             title: self.meta.title.clone(),
             icon: self.meta.icon.clone(),
+            help: self.meta.help.clone(),
             source: self.meta.source.clone(),
             width: self.meta.width,
             max_height: self.meta.max_height,

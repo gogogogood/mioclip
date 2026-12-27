@@ -39,6 +39,7 @@ pub enum ParentSlot {
 pub struct ViewMeta {
     pub title: Option<String>,
     pub icon: Option<String>,
+    pub help: Option<String>,
     pub source: Option<String>,
     pub copy_text: Option<String>,
     pub width: Option<f32>,
@@ -55,6 +56,7 @@ impl ViewMeta {
         Self {
             title: doc.title.clone(),
             icon: doc.icon.clone(),
+            help: doc.help.clone(),
             source: doc.source.clone(),
             copy_text: doc.copy_text.clone(),
             width: doc.width,
