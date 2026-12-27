@@ -443,211 +443,54 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         })
     };
 
-    let backend_hotkey = backend.clone();
-    let backend_hotkey_save = backend.clone();
-    let backend_hotkey_resume = backend.clone();
-    let close_hk = close_selection_bar_immediate.clone();
-    let refresh_hk = refresh_snapshot.clone();
-    let hk_registered = signal(None::<String>);
-    let hk_pending = signal(false);
-    let hk_error = signal(None::<String>);
-    let hk_paused = signal(false);
-    let shortcut_ctrl = ShortcutController {
-        registered: hk_registered,
-        pending: hk_pending,
-        error: hk_error,
-        bind_fn: Rc::new(
-            move |spec: String,
-                  enable: bool,
-                  save: bool,
-                  on_done: Option<Box<dyn FnOnce(bool)>>| {
-                if hk_pending.get_untracked() {
-                    if let Some(cb) = on_done {
-                        cb(false);
-                    }
-                    return;
-                }
-                hk_error.set(None);
-                let trimmed = spec.trim().to_owned();
-                let key = trimmed.to_ascii_lowercase();
-                let persist_shortcut = {
-                    let b_save = backend_hotkey_save.clone();
-                    let close = close_hk.clone();
-                    let refresh = refresh_hk.clone();
-                    move |val: &str, en: bool| -> Result<(), String> {
-                        close();
-                        let err = b_save.change("shortcut", val, en);
-                        if !err.is_empty() {
-                            Err(err)
-                        } else {
-                            refresh();
-                            Ok(())
-                        }
-                    }
-                };
+    type ShortcutTriggerFn = Rc<dyn Fn(&dyn AppBackend)>;
 
-                if headless {
-                    if enable
-                        && (trimmed.is_empty()
-                            || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err())
-                    {
-                        hk_error.set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                        if let Some(cb) = on_done {
-                            cb(false);
-                        }
-                        return;
-                    }
-                    if save && let Err(err) = persist_shortcut(&trimmed, enable) {
-                        hk_error.set(Some(err));
-                        if let Some(cb) = on_done {
-                            cb(false);
-                        }
-                        return;
-                    }
-                    hk_registered.set(if enable && !key.is_empty() {
-                        Some(key)
-                    } else {
-                        None
-                    });
-                    if let Some(cb) = on_done {
-                        cb(true);
-                    }
-                    return;
-                }
+    #[allow(clippy::too_many_arguments)]
+    fn make_shortcut_controller(
+        setting_key: &'static str,
+        log_label: &'static str,
+        headless: bool,
+        owner: Owner,
+        backend: Rc<dyn AppBackend>,
+        close_bar: Rc<dyn Fn()>,
+        refresh_snapshot: Rc<dyn Fn()>,
+        on_trigger: ShortcutTriggerFn,
+    ) -> ShortcutController {
+        let registered = signal(None::<String>);
+        let pending = signal(false);
+        let error = signal(None::<String>);
+        let paused = signal(false);
+        let backend_save = backend.clone();
+        let backend_reg = backend.clone();
+        let backend_res = backend;
+        let on_trigger_reg = on_trigger.clone();
+        let on_trigger_res = on_trigger;
 
-                let b = backend_hotkey.clone();
-                hk_pending.set(true);
-                owner.run(|| {
-                    spawn(async move {
-                        let old = hk_registered.get_untracked();
-                        let was_paused = hk_paused.get_untracked();
-                        if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
-                            if trimmed.is_empty()
-                                || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
-                            {
-                                let _ = hk_error
-                                    .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                                let _ = hk_pending.try_set(false);
-                                if let Some(cb) = on_done {
-                                    cb(false);
-                                }
-                                return;
-                            }
-                            let key_log = key.clone();
-                            let ans = owner.run(|| {
-                                register_global_shortcut(&key, move || {
-                                    tracing::debug!(shortcut = %key_log, "global hotkey pressed");
-                                    if !b.trigger() {
-                                        let _ = global_err
-                                            .try_set(Some(t("快捷键尚未启用").to_owned()));
-                                    }
-                                })
-                            });
-                            if !ans.await {
-                                let _ = hk_error
-                                    .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                                let _ = hk_pending.try_set(false);
-                                if let Some(cb) = on_done {
-                                    cb(false);
-                                }
-                                return;
-                            }
-                        }
-                        if save && let Err(err) = persist_shortcut(&trimmed, enable) {
-                            if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
-                                unregister_global_shortcut(&key);
-                            }
-                            let _ = hk_error.try_set(Some(err));
-                            let _ = hk_pending.try_set(false);
-                            if let Some(cb) = on_done {
-                                cb(false);
-                            }
-                            return;
-                        }
-                        if !was_paused
-                            && let Some(prev) = old
-                            && (!enable || prev != key)
-                        {
-                            unregister_global_shortcut(&prev);
-                        }
-                        let _ = hk_paused.try_set(false);
-                        let _ = hk_registered.try_set(if enable && !key.is_empty() {
-                            Some(key)
-                        } else {
-                            None
-                        });
-                        let _ = hk_pending.try_set(false);
-                        if let Some(cb) = on_done {
-                            cb(true);
-                        }
-                    });
-                });
-            },
-        ),
-        pause_fn: Rc::new(move || {
-            if !headless && let Some(prev) = hk_registered.get_untracked() {
-                unregister_global_shortcut(&prev);
-                hk_paused.set(true);
-            }
-        }),
-        resume_fn: Rc::new(move || {
-            if !headless && hk_paused.get_untracked() {
-                hk_paused.set(false);
-                if let Some(prev) = hk_registered.get_untracked() {
-                    let b = backend_hotkey_resume.clone();
-                    let prev_log = prev.clone();
-                    owner.run(|| {
-                        spawn(async move {
-                            let _ = register_global_shortcut(&prev, move || {
-                                tracing::debug!(shortcut = %prev_log, "global hotkey pressed");
-                                if !b.trigger() {
-                                    let _ =
-                                        global_err.try_set(Some(t("快捷键尚未启用").to_owned()));
-                                }
-                            })
-                            .await;
-                        });
-                    });
-                }
-            }
-        }),
-    };
-
-    let tools_shortcut_ctrl = {
-        let backend_t_save = backend.clone();
-        let backend_t_reg = backend.clone();
-        let backend_t_res = backend.clone();
-        let close_t = close_selection_bar_immediate.clone();
-        let refresh_t = refresh_snapshot.clone();
-        let thk_registered = signal(None::<String>);
-        let thk_pending = signal(false);
-        let thk_error = signal(None::<String>);
-        let thk_paused = signal(false);
         ShortcutController {
-            registered: thk_registered,
-            pending: thk_pending,
-            error: thk_error,
+            registered,
+            pending,
+            error,
             bind_fn: Rc::new(
                 move |spec: String,
                       enable: bool,
                       save: bool,
                       on_done: Option<Box<dyn FnOnce(bool)>>| {
-                    if thk_pending.get_untracked() {
+                    if pending.get_untracked() {
                         if let Some(cb) = on_done {
                             cb(false);
                         }
                         return;
                     }
-                    thk_error.set(None);
+                    error.set(None);
                     let trimmed = spec.trim().to_owned();
                     let key = trimmed.to_ascii_lowercase();
                     let persist = {
-                        let b_save = backend_t_save.clone();
-                        let close = close_t.clone();
-                        let refresh = refresh_t.clone();
+                        let b_save = backend_save.clone();
+                        let close = close_bar.clone();
+                        let refresh = refresh_snapshot.clone();
                         move |val: &str, en: bool| -> Result<(), String> {
                             close();
-                            let err = b_save.change("toolsShortcut", val, en);
+                            let err = b_save.change(setting_key, val, en);
                             if !err.is_empty() {
                                 Err(err)
                             } else {
@@ -656,25 +499,26 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                             }
                         }
                     };
+
                     if headless {
                         if enable
                             && (trimmed.is_empty()
                                 || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err())
                         {
-                            thk_error.set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                            error.set(Some(t("快捷键已被占用或格式无效").to_owned()));
                             if let Some(cb) = on_done {
                                 cb(false);
                             }
                             return;
                         }
                         if save && let Err(err) = persist(&trimmed, enable) {
-                            thk_error.set(Some(err));
+                            error.set(Some(err));
                             if let Some(cb) = on_done {
                                 cb(false);
                             }
                             return;
                         }
-                        thk_registered.set(if enable && !key.is_empty() {
+                        registered.set(if enable && !key.is_empty() {
                             Some(key)
                         } else {
                             None
@@ -684,19 +528,21 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                         }
                         return;
                     }
-                    let b = backend_t_reg.clone();
-                    thk_pending.set(true);
+
+                    let b = backend_reg.clone();
+                    let trigger_cb = on_trigger_reg.clone();
+                    pending.set(true);
                     owner.run(|| {
                         spawn(async move {
-                            let old = thk_registered.get_untracked();
-                            let was_paused = thk_paused.get_untracked();
+                            let old = registered.get_untracked();
+                            let was_paused = paused.get_untracked();
                             if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
                                 if trimmed.is_empty()
                                     || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
                                 {
-                                    let _ = thk_error
+                                    let _ = error
                                         .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                                    let _ = thk_pending.try_set(false);
+                                    let _ = pending.try_set(false);
                                     if let Some(cb) = on_done {
                                         cb(false);
                                     }
@@ -705,14 +551,14 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 let key_log = key.clone();
                                 let ans = owner.run(|| {
                                     register_global_shortcut(&key, move || {
-                                        tracing::debug!(shortcut = %key_log, "tools bar hotkey pressed");
-                                        let _ = b.trigger_tools_bar();
+                                        tracing::debug!(shortcut = %key_log, "{log_label}");
+                                        trigger_cb(b.as_ref());
                                     })
                                 });
                                 if !ans.await {
-                                    let _ = thk_error
+                                    let _ = error
                                         .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                                    let _ = thk_pending.try_set(false);
+                                    let _ = pending.try_set(false);
                                     if let Some(cb) = on_done {
                                         cb(false);
                                     }
@@ -723,8 +569,8 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
                                     unregister_global_shortcut(&key);
                                 }
-                                let _ = thk_error.try_set(Some(err));
-                                let _ = thk_pending.try_set(false);
+                                let _ = error.try_set(Some(err));
+                                let _ = pending.try_set(false);
                                 if let Some(cb) = on_done {
                                     cb(false);
                                 }
@@ -736,13 +582,13 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                             {
                                 unregister_global_shortcut(&prev);
                             }
-                            let _ = thk_paused.try_set(false);
-                            let _ = thk_registered.try_set(if enable && !key.is_empty() {
+                            let _ = paused.try_set(false);
+                            let _ = registered.try_set(if enable && !key.is_empty() {
                                 Some(key)
                             } else {
                                 None
                             });
-                            let _ = thk_pending.try_set(false);
+                            let _ = pending.try_set(false);
                             if let Some(cb) = on_done {
                                 cb(true);
                             }
@@ -751,22 +597,23 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 },
             ),
             pause_fn: Rc::new(move || {
-                if !headless && let Some(prev) = thk_registered.get_untracked() {
+                if !headless && let Some(prev) = registered.get_untracked() {
                     unregister_global_shortcut(&prev);
-                    thk_paused.set(true);
+                    paused.set(true);
                 }
             }),
             resume_fn: Rc::new(move || {
-                if !headless && thk_paused.get_untracked() {
-                    thk_paused.set(false);
-                    if let Some(prev) = thk_registered.get_untracked() {
-                        let b = backend_t_res.clone();
+                if !headless && paused.get_untracked() {
+                    paused.set(false);
+                    if let Some(prev) = registered.get_untracked() {
+                        let b = backend_res.clone();
+                        let trigger_cb = on_trigger_res.clone();
                         let prev_log = prev.clone();
                         owner.run(|| {
                             spawn(async move {
                                 let _ = register_global_shortcut(&prev, move || {
-                                    tracing::debug!(shortcut = %prev_log, "tools bar hotkey pressed");
-                                    let _ = b.trigger_tools_bar();
+                                    tracing::debug!(shortcut = %prev_log, "{log_label}");
+                                    trigger_cb(b.as_ref());
                                 })
                                 .await;
                             });
@@ -775,171 +622,48 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 }
             }),
         }
-    };
+    }
 
-    let clipboard_shortcut_ctrl = {
-        let backend_cb_save = backend.clone();
-        let backend_cb_reg = backend.clone();
-        let backend_cb_res = backend.clone();
-        let close_cb = close_selection_bar_immediate.clone();
-        let refresh_cb = refresh_snapshot.clone();
-        let cbhk_registered = signal(None::<String>);
-        let cbhk_pending = signal(false);
-        let cbhk_error = signal(None::<String>);
-        let cbhk_paused = signal(false);
-        ShortcutController {
-            registered: cbhk_registered,
-            pending: cbhk_pending,
-            error: cbhk_error,
-            bind_fn: Rc::new(
-                move |spec: String,
-                      enable: bool,
-                      save: bool,
-                      on_done: Option<Box<dyn FnOnce(bool)>>| {
-                    if cbhk_pending.get_untracked() {
-                        if let Some(cb) = on_done {
-                            cb(false);
-                        }
-                        return;
-                    }
-                    cbhk_error.set(None);
-                    let trimmed = spec.trim().to_owned();
-                    let key = trimmed.to_ascii_lowercase();
-                    let persist = {
-                        let b_save = backend_cb_save.clone();
-                        let close = close_cb.clone();
-                        let refresh = refresh_cb.clone();
-                        move |val: &str, en: bool| -> Result<(), String> {
-                            close();
-                            let err = b_save.change("clipboardShortcut", val, en);
-                            if !err.is_empty() {
-                                Err(err)
-                            } else {
-                                refresh();
-                                Ok(())
-                            }
-                        }
-                    };
-                    if headless {
-                        if enable
-                            && (trimmed.is_empty()
-                                || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err())
-                        {
-                            cbhk_error.set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                            if let Some(cb) = on_done {
-                                cb(false);
-                            }
-                            return;
-                        }
-                        if save && let Err(err) = persist(&trimmed, enable) {
-                            cbhk_error.set(Some(err));
-                            if let Some(cb) = on_done {
-                                cb(false);
-                            }
-                            return;
-                        }
-                        cbhk_registered.set(if enable && !key.is_empty() {
-                            Some(key)
-                        } else {
-                            None
-                        });
-                        if let Some(cb) = on_done {
-                            cb(true);
-                        }
-                        return;
-                    }
-                    let b = backend_cb_reg.clone();
-                    cbhk_pending.set(true);
-                    owner.run(|| {
-                        spawn(async move {
-                            let old = cbhk_registered.get_untracked();
-                            let was_paused = cbhk_paused.get_untracked();
-                            if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
-                                if trimmed.is_empty()
-                                    || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
-                                {
-                                    let _ = cbhk_error
-                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                                    let _ = cbhk_pending.try_set(false);
-                                    if let Some(cb) = on_done {
-                                        cb(false);
-                                    }
-                                    return;
-                                }
-                                let key_log = key.clone();
-                                let ans = owner.run(|| {
-                                    register_global_shortcut(&key, move || {
-                                        tracing::debug!(shortcut = %key_log, "clipboard bar hotkey pressed");
-                                        let _ = b.trigger_clipboard_bar();
-                                    })
-                                });
-                                if !ans.await {
-                                    let _ = cbhk_error
-                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
-                                    let _ = cbhk_pending.try_set(false);
-                                    if let Some(cb) = on_done {
-                                        cb(false);
-                                    }
-                                    return;
-                                }
-                            }
-                            if save && let Err(err) = persist(&trimmed, enable) {
-                                if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
-                                    unregister_global_shortcut(&key);
-                                }
-                                let _ = cbhk_error.try_set(Some(err));
-                                let _ = cbhk_pending.try_set(false);
-                                if let Some(cb) = on_done {
-                                    cb(false);
-                                }
-                                return;
-                            }
-                            if !was_paused
-                                && let Some(prev) = old
-                                && (!enable || prev != key)
-                            {
-                                unregister_global_shortcut(&prev);
-                            }
-                            let _ = cbhk_paused.try_set(false);
-                            let _ = cbhk_registered.try_set(if enable && !key.is_empty() {
-                                Some(key)
-                            } else {
-                                None
-                            });
-                            let _ = cbhk_pending.try_set(false);
-                            if let Some(cb) = on_done {
-                                cb(true);
-                            }
-                        });
-                    });
-                },
-            ),
-            pause_fn: Rc::new(move || {
-                if !headless && let Some(prev) = cbhk_registered.get_untracked() {
-                    unregister_global_shortcut(&prev);
-                    cbhk_paused.set(true);
-                }
-            }),
-            resume_fn: Rc::new(move || {
-                if !headless && cbhk_paused.get_untracked() {
-                    cbhk_paused.set(false);
-                    if let Some(prev) = cbhk_registered.get_untracked() {
-                        let b = backend_cb_res.clone();
-                        let prev_log = prev.clone();
-                        owner.run(|| {
-                            spawn(async move {
-                                let _ = register_global_shortcut(&prev, move || {
-                                    tracing::debug!(shortcut = %prev_log, "clipboard bar hotkey pressed");
-                                    let _ = b.trigger_clipboard_bar();
-                                })
-                                .await;
-                            });
-                        });
-                    }
-                }
-            }),
-        }
-    };
+    let shortcut_ctrl = make_shortcut_controller(
+        "shortcut",
+        "global hotkey pressed",
+        headless,
+        owner,
+        backend.clone(),
+        close_selection_bar_immediate.clone(),
+        refresh_snapshot.clone(),
+        Rc::new(move |b| {
+            if !b.trigger() {
+                let _ = global_err.try_set(Some(t("快捷键尚未启用").to_owned()));
+            }
+        }),
+    );
+
+    let tools_shortcut_ctrl = make_shortcut_controller(
+        "toolsShortcut",
+        "tools bar hotkey pressed",
+        headless,
+        owner,
+        backend.clone(),
+        close_selection_bar_immediate.clone(),
+        refresh_snapshot.clone(),
+        Rc::new(|b| {
+            let _ = b.trigger_tools_bar();
+        }),
+    );
+
+    let clipboard_shortcut_ctrl = make_shortcut_controller(
+        "clipboardShortcut",
+        "clipboard bar hotkey pressed",
+        headless,
+        owner,
+        backend.clone(),
+        close_selection_bar_immediate.clone(),
+        refresh_snapshot.clone(),
+        Rc::new(|b| {
+            let _ = b.trigger_clipboard_bar();
+        }),
+    );
 
     let backend_change = backend.clone();
     let ref_after_ch = refresh_snapshot.clone();

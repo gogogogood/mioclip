@@ -664,7 +664,7 @@ impl UiSessionHandle {
     pub fn apply_envelope(&self, env: UiEnvelope) {
         let mut batch = SignalFlushBatch::default();
 
-        let (effects, close_cb, push_toast, stack_ids, stack_depth, top_id, top_meta) = {
+        let (effects, close_cb, push_toast, stack_update, top_meta) = {
             let mut inner = self.inner.borrow_mut();
             inner.session.ensure_execution_for_envelope(&env);
             let outcome = inner.session.apply_envelope(env);
@@ -730,12 +730,26 @@ impl UiSessionHandle {
                 }
             }
 
-            let epoch = inner.session_epoch;
-            let ids: Vec<(u64, ViewId)> =
-                inner.session.stack.iter().map(|v| (epoch, v.id)).collect();
-            let depth = ids.len();
-            let top_id = inner.session.top().map(|t| t.id);
-            let top_meta = inner.session.top().map(|t| t.model.meta.clone());
+            let stack_changed = pushed_view.is_some() || popped_view.is_some();
+            let meta_changed = stack_changed
+                || result.meta_dirty
+                || result.root_replaced
+                || replaced_parent_view.is_some();
+            let stack_update = if stack_changed {
+                let epoch = inner.session_epoch;
+                let ids: Vec<(u64, ViewId)> =
+                    inner.session.stack.iter().map(|v| (epoch, v.id)).collect();
+                let depth = ids.len();
+                let top_id = inner.session.top().map(|t| t.id);
+                Some((ids, depth, top_id))
+            } else {
+                None
+            };
+            let top_meta = if meta_changed {
+                inner.session.top().map(|t| t.model.meta.clone())
+            } else {
+                None
+            };
 
             let close_cb = if closed { inner.on_close.clone() } else { None };
             let mut toast_to_show = None;
@@ -764,9 +778,7 @@ impl UiSessionHandle {
                 focus_scroll,
                 close_cb,
                 toast_to_show,
-                ids,
-                depth,
-                top_id,
+                stack_update,
                 top_meta,
             )
         };
@@ -777,10 +789,12 @@ impl UiSessionHandle {
             batch.top_meta = Some(meta);
         }
         let (blur_targets, auto_scroll_targets) = batch.flush(self.top_meta_sig, self.confirm_sig);
-        let _ = self.stack_view_ids_sig.try_set(stack_ids);
-        let _ = self.stack_depth_sig.try_set(stack_depth);
-        if let Some(id) = top_id {
-            let _ = self.top_view_id_sig.try_set(id);
+        if let Some((stack_ids, stack_depth, top_id)) = stack_update {
+            let _ = self.stack_view_ids_sig.try_set(stack_ids);
+            let _ = self.stack_depth_sig.try_set(stack_depth);
+            if let Some(id) = top_id {
+                let _ = self.top_view_id_sig.try_set(id);
+            }
         }
 
         for r in blur_targets {

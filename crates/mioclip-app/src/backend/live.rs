@@ -197,7 +197,7 @@ impl AppBackend for LiveBackend {
         {
             let pt = win::cursor_pos();
             if let Some((x, y)) =
-                screens::ScreenLayout::current().phys_point_to_logical((pt.x, pt.y))
+                screens::ScreenLayout::current_cached().phys_point_to_logical((pt.x, pt.y))
             {
                 return Some((x as f32, y as f32));
             }

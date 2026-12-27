@@ -199,6 +199,26 @@ impl ToolsBarRule {
     }
 }
 
+fn strip_exe_suffix(s: &str) -> &str {
+    if s.len() >= 4 && s[s.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &s[..s.len() - 4]
+    } else {
+        s
+    }
+}
+
+fn match_process_pattern(proc_clean: &str, proc_stem: &str, raw_pattern: &str) -> bool {
+    let r = raw_pattern.trim();
+    if r.is_empty() {
+        return false;
+    }
+    if r.contains('*') || r.contains('?') {
+        return glob_match(r, proc_clean) || glob_match(r, proc_stem);
+    }
+    let r_stem = strip_exe_suffix(r);
+    proc_clean.eq_ignore_ascii_case(r) || proc_stem.eq_ignore_ascii_case(r_stem)
+}
+
 /// Match a process name against Tools Bar rules, returning the first matching policy.
 pub fn match_tools_bar_rule(
     process_name: &str,
@@ -207,29 +227,12 @@ pub fn match_tools_bar_rule(
     if process_name.is_empty() || rules.is_empty() {
         return None;
     }
-
     let proc_clean = process_name.trim();
-    let proc_stem = proc_clean.strip_suffix(".exe").unwrap_or(proc_clean);
-
-    for rule in rules {
-        let r = rule.pattern.trim();
-        if r.is_empty() {
-            continue;
-        }
-        let r_stem = r.strip_suffix(".exe").unwrap_or(r);
-        if r.contains('*') || r.contains('?') {
-            if glob_match(r, proc_clean) || glob_match(r, proc_stem) {
-                return Some(rule.policy);
-            }
-        } else if proc_clean.eq_ignore_ascii_case(r)
-            || proc_stem.eq_ignore_ascii_case(r_stem)
-            || proc_clean.eq_ignore_ascii_case(&format!("{r_stem}.exe"))
-        {
-            return Some(rule.policy);
-        }
-    }
-
-    None
+    let proc_stem = strip_exe_suffix(proc_clean);
+    rules
+        .iter()
+        .find(|rule| match_process_pattern(proc_clean, proc_stem, &rule.pattern))
+        .map(|rule| rule.policy)
 }
 
 /// Match a process name against application rules and return the matching capture mode,
@@ -238,31 +241,12 @@ pub fn match_app_rule(process_name: &str, rules: &[AppRule]) -> Option<AppCaptur
     if process_name.is_empty() || rules.is_empty() {
         return None;
     }
-
     let proc_clean = process_name.trim();
-    let proc_stem = proc_clean.strip_suffix(".exe").unwrap_or(proc_clean);
-
-    for rule in rules {
-        let r = rule.pattern.trim();
-        if r.is_empty() {
-            continue;
-        }
-
-        let r_stem = r.strip_suffix(".exe").unwrap_or(r);
-
-        if r.contains('*') || r.contains('?') {
-            if glob_match(r, proc_clean) || glob_match(r, proc_stem) {
-                return Some(rule.mode);
-            }
-        } else if proc_clean.eq_ignore_ascii_case(r)
-            || proc_stem.eq_ignore_ascii_case(r_stem)
-            || proc_clean.eq_ignore_ascii_case(&format!("{r_stem}.exe"))
-        {
-            return Some(rule.mode);
-        }
-    }
-
-    None
+    let proc_stem = strip_exe_suffix(proc_clean);
+    rules
+        .iter()
+        .find(|rule| match_process_pattern(proc_clean, proc_stem, &rule.pattern))
+        .map(|rule| rule.mode)
 }
 
 /// Checks if a process executable name matches any disabled application rule.
@@ -270,35 +254,11 @@ pub fn matches_excluded_app(process_name: &str, rules: &[String]) -> bool {
     if process_name.is_empty() || rules.is_empty() {
         return false;
     }
-
     let proc_clean = process_name.trim();
-    let proc_stem = proc_clean.strip_suffix(".exe").unwrap_or(proc_clean);
-
-    for rule in rules {
-        let r = rule.trim();
-        if r.is_empty() {
-            continue;
-        }
-
-        let r_stem = r.strip_suffix(".exe").unwrap_or(r);
-
-        // Wildcard match (e.g. *game*, steam*)
-        if r.contains('*') || r.contains('?') {
-            if glob_match(r, proc_clean) || glob_match(r, proc_stem) {
-                return true;
-            }
-        } else {
-            // Exact match (case-insensitive, tolerating with or without .exe)
-            if proc_clean.eq_ignore_ascii_case(r)
-                || proc_stem.eq_ignore_ascii_case(r_stem)
-                || proc_clean.eq_ignore_ascii_case(&format!("{r_stem}.exe"))
-            {
-                return true;
-            }
-        }
-    }
-
-    false
+    let proc_stem = strip_exe_suffix(proc_clean);
+    rules
+        .iter()
+        .any(|rule| match_process_pattern(proc_clean, proc_stem, rule))
 }
 
 /// Checks if a URL or Domain matches the excluded website rules.
@@ -1179,5 +1139,35 @@ mod tests {
         assert!(
             serde_json::from_str::<ToolsBarRule>(r#"{"pattern":"bad.exe","policy":99}"#).is_err()
         );
+    }
+
+    #[test]
+    fn process_pattern_matching_handles_case_insensitive_exe_suffix_and_globs() {
+        assert_eq!(strip_exe_suffix("Code.EXE"), "Code");
+        assert_eq!(strip_exe_suffix("chrome.exe"), "chrome");
+        assert_eq!(strip_exe_suffix("notepad"), "notepad");
+        let rules = vec![
+            AppRule {
+                pattern: "CODE.EXE".into(),
+                mode: AppCaptureMode::PureUia,
+            },
+            AppRule {
+                pattern: "game*".into(),
+                mode: AppCaptureMode::Disabled,
+            },
+        ];
+        assert_eq!(
+            match_app_rule("code", &rules),
+            Some(AppCaptureMode::PureUia)
+        );
+        assert_eq!(
+            match_app_rule("Code.exe", &rules),
+            Some(AppCaptureMode::PureUia)
+        );
+        assert_eq!(
+            match_app_rule("GameClient.EXE", &rules),
+            Some(AppCaptureMode::Disabled)
+        );
+        assert!(matches_excluded_app("NOTEPAD.EXE", &["notepad".into()]));
     }
 }

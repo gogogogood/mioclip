@@ -1570,3 +1570,72 @@ fn scroll_to_op_normalizes_reveal_alignments() {
         );
     }
 }
+
+#[test]
+fn in_place_fast_path_applies_streaming_ops_and_guards_text_budget() {
+    let doc: UiDoc = serde_json::from_value(json!({
+        "title": "Stream",
+        "blocks": [{ "type": "text", "id": "body", "text": "hello" }]
+    }))
+    .unwrap();
+    let mut session = UiSession::new(WindowId(1), doc).unwrap();
+    let (eid, _) = session.executions.begin_execution(ViewId(1), 1, None);
+
+    let patch_ok = UiUpdate::single_op(UiOp::PatchNode {
+        id: "body".into(),
+        patch: Box::new(serde_json::from_value(json!({ "appendText": " world" })).unwrap()),
+    });
+    assert!(
+        session
+            .view_by_id(ViewId(1))
+            .unwrap()
+            .model
+            .can_apply_atomically_in_place(&patch_ok)
+    );
+    let out = session.apply_envelope(UiEnvelope {
+        window_id: WindowId(1),
+        view_id: ViewId(1),
+        generation: 1,
+        execution_id: eid,
+        sequence: 1,
+        update: patch_ok,
+        single_entry_ignore_missing: false,
+    });
+    assert!(matches!(out, EnvelopeOutcome::Applied { .. }));
+    let k = session.view_by_id(ViewId(1)).unwrap().model.id_to_key["body"];
+    assert!(matches!(
+        &session.view_by_id(ViewId(1)).unwrap().model.nodes[&k],
+        UiNode::Text { text, .. } if text == "hello world"
+    ));
+
+    // A patch exceeding MAX_VIEW_TEXT_BYTES falls back to staged clone and rejects cleanly.
+    let huge = "x".repeat(crate::ui::MAX_VIEW_TEXT_BYTES);
+    let patch_too_big = UiUpdate::single_op(UiOp::PatchNode {
+        id: "body".into(),
+        patch: Box::new(serde_json::from_value(json!({ "appendText": huge })).unwrap()),
+    });
+    assert!(
+        !session
+            .view_by_id(ViewId(1))
+            .unwrap()
+            .model
+            .can_apply_atomically_in_place(&patch_too_big)
+    );
+    let err_out = session.apply_envelope(UiEnvelope {
+        window_id: WindowId(1),
+        view_id: ViewId(1),
+        generation: 1,
+        execution_id: eid,
+        sequence: 2,
+        update: patch_too_big,
+        single_entry_ignore_missing: false,
+    });
+    assert!(matches!(
+        err_out,
+        EnvelopeOutcome::Rejected(UiTxError::BudgetExceeded(_))
+    ));
+    assert!(matches!(
+        &session.view_by_id(ViewId(1)).unwrap().model.nodes[&k],
+        UiNode::Text { text, .. } if text == "hello world"
+    ));
+}

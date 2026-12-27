@@ -904,6 +904,14 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                     let initial_cursor = b_guard.cursor_pos_dip();
                     let mut armed = false;
                     let mut far_since: Option<std::time::Instant> = None;
+                    struct CachedAabb {
+                        rev: u32,
+                        path: Vec<usize>,
+                        bar_size: u8,
+                        scale_bits: u32,
+                        rect: [f32; 4],
+                    }
+                    let mut cached_aabb: Option<CachedAabb> = None;
                     loop {
                         timer(Duration::from_millis(100)).await;
                         if !guard_gen.try_with(|g| *g == guard_tok).unwrap_or(false)
@@ -932,20 +940,39 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                             continue;
                         }
                         if let Some((cx, cy)) = b_guard.cursor_pos_dip() {
-                            let st = bar_state.get_untracked();
-                            let path = open_path.get_untracked();
+                            let cur_rev = bar_state.with_untracked(|s| s.rev);
                             let (cur_bar_size, cur_ui_scale) = snapshot.with_untracked(|s| {
                                 (
                                     s.bar_size,
                                     mioclip_runtime::settings::UiScale::factor_for_u8(s.ui_scale),
                                 )
                             });
-                            let aabb = overlay_visual_aabb(&compute_overlay_layout_scaled(
-                                &st,
-                                &path,
-                                cur_bar_size,
-                                cur_ui_scale,
-                            ));
+                            let scale_bits = cur_ui_scale.to_bits();
+                            let aabb = if let Some(ref c) = cached_aabb
+                                && c.rev == cur_rev
+                                && c.bar_size == cur_bar_size
+                                && c.scale_bits == scale_bits
+                                && open_path.with_untracked(|p| p.as_slice() == c.path.as_slice())
+                            {
+                                c.rect
+                            } else {
+                                let st = bar_state.get_untracked();
+                                let path = open_path.get_untracked();
+                                let rect = overlay_visual_aabb(&compute_overlay_layout_scaled(
+                                    &st,
+                                    &path,
+                                    cur_bar_size,
+                                    cur_ui_scale,
+                                ));
+                                cached_aabb = Some(CachedAabb {
+                                    rev: cur_rev,
+                                    path,
+                                    bar_size: cur_bar_size,
+                                    scale_bits,
+                                    rect,
+                                });
+                                rect
+                            };
                             if aabb_distance_dip(cx, cy, aabb) <= BAR_AWAY_DISMISS_DISTANCE_DIP {
                                 armed = true;
                                 far_since = None;

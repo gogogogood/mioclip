@@ -546,6 +546,29 @@ impl UiModel {
         )
     }
 
+    /// Returns `true` when `update` has no lifecycle transitions, cannot partially
+    /// mutate on error, and fits safely within the view text budget so callers can
+    /// apply it directly in place without cloning the entire `UiModel`.
+    pub(crate) fn can_apply_atomically_in_place(&self, update: &UiUpdate) -> bool {
+        match update {
+            UiUpdate::Replace { .. } => true,
+            UiUpdate::Batch { ops, .. } if ops.len() == 1 => match &ops[0] {
+                UiOp::Toast { .. }
+                | UiOp::Focus { .. }
+                | UiOp::ScrollTo { .. }
+                | UiOp::SetMeta { .. }
+                | UiOp::SetState { .. } => true,
+                UiOp::PatchNode { patch, .. } => {
+                    self.total_text_bytes
+                        .saturating_add(max_added_text_bytes(patch))
+                        <= MAX_VIEW_TEXT_BYTES
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Applies a `UiUpdate` with atomic dry-run validation (default) or explicit `BestEffort`.
     pub fn apply_update(
         &mut self,
@@ -768,6 +791,29 @@ impl UiModel {
             }
         }
     }
+}
+
+fn max_added_text_bytes(patch: &NodePropsPatch) -> usize {
+    let pf_len = |pf: &PatchField<String>| match pf {
+        PatchField::Set(s) => s.len(),
+        _ => 0,
+    };
+    let val_len = match &patch.value {
+        PatchField::Set(Value::String(s)) => s.len(),
+        _ => 0,
+    };
+    patch
+        .text
+        .as_deref()
+        .map_or(0, str::len)
+        .saturating_add(patch.append_text.as_deref().map_or(0, str::len))
+        .saturating_add(patch.title.as_deref().map_or(0, str::len))
+        .saturating_add(pf_len(&patch.status))
+        .saturating_add(pf_len(&patch.subtitle))
+        .saturating_add(pf_len(&patch.trailing))
+        .saturating_add(pf_len(&patch.search_text))
+        .saturating_add(pf_len(&patch.label))
+        .saturating_add(val_len)
 }
 
 mod patch;

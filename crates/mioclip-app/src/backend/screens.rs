@@ -312,6 +312,29 @@ impl ScreenLayout {
         }
         Self::from_monitors(inputs)
     }
+
+    /// Cached variant of [`Self::current`] with a short TTL to avoid repeated
+    /// `EnumDisplayMonitors` calls during 100ms cursor-guard polling.
+    #[cfg(windows)]
+    pub(crate) fn current_cached() -> Self {
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+
+        const TTL: Duration = Duration::from_millis(1500);
+        static CACHE: OnceLock<Mutex<Option<(Instant, ScreenLayout)>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = cache.lock()
+            && let Some((ts, layout)) = guard.as_ref()
+            && ts.elapsed() < TTL
+        {
+            return layout.clone();
+        }
+        let fresh = Self::current();
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((Instant::now(), fresh.clone()));
+        }
+        fresh
+    }
 }
 
 #[cfg(test)]
