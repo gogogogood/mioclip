@@ -489,7 +489,12 @@ mod tests {
         assert!(try_deliver_selection(&mut model, &sel));
         assert!(progress().paste_shown);
         assert_eq!(model.current_labels.len(), 1);
-        assert_eq!(model.current_labels[0]["title"], "粘贴");
+        let expected_title = if model.is_english() {
+            "Paste"
+        } else {
+            "粘贴"
+        };
+        assert_eq!(model.current_labels[0]["title"], expected_title);
         model.dismiss();
         drop(model);
 
