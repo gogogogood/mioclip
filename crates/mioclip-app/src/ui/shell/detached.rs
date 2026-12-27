@@ -352,7 +352,17 @@ pub(super) fn build_open_detached_bubble(
                 // floating and auto-close on blur / Esc.
                 pin_attrs.level = Some(WindowLevel::Floating);
                 pin_attrs.taskbar = Some(!initial_on_top && !auto_dismiss);
-                pin_attrs.activate = Some(!initial_on_top);
+                // On macOS, activating an NSWindow activates the entire NSApplication,
+                // pulling any open background Main Window above other apps. Keeping
+                // `activate = false` gives `WindowKind::Panel` the `NonactivatingPanel`
+                // style mask so `wr.focus()` still makes only this panel key (taking
+                // keyboard input and firing `close_on_blur`) without raising sibling
+                // windows or switching Spaces.
+                #[cfg(target_os = "macos")]
+                let activate_on_open = false;
+                #[cfg(not(target_os = "macos"))]
+                let activate_on_open = !initial_on_top;
+                pin_attrs.activate = Some(activate_on_open);
                 pin_attrs.close_on_blur = Some(auto_dismiss);
                 // Card sessions handle Escape via the 7-level priority chain (Confirm -> ViewStack pop -> close).
                 pin_attrs.close_on_escape = Some(auto_dismiss && res.ui_doc.is_none());

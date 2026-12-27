@@ -501,8 +501,9 @@ mod platform {
         start_y: 0,
     });
     type TriggerCb = Arc<Mutex<Box<dyn Fn() + Send + 'static>>>;
+    type StopFlag = Arc<(Mutex<bool>, Condvar)>;
     static CALLBACK: Mutex<Option<TriggerCb>> = Mutex::new(None);
-    static STOP_FLAG: Mutex<Option<Arc<(Mutex<bool>, Condvar)>>> = Mutex::new(None);
+    static STOP_FLAG: Mutex<Option<StopFlag>> = Mutex::new(None);
 
     pub fn is_gaming_or_fullscreen() -> bool {
         let Some(fg) = crate::win::foreground_window() else {
