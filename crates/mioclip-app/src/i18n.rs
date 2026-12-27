@@ -501,6 +501,21 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "独立快捷键" => "Standalone shortcut",
         "打开面板" => "Open panel",
         "权限：剪贴板监听" => "Permission: Clipboard monitor",
+        "工具命令" => "Tools",
+        "搜索工具命令…" => "Search tool commands…",
+        "暂无已启用的工具命令扩展" => "No enabled extensions with commands",
+        "没有匹配的工具命令" => "No matching tool commands",
+        "删除分隔符" => "Remove separator",
+        "重命名文件夹" => "Rename folder",
+        "上移" => "Move up",
+        "下移" => "Move down",
+        "移入文件夹" => "Move into folder",
+        "移出文件夹" => "Move out of folder",
+        "点击设置" => "Set shortcut",
+        "工具栏命令" => "Tools Bar commands",
+        "拖动调整顺序或拖入文件夹；与扩展详情中的开关和快捷键实时同步" => {
+            "Drag to reorder or nest into folders; stays synced with extension settings"
+        }
         _ => return None,
     })
 }

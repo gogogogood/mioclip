@@ -596,19 +596,6 @@ fn window_positions_file_round_trips_and_filters_invalid_coords() {
         })
     );
 
-    // Backward-compat: legacy `[x, y]` array format still loads cleanly.
-    std::fs::write(&path, r#"{"legacy::pos":[100.0,200.0]}"#).unwrap();
-    let legacy = super::load_window_positions(&path);
-    assert_eq!(
-        legacy.get("legacy::pos").copied(),
-        Some(super::RememberedWindowBounds {
-            x: 100.0,
-            y: 200.0,
-            w: None,
-            h: None,
-        })
-    );
-
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -698,42 +685,62 @@ fn tools_bar_builds_direct_button_for_single_command_and_submenu_for_multi_comma
     let prev_disabled_cmds = std::mem::take(&mut m.prefs.disabled_commands);
     let prev_disabled_exts = std::mem::take(&mut m.prefs.disabled_extensions);
 
-    // 1. Single -> direct button; Multi -> submenu with 2 items.
+    let prev_tools_order = std::mem::take(&mut m.prefs.tools_order);
+    let prev_tools_folders = std::mem::take(&mut m.prefs.tools_folders);
+
+    // 1. Option A: all enabled commands render flat by default.
     let (btns, roots, labels, _place) = m
         .build_tools_bar_payload(200.0, 200.0, Some([0.0, 0.0, 1920.0, 1080.0]))
         .expect("tools bar payload");
-    assert_eq!(labels.len(), 2);
+    assert_eq!(labels.len(), 3);
     assert_eq!(labels[0]["title"], "Single");
     assert_eq!(labels[0]["hasSubmenu"], false);
-    assert_eq!(labels[1]["title"], "Multi");
-    assert_eq!(labels[1]["hasSubmenu"], true);
-    assert_eq!(labels[1]["submenu"].as_array().unwrap().len(), 2);
-    assert_eq!(btns.len(), 4);
-    assert_eq!(roots, vec![0, 1, 1, 1]);
+    assert_eq!(labels[1]["title"], "Cmd A");
+    assert_eq!(labels[1]["hasSubmenu"], false);
+    assert_eq!(labels[2]["title"], "Cmd B");
+    assert_eq!(labels[2]["hasSubmenu"], false);
+    assert_eq!(btns.len(), 3);
+    assert_eq!(roots, vec![0, 1, 2]);
     assert!(matches!(
         &btns[0].target,
         mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id }
             if extension_id == "ext.single" && command_id == "open"
     ));
-    assert!(matches!(
-        &btns[1].target,
-        mioclip_runtime::types::LiveAction::ExtensionCommandGroup
-    ));
 
-    // 2. Disabling 1 of 2 commands unwraps Multi to a direct button automatically.
+    // 2. Grouping multi-extension commands into a tools folder folds them into a submenu.
+    m.prefs
+        .tools_folders
+        .push(mioclip_runtime::settings::ExtensionFolder {
+            id: "mioclip.tools.folder.1".into(),
+            name: "Multi".into(),
+            items: vec!["ext.multi#a".into(), "ext.multi#b".into()],
+            icon: None,
+        });
+    m.prefs.tools_order = vec!["ext.single#open".into(), "mioclip.tools.folder.1".into()];
+    let (btns_f, roots_f, labels_f, _) = m
+        .build_tools_bar_payload(200.0, 200.0, Some([0.0, 0.0, 1920.0, 1080.0]))
+        .expect("tools bar payload with folder");
+    assert_eq!(labels_f.len(), 2);
+    assert_eq!(labels_f[1]["title"], "Multi");
+    assert_eq!(labels_f[1]["hasSubmenu"], true);
+    assert_eq!(labels_f[1]["submenu"].as_array().unwrap().len(), 2);
+    assert_eq!(btns_f.len(), 4);
+    assert_eq!(roots_f, vec![0, 1, 1, 1]);
+
+    // 3. Disabling 1 command hides it from the folder submenu.
     m.prefs.disabled_commands.push("ext.multi#a".into());
     let (btns2, _roots2, labels2, _) = m
         .build_tools_bar_payload(200.0, 200.0, Some([0.0, 0.0, 1920.0, 1080.0]))
         .expect("tools bar after disabling cmd a");
-    assert_eq!(labels2[1]["hasSubmenu"], false);
-    assert_eq!(btns2.len(), 2);
+    assert_eq!(labels2[1]["submenu"].as_array().unwrap().len(), 1);
+    assert_eq!(btns2.len(), 3);
     assert!(matches!(
-        &btns2[1].target,
+        &btns2[2].target,
         mioclip_runtime::types::LiveAction::ExtensionCommand { extension_id, command_id }
             if extension_id == "ext.multi" && command_id == "b"
     ));
 
-    // 3. Disabling all commands hides all items (returns None).
+    // 4. Disabling all commands hides all items (returns None).
     m.prefs.disabled_commands.push("ext.multi#b".into());
     m.prefs.disabled_commands.push("ext.single#open".into());
     assert!(
@@ -745,6 +752,8 @@ fn tools_bar_builds_direct_button_for_single_command_and_submenu_for_multi_comma
     m.prefs.extension_order = prev_order;
     m.prefs.disabled_commands = prev_disabled_cmds;
     m.prefs.disabled_extensions = prev_disabled_exts;
+    m.prefs.tools_order = prev_tools_order;
+    m.prefs.tools_folders = prev_tools_folders;
     let _ = std::fs::remove_dir_all(&dir);
 }
 

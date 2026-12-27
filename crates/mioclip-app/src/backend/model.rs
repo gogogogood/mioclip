@@ -61,6 +61,9 @@ pub(crate) struct LayoutSnapshot {
     order: Vec<String>,
     folders: Vec<settings::ExtensionFolder>,
     disabled: Vec<String>,
+    tools_order: Vec<String>,
+    tools_folders: Vec<settings::ExtensionFolder>,
+    disabled_commands: Vec<String>,
 }
 
 impl LayoutSnapshot {
@@ -69,6 +72,9 @@ impl LayoutSnapshot {
             order: prefs.extension_order.clone(),
             folders: prefs.extension_folders.clone(),
             disabled: prefs.disabled_extensions.clone(),
+            tools_order: prefs.tools_order.clone(),
+            tools_folders: prefs.tools_folders.clone(),
+            disabled_commands: prefs.disabled_commands.clone(),
         }
     }
 
@@ -76,6 +82,9 @@ impl LayoutSnapshot {
         prefs.extension_order = self.order.clone();
         prefs.extension_folders = self.folders.clone();
         prefs.disabled_extensions = self.disabled.clone();
+        prefs.tools_order = self.tools_order.clone();
+        prefs.tools_folders = self.tools_folders.clone();
+        prefs.disabled_commands = self.disabled_commands.clone();
     }
 }
 
@@ -495,7 +504,17 @@ impl Model {
                 iconify::prefetch_iconify_icon(&prefix, &name);
             }
         }
+        for raw in self.prefs.command_icons.values() {
+            if let Some((prefix, name)) = iconify::parse_iconify_id(Some(raw)) {
+                iconify::prefetch_iconify_icon(&prefix, &name);
+            }
+        }
         for folder in &self.prefs.extension_folders {
+            if let Some((prefix, name)) = iconify::parse_iconify_id(folder.icon.as_deref()) {
+                iconify::prefetch_iconify_icon(&prefix, &name);
+            }
+        }
+        for folder in &self.prefs.tools_folders {
             if let Some((prefix, name)) = iconify::parse_iconify_id(folder.icon.as_deref()) {
                 iconify::prefetch_iconify_icon(&prefix, &name);
             }
@@ -504,6 +523,11 @@ impl Model {
             if let Some(ext) = &entry.extension {
                 if let Some((prefix, name)) = iconify::parse_iconify_id(ext.icon.as_deref()) {
                     iconify::prefetch_iconify_icon(&prefix, &name);
+                }
+                for cmd in &ext.commands {
+                    if let Some((prefix, name)) = iconify::parse_iconify_id(cmd.icon.as_deref()) {
+                        iconify::prefetch_iconify_icon(&prefix, &name);
+                    }
                 }
                 for action in &ext.actions {
                     if let Some((prefix, name)) = iconify::parse_iconify_id(action.icon.as_deref())
@@ -589,7 +613,7 @@ impl Model {
             ui_scale: self.prefs.ui_scale.as_u8(),
             cloud_provider: self.prefs.cloud_provider.as_u8(),
             verbose_diag_log: self.prefs.verbose_diagnostic_log,
-            extension_hotkeys: self.prefs.extension_hotkeys.clone(),
+            command_hotkeys: self.prefs.command_hotkeys.clone(),
             offset: self.prefs.bar_offset,
             offset_x: self.prefs.bar_offset_x,
             hotkey: self.prefs.hotkey.clone(),
@@ -608,10 +632,8 @@ impl Model {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             tools_hotkey: self.prefs.tools_hotkey.clone(),
-            tools_shortcut_enabled: self.prefs.tools_shortcut_enabled,
             tools_extra_trigger: self.prefs.tools_extra_trigger.as_u8(),
             clipboard_hotkey: self.prefs.clipboard_hotkey.clone(),
-            clipboard_shortcut_enabled: self.prefs.clipboard_shortcut_enabled,
             accent: self
                 .prefs
                 .extra
@@ -643,6 +665,7 @@ impl Model {
             fallback: self.prefs.clipboard_fallback,
             delay: self.prefs.hold_trigger_ms,
             extensions: entries,
+            tools_items: super::tools_layout::describe_tools_items(&self.entries, &self.prefs),
             preview: Some(preview),
             apps: rules,
             tools_rules: self
@@ -677,6 +700,12 @@ impl Model {
                 | "folderItems"
                 | "treeMove"
                 | "extension"
+                | "extCommandEnabled"
+                | "toolsFolderCreate"
+                | "toolsSeparatorCreate"
+                | "toolsFolderRename"
+                | "toolsFolderDelete"
+                | "toolsTreeMove"
         );
         let before_layout = is_layout_mutation.then(|| LayoutSnapshot::from_prefs(&self.prefs));
         match key {
@@ -709,24 +738,21 @@ impl Model {
             "verboseDiagLog" => {
                 next.verbose_diagnostic_log = enabled;
             }
-            "extHotkey" => {
-                let (ext_id, cmd_id, spec): (String, String, String) =
-                    if let Ok(triple) = serde_json::from_str::<(String, String, String)>(value) {
-                        triple
-                    } else if let Ok((id, spec)) = serde_json::from_str::<(String, String)>(value) {
-                        (id, "open".to_owned(), spec)
-                    } else {
-                        return Err("Invalid extension hotkey".into());
-                    };
-                let key = settings::command_hotkey_key(&ext_id, &cmd_id);
-                if cmd_id == "open" {
-                    next.extension_hotkeys.remove(&ext_id);
+            "commandHotkey" => {
+                let Ok((ext_id, cmd_id, spec)) =
+                    serde_json::from_str::<(String, String, String)>(value)
+                else {
+                    return Err("Invalid command hotkey".into());
+                };
+                if ext_id.is_empty() || cmd_id.is_empty() {
+                    return Err("Invalid command hotkey".into());
                 }
+                let key = settings::command_hotkey_key(&ext_id, &cmd_id);
                 let trimmed = spec.trim();
                 if !enabled || trimmed.is_empty() {
-                    next.extension_hotkeys.remove(&key);
+                    next.command_hotkeys.remove(&key);
                 } else {
-                    next.extension_hotkeys.insert(key, trimmed.to_owned());
+                    next.command_hotkeys.insert(key, trimmed.to_owned());
                 }
             }
             "extPositionMode" => {
@@ -829,6 +855,42 @@ impl Model {
             "folderDelete" => extensions::delete_folder(&mut next, value)?,
             "folderItems" => extensions::set_folder_items(&self.entries, &mut next, value)?,
             "treeMove" => extensions::tree_move(&self.entries, &mut next, value)?,
+            "toolsFolderCreate" => {
+                let default_name = if self.is_english() {
+                    "New Folder"
+                } else {
+                    "新建文件夹"
+                };
+                if value.trim_start().starts_with('{') {
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(value).map_err(|_| "Invalid folder payload")?;
+                    let after = parsed.get("after").and_then(|v| v.as_str());
+                    let parent = parsed.get("parent").and_then(|v| v.as_str());
+                    super::tools_layout::create_folder(
+                        &self.entries,
+                        &mut next,
+                        default_name,
+                        after,
+                        parent,
+                    )?;
+                } else {
+                    let parent = (!value.is_empty()).then_some(value);
+                    super::tools_layout::create_folder(
+                        &self.entries,
+                        &mut next,
+                        default_name,
+                        None,
+                        parent,
+                    )?;
+                }
+            }
+            "toolsSeparatorCreate" => {
+                let after = (!value.is_empty()).then_some(value);
+                super::tools_layout::create_separator(&self.entries, &mut next, after)?;
+            }
+            "toolsFolderRename" => super::tools_layout::rename_folder(&mut next, value)?,
+            "toolsFolderDelete" => super::tools_layout::delete_item(&mut next, value)?,
+            "toolsTreeMove" => super::tools_layout::tree_move(&self.entries, &mut next, value)?,
             "auto" => {
                 if enabled && !self.started {
                     capture::spawn(self.shared.clone(), deliver).map_err(|e| e.to_string())?;
@@ -923,9 +985,13 @@ impl Model {
                     json!(enabled && !next.hotkey.is_empty()),
                 );
             }
-            "toolsShortcut" if !value.is_empty() || !enabled => {
-                next.tools_hotkey = value.trim().to_string();
-                next.tools_shortcut_enabled = enabled && !next.tools_hotkey.is_empty();
+            "toolsShortcut" => {
+                let trimmed = value.trim();
+                next.tools_hotkey = if enabled && !trimmed.is_empty() {
+                    trimmed.to_owned()
+                } else {
+                    String::new()
+                };
             }
             "toolsExtraTrigger" => {
                 let mode = value
@@ -983,9 +1049,13 @@ impl Model {
                         .push(mioclip_core::ToolsBarRule::disable_extra(value));
                 }
             }
-            "clipboardShortcut" if !value.is_empty() || !enabled => {
-                next.clipboard_hotkey = value.trim().to_string();
-                next.clipboard_shortcut_enabled = enabled && !next.clipboard_hotkey.is_empty();
+            "clipboardShortcut" => {
+                let trimmed = value.trim();
+                next.clipboard_hotkey = if enabled && !trimmed.is_empty() {
+                    trimmed.to_owned()
+                } else {
+                    String::new()
+                };
             }
             "hold" => {
                 if enabled && !self.started {
@@ -1281,165 +1351,14 @@ impl Model {
         entries
     }
 
-    /// Builds the horizontal Tools Bar items from all enabled extensions declaring
-    /// at least one enabled command (`commands:`), ordered by `extension_order`.
-    /// Single enabled command renders as a direct button; ≥2 enabled commands fold into a submenu.
+    /// Builds the horizontal Tools Bar items from `tools_layout` (`tools_order` & `tools_folders`).
     pub(crate) fn build_tools_bar_payload(
         &self,
-        _x: f64,
+        x: f64,
         y: f64,
         work_area: Option<[f32; 4]>,
     ) -> Option<ToolsBarPayload> {
-        struct ToolGroup {
-            ext_id: String,
-            name: String,
-            icon: Option<String>,
-            cmds: Vec<(String, String)>,
-        }
-        let mut ordered_ids: Vec<String> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for id in &self.prefs.extension_order {
-            if seen.insert(id.clone()) {
-                ordered_ids.push(id.clone());
-            }
-        }
-        for entry in &self.entries {
-            let id = entry_id(entry);
-            if seen.insert(id.clone()) {
-                ordered_ids.push(id);
-            }
-        }
-
-        let mut groups: Vec<ToolGroup> = Vec::new();
-        for ext_id in ordered_ids {
-            let Some(entry) = self
-                .entries
-                .iter()
-                .find(|e| e.is_enabled() && entry_id(e) == ext_id)
-            else {
-                continue;
-            };
-            let Some(ext) = entry.extension.as_ref() else {
-                continue;
-            };
-            if ext.commands.is_empty() {
-                continue;
-            }
-            let enabled_cmds: Vec<(String, String)> = ext
-                .commands
-                .iter()
-                .filter(|c| !self.prefs.is_command_disabled(&ext_id, &c.id))
-                .map(|c| (c.id.clone(), c.title.clone()))
-                .collect();
-            if enabled_cmds.is_empty() {
-                continue;
-            }
-            let icon = self
-                .prefs
-                .extension_icons
-                .get(&ext_id)
-                .cloned()
-                .or_else(|| ext.icon.clone())
-                .or_else(|| Some("zap".to_owned()));
-            groups.push(ToolGroup {
-                ext_id,
-                name: ext.name.clone(),
-                icon,
-                cmds: enabled_cmds,
-            });
-        }
-
-        if groups.is_empty() {
-            return None;
-        }
-
-        let top_count = groups.len();
-        let mut top_buttons = Vec::with_capacity(top_count);
-        let mut extra_buttons = Vec::new();
-        let mut extra_roots = Vec::new();
-        let mut labels = Vec::with_capacity(top_count);
-
-        let make_btn = |target: mioclip_runtime::types::LiveAction| LiveButton {
-            target,
-            text: String::new(),
-            full_text: String::new(),
-            html: None,
-            process: String::new(),
-            deferred: None,
-            can_paste: false,
-            can_cut: false,
-        };
-
-        for (root_idx, group) in groups.into_iter().enumerate() {
-            let ToolGroup {
-                ext_id,
-                name: ext_name,
-                icon,
-                cmds,
-            } = group;
-            if cmds.len() == 1 {
-                let (cmd_id, _cmd_title) = cmds.into_iter().next().expect("len == 1");
-                top_buttons.push(make_btn(
-                    mioclip_runtime::types::LiveAction::ExtensionCommand {
-                        extension_id: ext_id,
-                        command_id: cmd_id,
-                    },
-                ));
-                labels.push(json!({
-                    "title": ext_name,
-                    "icon": icon,
-                    "separator": false,
-                    "deferredWait": false,
-                    "hasSubmenu": false,
-                    "primaryAction": false,
-                    "submenu": [],
-                }));
-            } else {
-                top_buttons.push(make_btn(
-                    mioclip_runtime::types::LiveAction::ExtensionCommandGroup,
-                ));
-                let mut submenu = Vec::with_capacity(cmds.len());
-                for (cmd_id, cmd_title) in cmds {
-                    let id = (top_count + extra_buttons.len()) as u32;
-                    extra_buttons.push(make_btn(
-                        mioclip_runtime::types::LiveAction::ExtensionCommand {
-                            extension_id: ext_id.clone(),
-                            command_id: cmd_id,
-                        },
-                    ));
-                    extra_roots.push(root_idx);
-                    submenu.push(json!({
-                        "id": id,
-                        "title": cmd_title,
-                        "icon": icon,
-                        "separator": false,
-                        "deferredWait": false,
-                        "primaryAction": false,
-                        "children": [],
-                    }));
-                }
-                labels.push(json!({
-                    "title": ext_name,
-                    "icon": icon,
-                    "separator": false,
-                    "deferredWait": false,
-                    "hasSubmenu": true,
-                    "primaryAction": false,
-                    "submenu": submenu,
-                }));
-            }
-        }
-
-        let mut button_roots: Vec<usize> = (0..top_count).collect();
-        button_roots.extend(extra_roots);
-        top_buttons.extend(extra_buttons);
-
-        let place = if work_area.is_some_and(|[_, _, _, wb]| y + 80.0 > f64::from(wb)) {
-            "above"
-        } else {
-            "below"
-        };
-        Some((top_buttons, button_roots, labels, place))
+        super::tools_layout::build_tools_bar_payload(&self.entries, &self.prefs, x, y, work_area)
     }
 
     pub(super) fn prepare_action(&mut self, revision: u32, index: u32) -> Option<PreparedAction> {

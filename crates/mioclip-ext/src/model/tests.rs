@@ -719,14 +719,6 @@ fn settings_ui_manifest_flag_defaults_false_and_parses_true() {
     .extension;
     assert!(!default_ext.settings_ui);
 
-    let enabled_ext = build(json!({
-        "name": "With Settings UI",
-        "settingsUI": true,
-        "module": "main.js"
-    }))
-    .extension;
-    assert!(enabled_ext.settings_ui);
-
     let spaced_ext = build(json!({
         "name": "With Spaced Flag",
         "settings ui": true,
@@ -734,6 +726,15 @@ fn settings_ui_manifest_flag_defaults_false_and_parses_true() {
     }))
     .extension;
     assert!(spaced_ext.settings_ui);
+
+    let loaded = crate::config::parse_str(
+        "name: With Camel Flag\nsettingsUI: true\nmodule: main.js\n",
+        crate::config::Format::Yaml,
+        "Config.yaml",
+    )
+    .unwrap();
+    let camel_ext = Extension::from_value(&loaded.value).unwrap().extension;
+    assert!(camel_ext.settings_ui);
 }
 
 #[test]
@@ -741,12 +742,12 @@ fn parses_extension_commands_and_skips_invalid_or_duplicate_ids() {
     let built = Extension::from_value(&json!({
         "name": "MultiCmd",
         "commands": [
-            { "id": "open", "title": { "en": "Open Board", "zh-CN": "打开面板" }, "mode": "panel" },
-            { "id": "paste-prev", "title": "Paste Previous", "mode": "SILENT" },
-            { "id": "default_mode" },
-            { "id": "open", "title": "Dup" },
-            { "id": "bad id!", "title": "Bad" },
-            { "id": "" }
+            { "identifier": "open", "title": { "en": "Open Board", "zh-CN": "打开面板" }, "mode": "panel" },
+            { "identifier": "paste-prev", "title": "Paste Previous", "mode": "SILENT" },
+            { "identifier": "default_mode" },
+            { "identifier": "open", "title": "Dup" },
+            { "identifier": "bad id!", "title": "Bad" },
+            { "identifier": "" }
         ],
         "actions": [
             { "title": "Run", "javascript": "return '';" }
@@ -778,6 +779,10 @@ commands:
       zh-CN: 打开剪贴板历史
       en: Open Clipboard History
     mode: panel
+    icon: iconify:lucide:star
+  - id: quick
+    title: Quick
+    mode: silent
 module: main.js
 "#,
         crate::config::Format::Yaml,
@@ -786,9 +791,16 @@ module: main.js
     .unwrap();
     let built = Extension::from_value(&loaded.value).unwrap();
     assert!(built.warnings.is_empty(), "warnings: {:?}", built.warnings);
-    assert_eq!(built.extension.commands.len(), 1);
+    assert_eq!(built.extension.commands.len(), 2);
     assert_eq!(built.extension.commands[0].id, "open");
     assert_eq!(built.extension.commands[0].mode, CommandMode::Panel);
+    assert_eq!(
+        built.extension.commands[0].icon.as_deref(),
+        Some("iconify:lucide:star")
+    );
+    assert_eq!(built.extension.commands[1].id, "quick");
+    assert_eq!(built.extension.commands[1].mode, CommandMode::Silent);
+    assert_eq!(built.extension.commands[1].icon, None);
 }
 
 #[test]

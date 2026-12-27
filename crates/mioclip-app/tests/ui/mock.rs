@@ -118,16 +118,14 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         tools_hotkey: String::new(),
         update_priority: "mirror".to_owned(),
         shortcut_enabled: true,
-        tools_shortcut_enabled: false,
         tools_extra_trigger: 1,
         clipboard_hotkey: String::new(),
-        clipboard_shortcut_enabled: false,
         accent: "blue".to_owned(),
         material: "window".to_owned(),
         silent_start: false,
         check_ext_updates_on_startup: true,
         verbose_diag_log: false,
-        extension_hotkeys: HashMap::new(),
+        command_hotkeys: HashMap::new(),
         auto: true,
         hold: true,
         fallback: true,
@@ -371,6 +369,7 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
             mode: "pure_uia".into(),
         }],
         tools_rules: Vec::new(),
+        tools_items: Vec::new(),
         sites: vec!["github.com".into()],
         subscriptions: vec![RuleSubscriptionView {
             id: "official".into(),
@@ -442,10 +441,21 @@ impl AppBackend for MockBackend {
             "auto" => st.snapshot.auto = enabled,
             "hold" => st.snapshot.hold = enabled,
             "fallback" => st.snapshot.fallback = enabled,
+            "toolsShortcut" => {
+                let trimmed = value.trim();
+                st.snapshot.tools_hotkey = if enabled && !trimmed.is_empty() {
+                    trimmed.to_owned()
+                } else {
+                    String::new()
+                };
+            }
             "clipboardShortcut" => {
-                st.snapshot.clipboard_hotkey = value.trim().to_owned();
-                st.snapshot.clipboard_shortcut_enabled =
-                    enabled && !st.snapshot.clipboard_hotkey.is_empty();
+                let trimmed = value.trim();
+                st.snapshot.clipboard_hotkey = if enabled && !trimmed.is_empty() {
+                    trimmed.to_owned()
+                } else {
+                    String::new()
+                };
             }
             "silentStart" => st.snapshot.silent_start = enabled,
             "checkExtUpdatesOnStartup" => st.snapshot.check_ext_updates_on_startup = enabled,
@@ -498,15 +508,24 @@ impl AppBackend for MockBackend {
                 }
             }
             "icon" => {
-                if let Ok((id, raw)) = serde_json::from_str::<(String, String)>(value)
-                    && let Some(ext) = st.snapshot.extensions.iter_mut().find(|e| e.id == id)
-                {
-                    if raw.is_empty() {
-                        ext.custom_icon = None;
-                        ext.icon = ext.default_icon.clone();
-                    } else {
-                        ext.custom_icon = Some(raw.clone());
-                        ext.icon = Some(raw);
+                if let Ok((id, raw)) = serde_json::from_str::<(String, String)>(value) {
+                    if let Some(ext) = st.snapshot.extensions.iter_mut().find(|e| e.id == id) {
+                        if raw.is_empty() {
+                            ext.custom_icon = None;
+                            ext.icon = ext.default_icon.clone();
+                        } else {
+                            ext.custom_icon = Some(raw.clone());
+                            ext.icon = Some(raw.clone());
+                        }
+                    }
+                    if let Some(item) = st.snapshot.tools_items.iter_mut().find(|i| i.id == id) {
+                        if raw.is_empty() {
+                            item.custom_icon = None;
+                            item.icon = item.default_icon.clone();
+                        } else {
+                            item.custom_icon = Some(raw.clone());
+                            item.icon = Some(raw);
+                        }
                     }
                 }
             }
@@ -730,38 +749,134 @@ impl AppBackend for MockBackend {
                 st.snapshot.hotkey = value.to_owned();
                 st.snapshot.shortcut_enabled = enabled && !value.is_empty();
             }
-            "extHotkey" => {
-                let parsed: Option<(String, String, String)> =
+            "toolsFolderCreate" => {
+                let id = format!("mioclip.tools.folder.{}", st.snapshot.tools_items.len() + 1);
+                let after = serde_json::from_str::<serde_json::Value>(value)
+                    .ok()
+                    .and_then(|v| v.get("after").and_then(|s| s.as_str()).map(str::to_owned));
+                let new_item = mioclip_app::backend::ToolsLayoutItem {
+                    id,
+                    title: "新建文件夹".into(),
+                    extension_id: String::new(),
+                    extension_name: String::new(),
+                    command_id: String::new(),
+                    mode: String::new(),
+                    icon: Some("folder".into()),
+                    custom_icon: None,
+                    default_icon: Some("folder".into()),
+                    hotkey: None,
+                    enabled: true,
+                    folder: true,
+                    separator: false,
+                    folder_items: Vec::new(),
+                    parent_folder: None,
+                };
+                if let Some(anchor) = after
+                    && let Some(pos) = st.snapshot.tools_items.iter().position(|i| i.id == anchor)
+                {
+                    st.snapshot.tools_items.insert(pos + 1, new_item);
+                } else {
+                    st.snapshot.tools_items.insert(0, new_item);
+                }
+            }
+            "toolsSeparatorCreate" => {
+                let id = format!(
+                    "mioclip.tools.separator.{}",
+                    st.snapshot.tools_items.len() + 1
+                );
+                let new_item = mioclip_app::backend::ToolsLayoutItem {
+                    id,
+                    title: String::new(),
+                    extension_id: String::new(),
+                    extension_name: String::new(),
+                    command_id: String::new(),
+                    mode: String::new(),
+                    icon: None,
+                    custom_icon: None,
+                    default_icon: None,
+                    hotkey: None,
+                    enabled: true,
+                    folder: false,
+                    separator: true,
+                    folder_items: Vec::new(),
+                    parent_folder: None,
+                };
+                if !value.is_empty()
+                    && let Some(pos) = st.snapshot.tools_items.iter().position(|i| i.id == value)
+                {
+                    st.snapshot.tools_items.insert(pos + 1, new_item);
+                } else {
+                    st.snapshot.tools_items.insert(0, new_item);
+                }
+            }
+            "toolsFolderRename" => {
+                if let Ok((id, name)) = serde_json::from_str::<(String, String)>(value)
+                    && let Some(item) = st.snapshot.tools_items.iter_mut().find(|i| i.id == id)
+                {
+                    item.title = name;
+                }
+            }
+            "toolsFolderDelete" => {
+                st.snapshot.tools_items.retain(|i| i.id != value);
+                for item in &mut st.snapshot.tools_items {
+                    item.folder_items.retain(|c| c != value);
+                    if item.parent_folder.as_deref() == Some(value) {
+                        item.parent_folder = None;
+                    }
+                }
+            }
+            "extCommandEnabled" => {
+                if let Ok((ext_id, cmd_id)) = serde_json::from_str::<(String, String)>(value) {
+                    if let Some(ext) = st.snapshot.extensions.iter_mut().find(|e| e.id == ext_id)
+                        && let Some(cmd) = ext.commands.iter_mut().find(|c| c.id == cmd_id)
+                    {
+                        cmd.enabled = enabled;
+                    }
+                    let key = mioclip_runtime::settings::command_hotkey_key(&ext_id, &cmd_id);
+                    if let Some(item) = st.snapshot.tools_items.iter_mut().find(|i| i.id == key) {
+                        item.enabled = enabled;
+                    }
+                }
+            }
+            "commandHotkey" => {
+                if let Ok((ext_id, cmd_id, spec)) =
                     serde_json::from_str::<(String, String, String)>(value)
-                        .ok()
-                        .or_else(|| {
-                            serde_json::from_str::<(String, String)>(value)
-                                .ok()
-                                .map(|(id, spec)| (id, "open".to_owned(), spec))
-                        });
-                if let Some((ext_id, cmd_id, spec)) = parsed {
+                    && !ext_id.is_empty()
+                    && !cmd_id.is_empty()
+                {
                     let key = mioclip_runtime::settings::command_hotkey_key(&ext_id, &cmd_id);
                     let trimmed = spec.trim();
-                    if cmd_id == "open" {
-                        st.snapshot.extension_hotkeys.remove(&ext_id);
-                    }
                     if !enabled || trimmed.is_empty() {
-                        st.snapshot.extension_hotkeys.remove(&key);
+                        st.snapshot.command_hotkeys.remove(&key);
                         if let Some(ext) =
                             st.snapshot.extensions.iter_mut().find(|e| e.id == ext_id)
                             && let Some(cmd) = ext.commands.iter_mut().find(|c| c.id == cmd_id)
                         {
                             cmd.hotkey = None;
                         }
+                        if let Some(item) = st
+                            .snapshot
+                            .tools_items
+                            .iter_mut()
+                            .find(|i| i.extension_id == ext_id && i.command_id == cmd_id)
+                        {
+                            item.hotkey = None;
+                        }
                     } else {
-                        st.snapshot
-                            .extension_hotkeys
-                            .insert(key, trimmed.to_owned());
+                        st.snapshot.command_hotkeys.insert(key, trimmed.to_owned());
                         if let Some(ext) =
                             st.snapshot.extensions.iter_mut().find(|e| e.id == ext_id)
                             && let Some(cmd) = ext.commands.iter_mut().find(|c| c.id == cmd_id)
                         {
                             cmd.hotkey = Some(trimmed.to_owned());
+                        }
+                        if let Some(item) = st
+                            .snapshot
+                            .tools_items
+                            .iter_mut()
+                            .find(|i| i.extension_id == ext_id && i.command_id == cmd_id)
+                        {
+                            item.hotkey = Some(trimmed.to_owned());
                         }
                     }
                 }

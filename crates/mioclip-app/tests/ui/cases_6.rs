@@ -2153,7 +2153,6 @@ fn preferences_process_clipboard_shortcut_records_and_updates_snapshot() -> Resu
         let mut st = state.lock().unwrap();
         st.snapshot.language = 1; // ZH
         st.snapshot.clipboard_hotkey.clear();
-        st.snapshot.clipboard_shortcut_enabled = false;
     }
     let driver = Arc::new(MockUpdateDriver {
         available: Mutex::new(None),
@@ -2182,16 +2181,22 @@ fn preferences_process_clipboard_shortcut_records_and_updates_snapshot() -> Resu
     app.press("确认")?;
     app.wait_for_gone("id:hotkey-recorder-pad", Duration::from_secs(1))?;
 
+    {
+        let st = state.lock().unwrap();
+        assert!(
+            st.changes
+                .iter()
+                .any(|(k, v, en)| k == "clipboardShortcut" && v == "Ctrl+Alt+V" && *en),
+            "expected clipboardShortcut change, got {:?}",
+            st.changes
+        );
+        assert_eq!(st.snapshot.clipboard_hotkey, "Ctrl+Alt+V");
+    }
+
+    app.press("id:clipboard-hotkey-clear")?;
+    app.wait_for_gone("id:clipboard-hotkey-clear", Duration::from_secs(1))?;
     let st = state.lock().unwrap();
-    assert!(
-        st.changes
-            .iter()
-            .any(|(k, v, en)| k == "clipboardShortcut" && v == "Ctrl+Alt+V" && *en),
-        "expected clipboardShortcut change, got {:?}",
-        st.changes
-    );
-    assert_eq!(st.snapshot.clipboard_hotkey, "Ctrl+Alt+V");
-    assert!(st.snapshot.clipboard_shortcut_enabled);
+    assert!(st.snapshot.clipboard_hotkey.is_empty());
     Ok(())
 }
 
@@ -2376,5 +2381,71 @@ fn rules_tools_bar_tab_adds_and_removes_rule() -> Result<(), String> {
     app.press("移除 blender.exe")?;
     app.wait_for_gone("blender.exe", Duration::from_secs(1))?;
     assert!(state.lock().unwrap().snapshot.tools_rules.is_empty());
+    Ok(())
+}
+
+#[test]
+fn extensions_tools_tab_creates_folder_toggles_command_and_sets_shortcut() -> Result<(), String> {
+    let state = MockBackend::with_sample_data();
+    {
+        let mut st = state.lock().unwrap();
+        st.snapshot.language = 1; // ZH
+        st.snapshot.tools_items = vec![mioclip_app::backend::ToolsLayoutItem {
+            id: "ext.clip#open".into(),
+            title: "剪贴板历史".into(),
+            extension_id: "ext.clip".into(),
+            extension_name: "剪贴板历史".into(),
+            command_id: "open".into(),
+            mode: "panel".into(),
+            icon: Some("clipboard".into()),
+            custom_icon: None,
+            default_icon: Some("clipboard".into()),
+            hotkey: None,
+            enabled: true,
+            folder: false,
+            separator: false,
+            folder_items: Vec::new(),
+            parent_folder: None,
+        }];
+    }
+    let driver = Arc::new(MockUpdateDriver {
+        available: Mutex::new(None),
+        installed: AtomicBool::new(false),
+    });
+    let st_run = Arc::clone(&state);
+    let id =
+        register_test_fixture(move || build_app_with_backend(MockBackend::new(st_run), driver, 1));
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(880.0), Points(680.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps { id }))
+    })
+    .expect("start tools tab ui test");
+
+    app.wait_for("工具命令")?;
+    app.press("工具命令")?;
+    app.wait_for("id:tools-commands-list")?;
+    app.wait_for("剪贴板历史")?;
+    app.wait_for("id:tools-add-menu")?;
+
+    // Unified `+ ⌄` popover flow creates a folder matching the Installed Extensions tab.
+    app.press("id:tools-add-menu")?;
+    app.wait_for("id:tools-new-folder-btn")?;
+    app.press("id:tools-new-folder-btn")?;
+    app.wait_for("新建文件夹")?;
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .snapshot
+            .tools_items
+            .iter()
+            .any(|i| i.folder)
+    );
+
+    // Command icon is clickable and opens the shared icon picker dialog.
+    app.press("id:tools-icon-btn-ext.clip#open")?;
+    app.wait_for("自定义图标")?;
+    app.wait_for("图标库")?;
+    app.wait_for("恢复默认")?;
     Ok(())
 }

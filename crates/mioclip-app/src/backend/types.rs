@@ -101,9 +101,44 @@ pub struct ExtensionCommandItem {
     pub id: String,
     pub title: String,
     pub mode: String,
+    #[serde(default)]
+    pub icon: Option<String>,
     pub hotkey: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsLayoutItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub extension_id: String,
+    #[serde(default)]
+    pub extension_name: String,
+    #[serde(default)]
+    pub command_id: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub custom_icon: Option<String>,
+    #[serde(default)]
+    pub default_icon: Option<String>,
+    #[serde(default)]
+    pub hotkey: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub folder: bool,
+    #[serde(default)]
+    pub separator: bool,
+    #[serde(default)]
+    pub folder_items: Vec<String>,
+    #[serde(default)]
+    pub parent_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -349,14 +384,10 @@ pub struct AppSnapshot {
     pub shortcut_enabled: bool,
     #[serde(default)]
     pub tools_hotkey: String,
-    #[serde(default)]
-    pub tools_shortcut_enabled: bool,
     #[serde(default = "default_tools_extra_trigger")]
     pub tools_extra_trigger: u8,
     #[serde(default)]
     pub clipboard_hotkey: String,
-    #[serde(default)]
-    pub clipboard_shortcut_enabled: bool,
     #[serde(default = "default_accent")]
     pub accent: String,
     #[serde(default = "default_material")]
@@ -368,7 +399,7 @@ pub struct AppSnapshot {
     #[serde(default)]
     pub verbose_diag_log: bool,
     #[serde(default)]
-    pub extension_hotkeys: std::collections::HashMap<String, String>,
+    pub command_hotkeys: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub auto: bool,
     #[serde(default)]
@@ -379,6 +410,8 @@ pub struct AppSnapshot {
     pub delay: u32,
     #[serde(default)]
     pub extensions: Vec<ExtensionItem>,
+    #[serde(default)]
+    pub tools_items: Vec<ToolsLayoutItem>,
     #[serde(default)]
     pub preview: Option<Vec<ActionOffer>>,
     #[serde(default)]
@@ -464,21 +497,20 @@ impl Default for AppSnapshot {
             update_priority: default_update_priority(),
             shortcut_enabled: false,
             tools_hotkey: String::new(),
-            tools_shortcut_enabled: false,
             tools_extra_trigger: default_tools_extra_trigger(),
             clipboard_hotkey: String::new(),
-            clipboard_shortcut_enabled: false,
             accent: default_accent(),
             material: default_material(),
             silent_start: false,
             check_ext_updates_on_startup: true,
             verbose_diag_log: false,
-            extension_hotkeys: std::collections::HashMap::new(),
+            command_hotkeys: std::collections::HashMap::new(),
             auto: false,
             hold: false,
             fallback: true,
             delay: 500,
             extensions: Vec::new(),
+            tools_items: Vec::new(),
             preview: None,
             apps: Vec::new(),
             tools_rules: Vec::new(),

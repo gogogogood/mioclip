@@ -269,15 +269,7 @@ pub fn describe_item(
                 .iter()
                 .map(|c| {
                     let key = mioclip_runtime::settings::command_hotkey_key(&id, &c.id);
-                    let hotkey = settings
-                        .extension_hotkeys
-                        .get(&key)
-                        .or_else(|| {
-                            (c.id == "open")
-                                .then(|| settings.extension_hotkeys.get(&id))
-                                .flatten()
-                        })
-                        .cloned();
+                    let hotkey = settings.command_hotkeys.get(&key).cloned();
                     crate::backend::types::ExtensionCommandItem {
                         id: c.id.clone(),
                         title: c.title.clone(),
@@ -286,6 +278,7 @@ pub fn describe_item(
                             mioclip_ext::CommandMode::Panel => "panel",
                         }
                         .to_owned(),
+                        icon: c.icon.clone().or_else(|| icon.clone()),
                         hotkey,
                         enabled: !settings.is_command_disabled(&id, &c.id),
                     }
@@ -476,7 +469,7 @@ pub fn edit(entries: &[ExtensionEntry], prefs: &mut Settings, payload: &str) -> 
     Ok(())
 }
 
-fn validate_icon_value(raw: &str) -> Result<(), String> {
+pub(super) fn validate_icon_value(raw: &str) -> Result<(), String> {
     let icon = raw.trim();
     if icon.is_empty() {
         return Ok(());
@@ -610,6 +603,12 @@ pub fn set_icon(
 ) -> Result<(), String> {
     let (id, raw_icon): (String, String) =
         serde_json::from_str(payload).map_err(|_| "图标设置格式无效")?;
+    if super::tools_layout::is_tools_folder(&id) {
+        return super::tools_layout::set_folder_icon(prefs, &id, &raw_icon);
+    }
+    if mioclip_runtime::settings::parse_command_hotkey_key(&id).is_some() {
+        return super::tools_layout::set_command_icon(entries, prefs, &id, &raw_icon);
+    }
     let entry = entries
         .iter()
         .find(|e| entry_id(e) == id)

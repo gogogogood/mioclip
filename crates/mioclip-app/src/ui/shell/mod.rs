@@ -1178,34 +1178,24 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             ]);
         });
 
-        let (
-            shortcut_enabled,
-            hotkey,
-            tools_enabled,
-            tools_hk,
-            cb_enabled,
-            cb_hk,
-            auto_on,
-            hold_on,
-        ) = snapshot.with_untracked(|s| {
-            (
-                s.shortcut_enabled,
-                s.hotkey.clone(),
-                s.tools_shortcut_enabled,
-                s.tools_hotkey.clone(),
-                s.clipboard_shortcut_enabled,
-                s.clipboard_hotkey.clone(),
-                s.auto,
-                s.hold,
-            )
-        });
+        let (shortcut_enabled, hotkey, tools_hk, cb_hk, auto_on, hold_on) = snapshot
+            .with_untracked(|s| {
+                (
+                    s.shortcut_enabled,
+                    s.hotkey.clone(),
+                    s.tools_hotkey.clone(),
+                    s.clipboard_hotkey.clone(),
+                    s.auto,
+                    s.hold,
+                )
+            });
         if shortcut_enabled && !hotkey.trim().is_empty() {
             shortcut_ctrl.bind(hotkey.clone(), true, false);
         }
-        if tools_enabled && !tools_hk.trim().is_empty() {
+        if !tools_hk.trim().is_empty() {
             tools_shortcut_ctrl.bind(tools_hk.clone(), true, false);
         }
-        if cb_enabled && !cb_hk.trim().is_empty() {
+        if !cb_hk.trim().is_empty() {
             clipboard_shortcut_ctrl.bind(cb_hk.clone(), true, false);
         }
         if silent_launch {
@@ -1537,7 +1527,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let trigger_hk_src = trigger_extension_command.clone();
         effect(move || {
             let (raw_hotkeys, extensions) =
-                snapshot.with(|s| (s.extension_hotkeys.clone(), s.extensions.clone()));
+                snapshot.with(|s| (s.command_hotkeys.clone(), s.extensions.clone()));
             let mut desired: std::collections::HashMap<String, (String, String, String, String)> =
                 std::collections::HashMap::new();
             for (raw_key, spec) in raw_hotkeys {
@@ -1545,8 +1535,11 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 if trimmed.is_empty() {
                     continue;
                 }
-                let (ext_id, cmd_id) =
-                    mioclip_runtime::settings::parse_command_hotkey_key(&raw_key);
+                let Some((ext_id, cmd_id)) =
+                    mioclip_runtime::settings::parse_command_hotkey_key(&raw_key)
+                else {
+                    continue;
+                };
                 let Some(ext) = extensions.iter().find(|e| e.enabled && e.id == ext_id) else {
                     continue;
                 };
@@ -1788,6 +1781,9 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                             get_extensions: move || {
                                                 snapshot.with(|s| s.extensions.clone())
                                             },
+                                            get_tools_items: Rc::new(move || {
+                                                snapshot.with(|s| s.tools_items.clone())
+                                            }),
                                             get_store_sources: Rc::new(move || {
                                                 snapshot.with(|s| s.store_sources.clone())
                                             }),

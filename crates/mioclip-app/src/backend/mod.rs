@@ -18,6 +18,7 @@ pub mod store;
 pub mod sub_bridge;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tools_layout;
 mod types;
 mod ui_streams;
 mod window_positions;

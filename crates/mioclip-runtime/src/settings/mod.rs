@@ -47,8 +47,12 @@ pub fn command_hotkey_key(ext_id: &str, cmd_id: &str) -> String {
     format!("{ext_id}#{cmd_id}")
 }
 
-pub fn parse_command_hotkey_key(key: &str) -> (&str, &str) {
-    key.split_once('#').unwrap_or((key, "open"))
+pub fn parse_command_hotkey_key(key: &str) -> Option<(&str, &str)> {
+    let (ext_id, cmd_id) = key.split_once('#')?;
+    if ext_id.is_empty() || cmd_id.is_empty() {
+        return None;
+    }
+    Some((ext_id, cmd_id))
 }
 
 /// Normalizes a folder's persisted icon value. Default `"folder"` and empty strings
@@ -358,8 +362,15 @@ pub struct Settings {
     pub extension_sources: std::collections::HashMap<String, String>,
     /// Custom icon or display overrides for extensions (ext_id -> icon_name or "text").
     pub extension_icons: std::collections::HashMap<String, String>,
+    /// Custom icon overrides for extension commands (`ext_id#cmd_id -> icon_value`).
+    /// Synced in `settings.json`.
+    pub command_icons: std::collections::HashMap<String, String>,
     /// User-created folders grouping extensions into vertical hover submenus.
     pub extension_folders: Vec<ExtensionFolder>,
+    /// Independent top-level order for the Tools Bar (`ext_id#cmd_id`, folder IDs, separator IDs).
+    pub tools_order: Vec<String>,
+    /// Independent folders for submenu grouping in the Tools Bar.
+    pub tools_folders: Vec<ExtensionFolder>,
     /// List of application capture strategy rules for the current OS.
     pub app_rules: Vec<mioclip_core::AppRule>,
     /// Application rules belonging to other operating systems, preserved across
@@ -391,27 +402,23 @@ pub struct Settings {
     /// When `true`, records `INFO`/`DEBUG` diagnostic logs (console.log, script stderr, timings).
     /// Stored strictly in `local/locals.json`; default `false` (only `WARN`/`ERROR` recorded).
     pub verbose_diagnostic_log: bool,
-    /// Machine-local global hotkeys bound to standalone extensions (`ext_id -> shortcut_spec`).
+    /// Machine-local global hotkeys bound to extension commands (`ext_id#cmd_id -> shortcut_spec`).
     /// Stored strictly in `local/locals.json`.
-    pub extension_hotkeys: std::collections::HashMap<String, String>,
+    pub command_hotkeys: std::collections::HashMap<String, String>,
     /// Machine-local popup position mode overrides for panel extensions (`ext_id -> mode`).
     /// Stored strictly in `local/locals.json` (never cloud-synced).
     pub extension_position_modes: std::collections::HashMap<String, String>,
     /// Synced list of disabled extension commands (`"ext_id#cmd_id"`).
     pub disabled_commands: Vec<String>,
     /// Machine-local global hotkey that summons the horizontal Tools Bar at the cursor.
-    /// Stored strictly in `local/locals.json`.
+    /// Non-empty means enabled; stored strictly in `local/locals.json`.
     pub tools_hotkey: String,
-    /// Whether `tools_hotkey` is currently enabled (stored strictly in `local/locals.json`).
-    pub tools_shortcut_enabled: bool,
     /// Machine-local extra mouse trigger mode for the Tools Bar (0 = Off, 1 = MiddleButtonHold).
     /// Stored strictly in `local/locals.json`.
     pub tools_extra_trigger: ToolsExtraTrigger,
     /// Machine-local global hotkey that processes the current clipboard text directly.
-    /// Stored strictly in `local/locals.json`.
+    /// Non-empty means enabled; stored strictly in `local/locals.json`.
     pub clipboard_hotkey: String,
-    /// Whether `clipboard_hotkey` is currently enabled (stored strictly in `local/locals.json`).
-    pub clipboard_shortcut_enabled: bool,
     /// Machine-local/per-OS extension app filters (empty when unused; pruned from `settings.json`).
     pub extension_app_filters: std::collections::HashMap<String, ExtensionAppFilter>,
     /// User-configured third-party extension store sources (synced in `settings.json`).
@@ -454,7 +461,10 @@ impl Default for Settings {
             local_extension_options: std::collections::HashMap::new(),
             extension_sources: std::collections::HashMap::new(),
             extension_icons: std::collections::HashMap::new(),
+            command_icons: std::collections::HashMap::new(),
             extension_folders: Vec::new(),
+            tools_order: Vec::new(),
+            tools_folders: Vec::new(),
             app_rules: Vec::new(),
             other_platform_app_rules: std::collections::HashMap::new(),
             tools_rules: Vec::new(),
@@ -469,14 +479,12 @@ impl Default for Settings {
             ui_scale: UiScale::default(),
             cloud_provider: CloudProvider::default(),
             verbose_diagnostic_log: false,
-            extension_hotkeys: std::collections::HashMap::new(),
+            command_hotkeys: std::collections::HashMap::new(),
             extension_position_modes: std::collections::HashMap::new(),
             disabled_commands: Vec::new(),
             tools_hotkey: String::new(),
-            tools_shortcut_enabled: false,
             tools_extra_trigger: ToolsExtraTrigger::default(),
             clipboard_hotkey: String::new(),
-            clipboard_shortcut_enabled: false,
             extension_app_filters: std::collections::HashMap::new(),
             store_sources: Vec::new(),
             other_platform_extension_app_filters: std::collections::HashMap::new(),
@@ -503,7 +511,10 @@ const KNOWN: &[&str] = &[
     "local extension options",
     "extension sources",
     "extension icons",
+    "command icons",
     "extension folders",
+    "tools order",
+    "tools folders",
     "app rules",
     "tools rules",
     "excluded urls",
@@ -516,14 +527,12 @@ const KNOWN: &[&str] = &[
     "ui scale",
     "cloud provider",
     "verbose diagnostic log",
-    "extension hotkeys",
+    "command hotkeys",
     "extension position modes",
     "disabled commands",
     "tools hotkey",
-    "tools shortcut enabled",
     "tools extra trigger",
     "clipboard hotkey",
-    "clipboard shortcut enabled",
     "extension app filters",
     "store sources",
 ];
@@ -598,16 +607,26 @@ impl Settings {
         self.local_extension_options.remove(id);
         self.extension_sources.remove(id);
         self.extension_icons.remove(id);
+        self.command_icons
+            .retain(|k, _| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
         self.extension_position_modes.remove(id);
-        let cmd_prefix = format!("{id}#");
+        self.command_hotkeys
+            .retain(|k, _| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
         self.disabled_commands
-            .retain(|k| k != id && !k.starts_with(&cmd_prefix));
+            .retain(|k| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
         self.extension_app_filters.remove(id);
         for map in self.other_platform_extension_app_filters.values_mut() {
             map.remove(id);
         }
         for folder in &mut self.extension_folders {
             folder.items.retain(|x| x != id);
+        }
+        self.tools_order
+            .retain(|k| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
+        for folder in &mut self.tools_folders {
+            folder
+                .items
+                .retain(|k| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
         }
     }
 
@@ -703,14 +722,6 @@ impl Settings {
             "verbose diagnostic log",
             &mut settings.verbose_diagnostic_log,
         );
-        boolean(
-            "tools shortcut enabled",
-            &mut settings.tools_shortcut_enabled,
-        );
-        boolean(
-            "clipboard shortcut enabled",
-            &mut settings.clipboard_shortcut_enabled,
-        );
         if let Some(raw) = map.get("clipboard hotkey").and_then(Value::as_str) {
             settings.clipboard_hotkey = raw.trim().to_owned();
         }
@@ -735,13 +746,15 @@ impl Settings {
                 settings.tools_extra_trigger.as_u8()
             )),
         }
-        if let Some(Value::Object(obj)) = map.get("extension hotkeys") {
+        if let Some(Value::Object(obj)) = map.get("command hotkeys") {
             for (k, v) in obj {
-                if let Some(spec) = v.as_str() {
+                if parse_command_hotkey_key(k).is_some()
+                    && let Some(spec) = v.as_str()
+                {
                     let trimmed = spec.trim();
                     if !trimmed.is_empty() {
                         settings
-                            .extension_hotkeys
+                            .command_hotkeys
                             .insert(k.clone(), trimmed.to_owned());
                     }
                 }
@@ -781,9 +794,11 @@ impl Settings {
         };
         string_list("extension order", &mut settings.extension_order);
         string_list("disabled extensions", &mut settings.disabled_extensions);
+        string_list("tools order", &mut settings.tools_order);
         string_list("disabled commands", &mut settings.disabled_commands);
         dedup_preserve_order(&mut settings.extension_order);
         dedup_preserve_order(&mut settings.disabled_extensions);
+        dedup_preserve_order(&mut settings.tools_order);
         dedup_preserve_order(&mut settings.disabled_commands);
 
         match map.get("app rules") {
@@ -917,26 +932,64 @@ impl Settings {
             )),
         }
 
-        match map.get("extension folders") {
+        match map.get("command icons") {
             None => {}
-            Some(Value::Array(items)) => {
-                for item in items {
-                    match serde_json::from_value::<ExtensionFolder>(item.clone()) {
-                        Ok(mut folder) if !folder.id.trim().is_empty() => {
-                            let mut seen = std::collections::HashSet::new();
-                            folder.items.retain(|id| seen.insert(id.clone()));
-                            settings.extension_folders.push(folder);
+            Some(Value::Object(icons)) => {
+                for (k, icon_val) in icons {
+                    if parse_command_hotkey_key(k).is_some()
+                        && let Some(icon_str) = icon_val.as_str()
+                    {
+                        let trimmed = icon_str.trim();
+                        if !trimmed.is_empty() {
+                            settings.command_icons.insert(k.clone(), trimmed.to_owned());
                         }
-                        _ => warnings.push(format!(
-                            "\"extension folders\" contains invalid entry {item}; skipping it"
-                        )),
                     }
                 }
             }
             Some(other) => warnings.push(format!(
-                "\"extension folders\" should be an array of objects, found {other}"
+                "\"command icons\" should be an object of strings, found {other}"
             )),
         }
+
+        fn parse_folders_field(
+            map: &Map<String, Value>,
+            key: &str,
+            out: &mut Vec<ExtensionFolder>,
+            warnings: &mut Vec<String>,
+        ) {
+            match map.get(key) {
+                None => {}
+                Some(Value::Array(items)) => {
+                    for item in items {
+                        match serde_json::from_value::<ExtensionFolder>(item.clone()) {
+                            Ok(mut folder) if !folder.id.trim().is_empty() => {
+                                let mut seen = std::collections::HashSet::new();
+                                folder.items.retain(|id| seen.insert(id.clone()));
+                                out.push(folder);
+                            }
+                            _ => warnings.push(format!(
+                                "\"{key}\" contains invalid entry {item}; skipping it"
+                            )),
+                        }
+                    }
+                }
+                Some(other) => warnings.push(format!(
+                    "\"{key}\" should be an array of objects, found {other}"
+                )),
+            }
+        }
+        parse_folders_field(
+            map,
+            "extension folders",
+            &mut settings.extension_folders,
+            &mut warnings,
+        );
+        parse_folders_field(
+            map,
+            "tools folders",
+            &mut settings.tools_folders,
+            &mut warnings,
+        );
 
         match map.get("store sources") {
             None => {}
@@ -1280,7 +1333,10 @@ impl Settings {
             "local extension options": prune_empty_nested_maps(&self.local_extension_options),
             "extension sources": self.extension_sources,
             "extension icons": self.extension_icons,
+            "command icons": self.command_icons,
             "extension folders": self.extension_folders,
+            "tools order": self.tools_order,
+            "tools folders": self.tools_folders,
             "app rules": app_rules_val,
             "tools rules": tools_rules_val,
             "excluded urls": self.excluded_urls,
@@ -1293,13 +1349,11 @@ impl Settings {
             "ui scale": self.ui_scale.as_u8(),
             "cloud provider": self.cloud_provider.as_u8(),
             "verbose diagnostic log": self.verbose_diagnostic_log,
-            "extension hotkeys": self.extension_hotkeys,
+            "command hotkeys": self.command_hotkeys,
             "extension position modes": self.extension_position_modes,
             "tools hotkey": self.tools_hotkey,
-            "tools shortcut enabled": self.tools_shortcut_enabled,
             "tools extra trigger": self.tools_extra_trigger.as_u8(),
             "clipboard hotkey": self.clipboard_hotkey,
-            "clipboard shortcut enabled": self.clipboard_shortcut_enabled,
         }) {
             Value::Object(map) => map,
             _ => unreachable!("json! of an object literal"),
@@ -1362,7 +1416,10 @@ impl Settings {
                 | "extension options"
                 | "extension sources"
                 | "extension icons"
+                | "command icons"
                 | "extension folders"
+                | "tools order"
+                | "tools folders"
                 | "store sources"
                 | "app rules"
                 | "tools rules"

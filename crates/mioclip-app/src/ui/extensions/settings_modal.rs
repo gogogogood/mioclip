@@ -682,7 +682,7 @@ fn render_host_settings_section(
                 let cmd_id = ext_hk_rec_cmd.get_untracked();
                 if save && !cmd_id.is_empty() {
                     let payload = serde_json::json!([ext_id_hk, cmd_id, next_val]).to_string();
-                    ch_hk("extHotkey", &payload, enable && !trimmed.is_empty());
+                    ch_hk("commandHotkey", &payload, enable && !trimmed.is_empty());
                 }
                 let _ = ext_hk_reg.try_set(if enable && !trimmed.is_empty() {
                     Some(trimmed)

@@ -289,16 +289,17 @@ fn save_then_load_is_the_identity() {
         ui_scale: UiScale::Scale120,
         cloud_provider: CloudProvider::S3,
         verbose_diagnostic_log: true,
-        extension_hotkeys: std::collections::HashMap::new(),
+        command_hotkeys: std::collections::HashMap::new(),
+        command_icons: std::collections::HashMap::new(),
         extension_position_modes: std::collections::HashMap::new(),
+        tools_order: Vec::new(),
+        tools_folders: Vec::new(),
         disabled_commands: Vec::new(),
         tools_hotkey: "Ctrl+Shift+Space".into(),
-        tools_shortcut_enabled: false,
         tools_extra_trigger: ToolsExtraTrigger::MiddleButtonHold,
         tools_rules: Vec::new(),
         other_platform_tools_rules: std::collections::HashMap::new(),
         clipboard_hotkey: String::new(),
-        clipboard_shortcut_enabled: false,
         extra: Map::new(),
     };
     original.extra.insert("scratch".into(), json!(7));
@@ -837,10 +838,22 @@ fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
 
     let (mut parsed, warnings) = Settings::from_value(&json!({
         "disabled commands": ["ext.a#cmd1", "ext.a#cmd1", "ext.b#cmd2"],
+        "command hotkeys": {
+            "ext.a#cmd1": "Ctrl+Alt+1",
+            "ext.b#cmd2": "Ctrl+Alt+2",
+            "ext.legacy": "Ctrl+Alt+9",
+            "ext.empty#": "Ctrl+Alt+0",
+            "#cmd": "Ctrl+Alt+8"
+        },
+        "command icons": {
+            "ext.a#cmd1": "star",
+            "ext.b#cmd2": "iconify:lucide:zap",
+            "ext.legacy": "trash",
+            "ext.empty#": "x",
+            "#cmd": "x"
+        },
         "tools hotkey": "Alt+Space",
-        "tools shortcut enabled": true,
-        "clipboard hotkey": "Ctrl+Alt+V",
-        "clipboard shortcut enabled": true
+        "clipboard hotkey": "Ctrl+Alt+V"
     }));
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
@@ -849,29 +862,48 @@ fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
     );
     assert!(parsed.is_command_disabled("ext.a", "cmd1"));
     assert!(!parsed.is_command_disabled("ext.a", "cmd2"));
+    assert_eq!(parsed.command_hotkeys.len(), 2);
+    assert_eq!(
+        parsed.command_hotkeys.get("ext.a#cmd1").map(String::as_str),
+        Some("Ctrl+Alt+1")
+    );
+    assert_eq!(
+        parsed.command_hotkeys.get("ext.b#cmd2").map(String::as_str),
+        Some("Ctrl+Alt+2")
+    );
     assert_eq!(parsed.tools_hotkey, "Alt+Space");
-    assert!(parsed.tools_shortcut_enabled);
     assert_eq!(parsed.clipboard_hotkey, "Ctrl+Alt+V");
-    assert!(parsed.clipboard_shortcut_enabled);
+    assert_eq!(parsed.command_icons.len(), 2);
+    assert_eq!(
+        parsed.command_icons.get("ext.a#cmd1").map(String::as_str),
+        Some("star")
+    );
+    assert_eq!(
+        parsed.command_icons.get("ext.b#cmd2").map(String::as_str),
+        Some("iconify:lucide:zap")
+    );
 
     let sync = parsed.sync_value();
     assert_eq!(
         sync["disabled commands"],
         json!(["ext.a#cmd1", "ext.b#cmd2"])
     );
+    assert_eq!(sync["command icons"]["ext.a#cmd1"], "star");
+    assert!(sync.get("command hotkeys").is_none());
     assert!(sync.get("tools hotkey").is_none());
-    assert!(sync.get("tools shortcut enabled").is_none());
     assert!(sync.get("clipboard hotkey").is_none());
-    assert!(sync.get("clipboard shortcut enabled").is_none());
 
     let local = parsed.local_value();
+    assert_eq!(local["command hotkeys"]["ext.a#cmd1"], "Ctrl+Alt+1");
     assert_eq!(local["tools hotkey"], "Alt+Space");
-    assert_eq!(local["tools shortcut enabled"], true);
     assert_eq!(local["clipboard hotkey"], "Ctrl+Alt+V");
-    assert_eq!(local["clipboard shortcut enabled"], true);
 
     parsed.remove_extension("ext.a");
     assert_eq!(parsed.disabled_commands, vec!["ext.b#cmd2".to_owned()]);
+    assert!(!parsed.command_hotkeys.contains_key("ext.a#cmd1"));
+    assert!(parsed.command_hotkeys.contains_key("ext.b#cmd2"));
+    assert!(!parsed.command_icons.contains_key("ext.a#cmd1"));
+    assert!(parsed.command_icons.contains_key("ext.b#cmd2"));
 }
 
 #[test]
@@ -919,5 +951,46 @@ fn tools_extra_trigger_is_local_int_enum_and_tools_rules_round_trip_per_os() {
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(reloaded.tools_extra_trigger, ToolsExtraTrigger::Off);
     assert_eq!(reloaded.tools_rules, s.tools_rules);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tools_order_and_tools_folders_sync_round_trip_and_cleanup_on_remove() {
+    let dir = std::env::temp_dir().join("mioclip-settings-tools-layout-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+
+    let mut s = Settings {
+        tools_order: vec![
+            "ext.a#open".into(),
+            "mioclip.tools.folder.1".into(),
+            "ext.b#run".into(),
+        ],
+        tools_folders: vec![ExtensionFolder {
+            id: "mioclip.tools.folder.1".into(),
+            name: "Tools".into(),
+            items: vec!["ext.a#aux".into(), "ext.c#open".into()],
+            icon: Some("folder".into()),
+        }],
+        ..Default::default()
+    };
+    s.save(&path).unwrap();
+
+    let sync_raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(sync_raw.get("tools order").is_some());
+    assert!(sync_raw.get("tools folders").is_some());
+
+    let (reloaded, w) = Settings::load(&path);
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(reloaded.tools_order, s.tools_order);
+    assert_eq!(reloaded.tools_folders, s.tools_folders);
+
+    s.remove_extension("ext.a");
+    assert_eq!(
+        s.tools_order,
+        vec!["mioclip.tools.folder.1".to_owned(), "ext.b#run".to_owned()]
+    );
+    assert_eq!(s.tools_folders[0].items, vec!["ext.c#open".to_owned()]);
     let _ = std::fs::remove_dir_all(&dir);
 }

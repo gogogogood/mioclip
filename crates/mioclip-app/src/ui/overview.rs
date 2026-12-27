@@ -467,8 +467,173 @@ fn tools_preview_actions_from(
     snap: &AppSnapshot,
     localize: impl Fn(&str) -> String,
 ) -> Vec<ActionOffer> {
+    if !snap.tools_items.is_empty() {
+        let by_id: std::collections::HashMap<&str, &crate::backend::ToolsLayoutItem> = snap
+            .tools_items
+            .iter()
+            .map(|i| (i.id.as_str(), i))
+            .collect();
+
+        fn build_children(
+            ids: &[String],
+            by_id: &std::collections::HashMap<&str, &crate::backend::ToolsLayoutItem>,
+            next_id: &mut u32,
+            localize: &impl Fn(&str) -> String,
+            visiting: &mut std::collections::HashSet<String>,
+        ) -> Vec<MenuEntry> {
+            let mut entries = Vec::new();
+            let mut pending_sep = false;
+            for cid in ids {
+                let Some(item) = by_id.get(cid.as_str()) else {
+                    continue;
+                };
+                if item.separator {
+                    if !entries.is_empty() {
+                        pending_sep = true;
+                    }
+                    continue;
+                }
+                if item.folder {
+                    if !visiting.insert(item.id.clone()) {
+                        continue;
+                    }
+                    let children =
+                        build_children(&item.folder_items, by_id, next_id, localize, visiting);
+                    visiting.remove(&item.id);
+                    if children.is_empty() {
+                        continue;
+                    }
+                    if pending_sep {
+                        entries.push(MenuEntry {
+                            id: 0,
+                            title: String::new(),
+                            icon: None,
+                            separator: true,
+                            deferred_wait: false,
+                            primary_action: false,
+                            children: Vec::new(),
+                        });
+                        pending_sep = false;
+                    }
+                    entries.push(MenuEntry {
+                        id: 0,
+                        title: localize(&item.title),
+                        icon: item.icon.clone().or_else(|| Some("folder".to_owned())),
+                        separator: false,
+                        deferred_wait: false,
+                        primary_action: false,
+                        children,
+                    });
+                    continue;
+                }
+                if !item.enabled {
+                    continue;
+                }
+                if pending_sep {
+                    entries.push(MenuEntry {
+                        id: 0,
+                        title: String::new(),
+                        icon: None,
+                        separator: true,
+                        deferred_wait: false,
+                        primary_action: false,
+                        children: Vec::new(),
+                    });
+                    pending_sep = false;
+                }
+                let id = *next_id;
+                *next_id = next_id.wrapping_add(1);
+                entries.push(MenuEntry {
+                    id,
+                    title: localize(&item.title),
+                    icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+                    separator: false,
+                    deferred_wait: false,
+                    primary_action: false,
+                    children: Vec::new(),
+                });
+            }
+            entries
+        }
+
+        let mut out = Vec::new();
+        let mut next_id = 1_u32;
+        let mut pending_sep = false;
+        for item in &snap.tools_items {
+            if item.parent_folder.is_some() {
+                continue;
+            }
+            if item.separator {
+                if !out.is_empty() {
+                    pending_sep = true;
+                }
+                continue;
+            }
+            if item.folder {
+                let mut visiting = std::collections::HashSet::new();
+                visiting.insert(item.id.clone());
+                let submenu = build_children(
+                    &item.folder_items,
+                    &by_id,
+                    &mut next_id,
+                    &localize,
+                    &mut visiting,
+                );
+                if submenu.is_empty() {
+                    continue;
+                }
+                if pending_sep {
+                    out.push(ActionOffer {
+                        title: String::new(),
+                        icon: None,
+                        separator: true,
+                        deferred_wait: false,
+                        has_submenu: false,
+                        primary_action: false,
+                        submenu: Vec::new(),
+                    });
+                    pending_sep = false;
+                }
+                out.push(ActionOffer {
+                    title: localize(&item.title),
+                    icon: item.icon.clone().or_else(|| Some("folder".to_owned())),
+                    separator: false,
+                    deferred_wait: false,
+                    has_submenu: true,
+                    primary_action: false,
+                    submenu,
+                });
+                continue;
+            }
+            if !item.enabled {
+                continue;
+            }
+            if pending_sep {
+                out.push(ActionOffer {
+                    title: String::new(),
+                    icon: None,
+                    separator: true,
+                    deferred_wait: false,
+                    has_submenu: false,
+                    primary_action: false,
+                    submenu: Vec::new(),
+                });
+                pending_sep = false;
+            }
+            out.push(ActionOffer {
+                title: localize(&item.title),
+                icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
+                separator: false,
+                deferred_wait: false,
+                has_submenu: false,
+                primary_action: false,
+                submenu: Vec::new(),
+            });
+        }
+        return out;
+    }
+
     let mut out = Vec::new();
-    let mut next_id = 1_u32;
     for entry in &snap.extensions {
         if entry.separator || entry.folder || !entry.enabled || entry.error.is_some() {
             continue;
@@ -477,40 +642,21 @@ fn tools_preview_actions_from(
         if enabled_cmds.is_empty() {
             continue;
         }
-        let icon = entry.icon.clone().or_else(|| Some("zap".to_owned()));
-        if enabled_cmds.len() == 1 {
+        let single_cmd = entry.commands.len() == 1;
+        for cmd in enabled_cmds {
+            let icon = cmd
+                .icon
+                .clone()
+                .or_else(|| entry.icon.clone())
+                .or_else(|| Some("zap".to_owned()));
             out.push(ActionOffer {
-                title: localize(&entry.name),
+                title: localize(if single_cmd { &entry.name } else { &cmd.title }),
                 icon,
                 separator: false,
                 deferred_wait: false,
                 has_submenu: false,
                 primary_action: false,
                 submenu: Vec::new(),
-            });
-        } else {
-            let mut submenu = Vec::with_capacity(enabled_cmds.len());
-            for cmd in enabled_cmds {
-                let id = next_id;
-                next_id = next_id.wrapping_add(1);
-                submenu.push(MenuEntry {
-                    id,
-                    title: localize(&cmd.title),
-                    icon: icon.clone(),
-                    separator: false,
-                    deferred_wait: false,
-                    primary_action: false,
-                    children: Vec::new(),
-                });
-            }
-            out.push(ActionOffer {
-                title: localize(&entry.name),
-                icon,
-                separator: false,
-                deferred_wait: false,
-                has_submenu: true,
-                primary_action: false,
-                submenu,
             });
         }
     }
@@ -600,6 +746,7 @@ mod tests {
             id: id.into(),
             title: title.into(),
             mode: "panel".into(),
+            icon: None,
             hotkey: None,
             enabled,
         }
@@ -644,20 +791,75 @@ mod tests {
         };
 
         let actions = tools_preview_actions_from(&snap, str::to_owned);
-        assert_eq!(actions.len(), 3);
-
+        assert_eq!(actions.len(), 4);
         assert_eq!(actions[0].title, "SingleTool");
         assert!(!actions[0].has_submenu);
-        assert!(actions[0].submenu.is_empty());
+        assert_eq!(actions[1].title, "CmdA");
+        assert_eq!(actions[2].title, "CmdB");
+        assert_eq!(actions[3].title, "CmdA");
 
-        assert_eq!(actions[1].title, "MultiTool");
-        assert!(actions[1].has_submenu);
-        assert_eq!(actions[1].submenu.len(), 2);
-        assert_eq!(actions[1].submenu[0].title, "CmdA");
-        assert_eq!(actions[1].submenu[1].title, "CmdB");
-
-        assert_eq!(actions[2].title, "UnwrapTool");
-        assert!(!actions[2].has_submenu);
-        assert!(actions[2].submenu.is_empty());
+        // Explicit `tools_items` with a folder renders as a submenu.
+        let snap_with_folder = AppSnapshot {
+            tools_items: vec![
+                crate::backend::ToolsLayoutItem {
+                    id: "mioclip.tools.folder.1".into(),
+                    title: "Group".into(),
+                    extension_id: String::new(),
+                    extension_name: String::new(),
+                    command_id: String::new(),
+                    mode: String::new(),
+                    icon: Some("folder".into()),
+                    custom_icon: None,
+                    default_icon: None,
+                    hotkey: None,
+                    enabled: true,
+                    folder: true,
+                    separator: false,
+                    folder_items: vec!["ext.multi#a".into(), "ext.multi#b".into()],
+                    parent_folder: None,
+                },
+                crate::backend::ToolsLayoutItem {
+                    id: "ext.multi#a".into(),
+                    title: "CmdA".into(),
+                    extension_id: "ext.multi".into(),
+                    extension_name: "MultiTool".into(),
+                    command_id: "a".into(),
+                    mode: "panel".into(),
+                    icon: Some("star".into()),
+                    custom_icon: None,
+                    default_icon: None,
+                    hotkey: None,
+                    enabled: true,
+                    folder: false,
+                    separator: false,
+                    folder_items: Vec::new(),
+                    parent_folder: Some("mioclip.tools.folder.1".into()),
+                },
+                crate::backend::ToolsLayoutItem {
+                    id: "ext.multi#b".into(),
+                    title: "CmdB".into(),
+                    extension_id: "ext.multi".into(),
+                    extension_name: "MultiTool".into(),
+                    command_id: "b".into(),
+                    mode: "panel".into(),
+                    icon: Some("zap".into()),
+                    custom_icon: None,
+                    default_icon: None,
+                    hotkey: None,
+                    enabled: true,
+                    folder: false,
+                    separator: false,
+                    folder_items: Vec::new(),
+                    parent_folder: Some("mioclip.tools.folder.1".into()),
+                },
+            ],
+            ..Default::default()
+        };
+        let grouped = tools_preview_actions_from(&snap_with_folder, str::to_owned);
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].title, "Group");
+        assert!(grouped[0].has_submenu);
+        assert_eq!(grouped[0].submenu.len(), 2);
+        assert_eq!(grouped[0].submenu[0].icon.as_deref(), Some("star"));
     }
 }

@@ -364,6 +364,7 @@ pub struct ExtensionCommand {
     pub id: String,
     pub title: String,
     pub mode: CommandMode,
+    pub icon: Option<String>,
 }
 
 /// Popup placement mode for panel/detached extension windows.
@@ -528,12 +529,7 @@ impl Extension {
                 entitlements: string_list(root.get("entitlements")),
                 events: string_list(root.get("events")),
                 commands: build_commands(root, &mut warnings),
-                position_mode: match root
-                    .get("position mode")
-                    .or_else(|| root.get("positionMode"))
-                    .or_else(|| root.get("position_mode"))
-                    .and_then(Value::as_str)
-                {
+                position_mode: match root.get("position mode").and_then(Value::as_str) {
                     Some(raw) => {
                         let parsed = WindowPositionMode::parse(raw);
                         if parsed.is_none() {
@@ -545,8 +541,6 @@ impl Extension {
                 },
                 lock_position_mode: root
                     .get("lock position mode")
-                    .or_else(|| root.get("lockPositionMode"))
-                    .or_else(|| root.get("lock_position_mode"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 capture_html: root
@@ -554,9 +548,7 @@ impl Extension {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 settings_ui: root
-                    .get("settingsUI")
-                    .or_else(|| root.get("settings ui"))
-                    .or_else(|| root.get("settings_ui"))
+                    .get("settings ui")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 options: build_options(root, &mut warnings),
@@ -582,11 +574,7 @@ fn build_commands(root: &Value, warnings: &mut Vec<String>) -> Vec<ExtensionComm
             warnings.push(format!("command {} must be an object; skipped", idx + 1));
             continue;
         };
-        let Some(id_raw) = obj
-            .get("identifier")
-            .or_else(|| obj.get("id"))
-            .and_then(Value::as_str)
-        else {
+        let Some(id_raw) = obj.get("identifier").and_then(Value::as_str) else {
             warnings.push(format!("command {} missing id; skipped", idx + 1));
             continue;
         };
@@ -618,10 +606,17 @@ fn build_commands(root: &Value, warnings: &mut Vec<String>) -> Vec<ExtensionComm
             Some("silent") => CommandMode::Silent,
             _ => CommandMode::Panel,
         };
+        let icon = obj
+            .get("icon")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         out.push(ExtensionCommand {
             id: id.to_owned(),
             title,
             mode,
+            icon,
         });
     }
     out

@@ -15,7 +15,8 @@ use crate::{
         about::about_page,
         backup::backup_sync_section,
         controls::{
-            SegmentedOption, apple_number_input, apple_segmented, apple_select, choice, setting_row,
+            SegmentedOption, apple_number_input, apple_segmented, apple_select, choice,
+            icon_button, setting_row,
         },
         diagnostic_log_modal::DiagnosticLogController,
         icons::IconName,
@@ -383,25 +384,21 @@ where
             let hk_dlg = shortcut.clone();
             let hk_err_vis = shortcut.clone();
             let hk_err_txt = shortcut;
-            let t_gs_sw = gs_tools_hk.clone();
+            let t_gs_clr = gs_tools_hk.clone();
             let t_gs_btn = gs_tools_hk.clone();
             let t_gs_open = gs_tools_hk;
             let t_extra_gs = gs_tools_extra.clone();
             let t_extra_ch = ch_tools_extra.clone();
-            let t_sw_chk = tools_shortcut.clone();
-            let t_sw_act = tools_shortcut.clone();
+            let t_clr = tools_shortcut.clone();
             let t_open = tools_shortcut.clone();
-            let t_open_sw = tools_shortcut.clone();
             let t_dlg = tools_shortcut.clone();
             let t_err_vis = tools_shortcut.clone();
             let t_err_txt = tools_shortcut;
-            let cb_gs_sw = gs_cb_hk.clone();
+            let cb_gs_clr = gs_cb_hk.clone();
             let cb_gs_btn = gs_cb_hk.clone();
             let cb_gs_open = gs_cb_hk;
-            let cb_sw_chk = clipboard_shortcut.clone();
-            let cb_sw_act = clipboard_shortcut.clone();
+            let cb_clr = clipboard_shortcut.clone();
             let cb_open = clipboard_shortcut.clone();
-            let cb_open_sw = clipboard_shortcut.clone();
             let cb_dlg = clipboard_shortcut.clone();
             let cb_err_vis = clipboard_shortcut.clone();
             let cb_err_txt = clipboard_shortcut;
@@ -418,7 +415,6 @@ where
                     cb_recorder_open.set(true);
                 }
             };
-            let open_cb_recorder_sw = open_cb_recorder.clone();
 
             let open_tools_recorder = {
                 let gs_open = t_gs_open;
@@ -431,7 +427,6 @@ where
                     tools_recorder_open.set(true);
                 }
             };
-            let open_tools_recorder_sw = open_tools_recorder.clone();
 
             let open_recorder = {
                 let gs_open = gs_hk_open;
@@ -630,25 +625,19 @@ where
                                                 })
                                             })),
                                     )
-                                    .child(setting_row_switch(
-                                        move || t_owned("处理剪贴板快捷键"),
-                                        move || cb_sw_chk.is_registered(),
-                                        move |next| {
-                                            let cur = cb_gs_sw();
-                                            if next {
-                                                if cur.clipboard_hotkey.trim().is_empty() {
-                                                    open_cb_recorder_sw();
-                                                } else {
-                                                    cb_open_sw.error.set(None);
-                                                    cb_sw_act.bind(
-                                                        cur.clipboard_hotkey,
-                                                        true,
-                                                        true,
-                                                    );
-                                                }
-                                            } else {
-                                                cb_sw_act.bind(cur.clipboard_hotkey, false, true);
-                                            }
+                                    .child(when(
+                                        move || !cb_gs_clr().clipboard_hotkey.trim().is_empty(),
+                                        move || {
+                                            let ctrl = cb_clr.clone();
+                                            icon_button(
+                                                IconName::X,
+                                                move || SharedString::from(tr("清除", "Clear")),
+                                                false,
+                                                false,
+                                                false,
+                                                move || ctrl.bind("", false, true),
+                                            )
+                                            .test_id("clipboard-hotkey-clear")
                                         },
                                     )),
                             ),
@@ -731,21 +720,19 @@ where
                                                 })
                                             })),
                                     )
-                                    .child(setting_row_switch(
-                                        move || t_owned("工具条快捷键"),
-                                        move || t_sw_chk.is_registered(),
-                                        move |next| {
-                                            let cur = t_gs_sw();
-                                            if next {
-                                                if cur.tools_hotkey.trim().is_empty() {
-                                                    open_tools_recorder_sw();
-                                                } else {
-                                                    t_open_sw.error.set(None);
-                                                    t_sw_act.bind(cur.tools_hotkey, true, true);
-                                                }
-                                            } else {
-                                                t_sw_act.bind(cur.tools_hotkey, false, true);
-                                            }
+                                    .child(when(
+                                        move || !t_gs_clr().tools_hotkey.trim().is_empty(),
+                                        move || {
+                                            let ctrl = t_clr.clone();
+                                            icon_button(
+                                                IconName::X,
+                                                move || SharedString::from(tr("清除", "Clear")),
+                                                false,
+                                                false,
+                                                false,
+                                                move || ctrl.bind("", false, true),
+                                            )
+                                            .test_id("tools-hotkey-clear")
                                         },
                                     )),
                             ),

@@ -3,8 +3,7 @@
 use std::collections::HashMap;
 
 /// Persisted position and optional size for movable/resizable panel windows.
-/// Backward-compatible with legacy `[x, y]` JSON arrays in `window_positions.json`.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RememberedWindowBounds {
     pub x: f32,
     pub y: f32,
@@ -12,33 +11,6 @@ pub struct RememberedWindowBounds {
     pub w: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub h: Option<f32>,
-}
-
-impl<'de> serde::Deserialize<'de> for RememberedWindowBounds {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        #[serde(untagged)]
-        enum Repr {
-            Pair(f32, f32),
-            Obj {
-                x: f32,
-                y: f32,
-                #[serde(default)]
-                w: Option<f32>,
-                #[serde(default)]
-                h: Option<f32>,
-            },
-        }
-        match Repr::deserialize(deserializer)? {
-            Repr::Pair(x, y) => Ok(Self {
-                x,
-                y,
-                w: None,
-                h: None,
-            }),
-            Repr::Obj { x, y, w, h } => Ok(Self { x, y, w, h }),
-        }
-    }
 }
 
 pub(super) const MAX_WINDOW_POSITIONS: usize = 128;
