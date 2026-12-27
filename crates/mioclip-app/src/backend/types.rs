@@ -200,8 +200,6 @@ pub struct MenuEntry {
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
-    pub show_title: bool,
-    #[serde(default)]
     pub separator: bool,
     #[serde(default)]
     pub deferred_wait: bool,
@@ -217,8 +215,6 @@ pub struct ActionOffer {
     pub title: String,
     #[serde(default)]
     pub icon: Option<String>,
-    #[serde(default)]
-    pub show_title: bool,
     #[serde(default)]
     pub separator: bool,
     #[serde(default)]

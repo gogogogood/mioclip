@@ -348,7 +348,6 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
             ActionOffer {
                 title: "复制".into(),
                 icon: Some("copy".into()),
-                show_title: false,
                 separator: false,
                 deferred_wait: false,
                 has_submenu: false,
@@ -358,7 +357,6 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
             ActionOffer {
                 title: "Translate".into(),
                 icon: Some("translate".into()),
-                show_title: false,
                 separator: false,
                 deferred_wait: false,
                 has_submenu: false,

@@ -245,16 +245,6 @@ pub fn prefetch_app_icon(path: &str) {
     }
 }
 
-/// Resolves an `"appicon:<path>"` reference from LRU cache, triggering background extraction on miss.
-pub fn resolve_cached_app_icon(raw: Option<&str>) -> Option<String> {
-    let path = parse_app_icon_path(raw)?;
-    if let Some(cached) = get_cached_app_icon(&path) {
-        return Some(cached);
-    }
-    prefetch_app_icon(&path);
-    None
-}
-
 /// Encodes tightly-packed 8-bit RGBA pixels into a PNG buffer using the workspace `image` crate.
 pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     use image::ImageEncoder as _;

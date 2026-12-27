@@ -143,7 +143,7 @@ pub(super) fn dropdown_menu_panel(
         let (inner_icon, labeled_prefix) = split_labeled_icon(entry.icon.as_deref());
         let has_vis = entry_has_visual_icon(entry.icon.as_deref());
         let cap = menu_entry_caption(entry);
-        let show_title = (entry.show_title || labeled_prefix) && !cap.trim().is_empty();
+        let show_title = labeled_prefix && !cap.trim().is_empty();
         let inner_owned = inner_icon.map(str::to_owned);
         let is_item_active =
             move || open_path.try_get().and_then(|p| p.get(level + 1).copied()) == Some(item_idx);

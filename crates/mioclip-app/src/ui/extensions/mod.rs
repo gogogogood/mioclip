@@ -7,7 +7,7 @@ use std::{
 };
 
 use nsh_base::{PopoverEvent, button, popover, theme};
-use nsh_core::{element::ImageSrc, element::input, prelude::*};
+use nsh_core::{element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, ExtensionItem},
@@ -19,7 +19,7 @@ use crate::{
             style_toolbar_button, toolbar_icon_button, update_indicator_dot,
         },
         icon_picker::{IconPickerState, icon_picker_dialog},
-        icons::{IconName, icon, resolve_icon_name, svg_icon, valid_inline_svg},
+        icons::{IconName, icon, render_resolved_icon},
         installer::{InstallerController, format_bilingual_error},
         surface::{style_card_surface, text_muted, text_primary},
     },
@@ -156,52 +156,6 @@ pub(super) fn render_icon_glyph(
     let (inner_opt, _) = split_labeled_icon(Some(raw_icon));
     let raw_icon = inner_opt.unwrap_or(raw_icon);
 
-    if let Some(svg_raw) = valid_inline_svg(Some(raw_icon)) {
-        return svg_icon(svg_raw.to_owned(), size, tone).into_element();
-    }
-    if let Some(app_path) = crate::backend::app_icon::parse_app_icon_path(Some(raw_icon)) {
-        if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
-            return image(ImageSrc::from(SharedString::from(uri)))
-                .w(px(size))
-                .h(px(size))
-                .object_fit(ResizeMode::Contain)
-                .rounded(px(3.0))
-                .flex_shrink_0()
-                .into_element();
-        }
-        crate::backend::app_icon::prefetch_app_icon(&app_path);
-        return dynamic(move || {
-            let _ = crate::backend::app_icon::app_icon_cache_revision();
-            if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
-                image(ImageSrc::from(SharedString::from(uri)))
-                    .w(px(size))
-                    .h(px(size))
-                    .object_fit(ResizeMode::Contain)
-                    .rounded(px(3.0))
-                    .flex_shrink_0()
-                    .into_element()
-            } else {
-                icon(IconName::AppWindow, size, 2.0, tone).into_element()
-            }
-        })
-        .into_element();
-    }
-    if let Some((prefix, name)) = crate::backend::iconify::parse_iconify_id(Some(raw_icon)) {
-        if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
-            return svg_icon(svg_raw, size, tone).into_element();
-        }
-        crate::backend::iconify::prefetch_iconify_icon(&prefix, &name);
-        let fallback = resolve_icon_name(Some(raw_icon)).unwrap_or(fallback_icon);
-        return dynamic(move || {
-            let _ = crate::backend::iconify::icon_cache_revision();
-            if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
-                svg_icon(svg_raw, size, tone).into_element()
-            } else {
-                icon(fallback, size, 2.0, tone).into_element()
-            }
-        })
-        .into_element();
-    }
     if let Some(cap) = custom_text_caption(Some(raw_icon)) {
         let txt = SharedString::from(cap);
         return text(txt)
@@ -210,9 +164,6 @@ pub(super) fn render_icon_glyph(
             .text_color(tone)
             .number_of_lines(1)
             .into_element();
-    }
-    if let Some(icon_name) = resolve_icon_name(Some(raw_icon)) {
-        return icon(icon_name, size, 2.0, tone).into_element();
     }
     let lower = raw_icon.trim().to_ascii_lowercase();
     if lower == "upper" || lower == "lower" {
@@ -229,7 +180,7 @@ pub(super) fn render_icon_glyph(
             .text_color(tone)
             .into_element();
     }
-    icon(fallback_icon, size, 2.0, tone).into_element()
+    render_resolved_icon(Some(raw_icon), size, 2.0, fallback_icon, false, tone)
 }
 
 pub fn extension_glyph(ext: &ExtensionItem, active: bool, size: f32) -> AnyElement {

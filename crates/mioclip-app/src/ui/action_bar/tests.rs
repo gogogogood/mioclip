@@ -144,7 +144,6 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
     let mk_offer = |title: &str, submenu: Vec<MenuEntry>| ActionOffer {
         title: title.into(),
         icon: Some("folder".into()),
-        show_title: false,
         separator: false,
         deferred_wait: false,
         has_submenu: !submenu.is_empty(),
@@ -165,7 +164,6 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
                         id: 2,
                         title: "Format".into(),
                         icon: Some("code".into()),
-                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         primary_action: false,
@@ -173,7 +171,6 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
                             id: 3,
                             title: "Bold".into(),
                             icon: None,
-                            show_title: false,
                             separator: false,
                             deferred_wait: false,
                             primary_action: false,
@@ -184,7 +181,6 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
                         id: 4,
                         title: "Clean".into(),
                         icon: None,
-                        show_title: false,
                         separator: true,
                         deferred_wait: false,
                         primary_action: false,
@@ -255,7 +251,6 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
         action_width(&ActionOffer {
             title: "B".into(),
             icon: Some("text:B".into()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             has_submenu: false,
@@ -269,7 +264,6 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
             id: 9,
             title: ">".into(),
             icon: Some("text:>".into()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             primary_action: false,
@@ -324,7 +318,6 @@ fn mk_offer(title: &str, icon: &str, separator: bool) -> ActionOffer {
     ActionOffer {
         title: title.into(),
         icon: Some(icon.into()),
-        show_title: false,
         separator,
         deferred_wait: false,
         has_submenu: false,
@@ -358,7 +351,6 @@ fn overflow_collapse_count_width_and_action_lookup() {
         id: 99,
         title: "Child".into(),
         icon: Some("code".into()),
-        show_title: false,
         separator: false,
         deferred_wait: false,
         primary_action: false,
@@ -404,7 +396,6 @@ fn main_pill_clamps_horizontally_within_work_area() {
     let mk_offer = |title: &str, icon: &str| ActionOffer {
         title: title.into(),
         icon: Some(icon.into()),
-        show_title: false,
         separator: false,
         deferred_wait: false,
         has_submenu: false,
@@ -475,7 +466,6 @@ fn labeled_icon_helpers_and_widths_cover_all_modes() {
         &ActionOffer {
             title: "Docs".into(),
             icon: Some("folder".into()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             has_submenu: false,
@@ -490,20 +480,6 @@ fn labeled_icon_helpers_and_widths_cover_all_modes() {
         &ActionOffer {
             title: "Docs".into(),
             icon: Some("labeled:folder".into()),
-            show_title: false,
-            separator: false,
-            deferred_wait: false,
-            has_submenu: false,
-            primary_action: false,
-            submenu: Vec::new(),
-        },
-        m,
-    );
-    let show_title_flag = action_width_for(
-        &ActionOffer {
-            title: "Docs".into(),
-            icon: Some("folder".into()),
-            show_title: true,
             separator: false,
             deferred_wait: false,
             has_submenu: false,
@@ -513,14 +489,12 @@ fn labeled_icon_helpers_and_widths_cover_all_modes() {
         m,
     );
     assert!(labeled_prefix > m.icon_btn_w);
-    assert_eq!(labeled_prefix, show_title_flag);
 
     let app_icon_only = menu_entry_width_for(
         &MenuEntry {
             id: 1,
             title: "Explorer".into(),
             icon: Some(r"appicon:C:\Windows\explorer.exe".into()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             primary_action: false,
@@ -534,8 +508,7 @@ fn labeled_icon_helpers_and_widths_cover_all_modes() {
         &MenuEntry {
             id: 2,
             title: "Explorer".into(),
-            icon: Some(r"appicon:C:\Windows\explorer.exe".into()),
-            show_title: true,
+            icon: Some(r"labeled:appicon:C:\Windows\explorer.exe".into()),
             separator: false,
             deferred_wait: false,
             primary_action: false,
@@ -550,7 +523,6 @@ fn labeled_icon_helpers_and_widths_cover_all_modes() {
         &ActionOffer {
             title: "Docs".into(),
             icon: Some("text".into()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             has_submenu: false,

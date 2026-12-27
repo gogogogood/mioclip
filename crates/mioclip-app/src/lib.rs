@@ -176,7 +176,6 @@ pub fn ToolbarFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> impl IntoEleme
         ActionOffer {
             title: "复制".to_owned(),
             icon: Some("copy".to_owned()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             has_submenu: false,
@@ -186,7 +185,6 @@ pub fn ToolbarFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> impl IntoEleme
         ActionOffer {
             title: "搜索".to_owned(),
             icon: Some("search".to_owned()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             has_submenu: false,
@@ -238,7 +236,6 @@ pub fn SelectionBarOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> im
         labels: vec![ActionOffer {
             title: "复制".to_owned(),
             icon: Some("copy".to_owned()),
-            show_title: false,
             separator: false,
             deferred_wait: false,
             has_submenu: false,
@@ -302,7 +299,6 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
             ActionOffer {
                 title: "Quick Search".to_owned(),
                 icon: Some("search".to_owned()),
-                show_title: false,
                 separator: false,
                 deferred_wait: false,
                 has_submenu: true,
@@ -312,7 +308,6 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                         id: 10,
                         title: "Bing".to_owned(),
                         icon: None,
-                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         primary_action: false,
@@ -322,7 +317,6 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                         id: 11,
                         title: "GitHub".to_owned(),
                         icon: None,
-                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         primary_action: false,
@@ -333,7 +327,6 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
             ActionOffer {
                 title: "Cases".to_owned(),
                 icon: Some("text:Aa".to_owned()),
-                show_title: false,
                 separator: true,
                 deferred_wait: false,
                 has_submenu: true,
@@ -343,7 +336,6 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                         id: 20,
                         title: "Upper".to_owned(),
                         icon: None,
-                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         primary_action: false,
@@ -353,7 +345,6 @@ pub fn PopClipParityOverlayFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> i
                         id: 21,
                         title: "Lower".to_owned(),
                         icon: None,
-                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         primary_action: false,

@@ -192,7 +192,7 @@ pub fn action_button(
     let resolved_icon = icon_for(&action);
     let inner_owned = inner_icon.map(str::to_owned);
     let cap = action_caption(&action);
-    let show_title = (action.show_title || labeled_prefix) && !cap.trim().is_empty();
+    let show_title = labeled_prefix && !cap.trim().is_empty();
     let title: SharedString = t_owned(&action.title);
     let check_size = (metrics.icon_size - 0.5).max(14.0);
 
@@ -649,7 +649,6 @@ pub fn action_toolbar_preview(
                     confirm_label_for(Some(&ActionOffer {
                         title: label_title,
                         icon: None,
-                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         has_submenu: false,

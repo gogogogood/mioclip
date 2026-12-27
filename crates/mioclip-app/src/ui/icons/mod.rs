@@ -911,6 +911,72 @@ pub fn icon_svg_markup(name: IconName, stroke_width: f32) -> String {
     out
 }
 
+/// Renders a validated inline SVG, optional native `appicon:<path>`, cached/prefetched
+/// `iconify:prefix:name`, or built-in `IconName` (stripping any leading `"labeled:"` prefix).
+pub fn render_resolved_icon(
+    raw: Option<&str>,
+    size: f32,
+    stroke_width: f32,
+    fallback: IconName,
+    allow_app_icon: bool,
+    col: impl IntoReactive<AdaptiveColor>,
+) -> AnyElement {
+    let (inner_opt, _) = crate::ui::action_bar::split_labeled_icon(raw);
+    let col = col.into_reactive();
+    if let Some(markup) = valid_inline_svg(inner_opt) {
+        return svg_icon(markup, size, move || col.get()).into_element();
+    }
+    if allow_app_icon
+        && let Some(app_path) = crate::backend::app_icon::parse_app_icon_path(inner_opt)
+    {
+        if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
+            return image(ImageSrc::from(SharedString::from(uri)))
+                .w(px(size))
+                .h(px(size))
+                .object_fit(ResizeMode::Contain)
+                .rounded(px(3.0))
+                .flex_shrink_0()
+                .into_element();
+        }
+        crate::backend::app_icon::prefetch_app_icon(&app_path);
+        return dynamic(move || {
+            let _ = crate::backend::app_icon::app_icon_cache_revision();
+            if let Some(uri) = crate::backend::app_icon::get_cached_app_icon(&app_path) {
+                image(ImageSrc::from(SharedString::from(uri)))
+                    .w(px(size))
+                    .h(px(size))
+                    .object_fit(ResizeMode::Contain)
+                    .rounded(px(3.0))
+                    .flex_shrink_0()
+                    .into_element()
+            } else {
+                let value = col.clone();
+                icon(IconName::AppWindow, size, stroke_width, move || value.get()).into_element()
+            }
+        })
+        .into_element();
+    }
+    if let Some((prefix, name)) = crate::backend::iconify::parse_iconify_id(inner_opt) {
+        if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
+            return svg_icon(svg_raw, size, move || col.get()).into_element();
+        }
+        crate::backend::iconify::prefetch_iconify_icon(&prefix, &name);
+        let fallback_ic = resolve_icon_name(inner_opt).unwrap_or(fallback);
+        return dynamic(move || {
+            let _ = crate::backend::iconify::icon_cache_revision();
+            let value = col.clone();
+            if let Some(svg_raw) = crate::backend::iconify::get_cached_svg(&prefix, &name) {
+                svg_icon(svg_raw, size, move || value.get()).into_element()
+            } else {
+                icon(fallback_ic, size, stroke_width, move || value.get()).into_element()
+            }
+        })
+        .into_element();
+    }
+    let name = resolve_icon_name(inner_opt).unwrap_or(fallback);
+    icon(name, size, stroke_width, move || col.get()).into_element()
+}
+
 pub fn icon(
     name: IconName,
     size: f32,

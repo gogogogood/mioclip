@@ -275,10 +275,10 @@ fn estimate_text_width(cap: &str, m: BarMetrics) -> f32 {
         .sum()
 }
 
-fn item_width_for(icon: Option<&str>, show_title: bool, caption: &str, m: BarMetrics) -> f32 {
+fn item_width_for(icon: Option<&str>, caption: &str, m: BarMetrics) -> f32 {
     let (_, labeled_prefix) = split_labeled_icon(icon);
     let has_icon = entry_has_visual_icon(icon);
-    let wants_title = (show_title || labeled_prefix) && !caption.trim().is_empty();
+    let wants_title = labeled_prefix && !caption.trim().is_empty();
     if has_icon && !wants_title {
         m.icon_btn_w
     } else if has_icon && wants_title {
@@ -308,7 +308,7 @@ pub(super) fn action_caption(action: &ActionOffer) -> String {
 
 pub fn action_width_for(action: &ActionOffer, m: BarMetrics) -> f32 {
     let cap = action_caption(action);
-    item_width_for(action.icon.as_deref(), action.show_title, &cap, m)
+    item_width_for(action.icon.as_deref(), &cap, m)
 }
 
 pub fn action_width(action: &ActionOffer) -> f32 {
@@ -359,7 +359,7 @@ pub(super) fn menu_entry_caption(entry: &MenuEntry) -> String {
 
 pub fn menu_entry_width_for(entry: &MenuEntry, m: BarMetrics) -> f32 {
     let cap = menu_entry_caption(entry);
-    item_width_for(entry.icon.as_deref(), entry.show_title, &cap, m)
+    item_width_for(entry.icon.as_deref(), &cap, m)
 }
 
 pub fn menu_entry_width(entry: &MenuEntry) -> f32 {
@@ -697,7 +697,6 @@ fn chunk_overflow_entries(
         id: u32::MAX,
         title: more_label.to_owned(),
         icon: Some("more-horizontal".to_owned()),
-        show_title: false,
         separator: false,
         deferred_wait: false,
         primary_action: false,
@@ -741,7 +740,6 @@ pub fn collapse_overflow_actions_with_label(
             id: (keep + rel_idx) as u32,
             title: offer.title.clone(),
             icon: offer.icon.clone(),
-            show_title: offer.show_title,
             separator: rel_idx > 0 && offer.separator,
             deferred_wait: offer.deferred_wait,
             primary_action: offer.primary_action,
@@ -758,7 +756,6 @@ pub fn collapse_overflow_actions_with_label(
     out.push(ActionOffer {
         title: more_label.to_owned(),
         icon: Some("more-horizontal".to_owned()),
-        show_title: false,
         separator: false,
         deferred_wait: false,
         has_submenu: true,

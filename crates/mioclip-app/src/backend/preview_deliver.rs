@@ -122,7 +122,6 @@ pub(super) fn preview_compiled_submenu(
             id,
             title: child.title.clone(),
             icon: child.icon.clone(),
-            show_title: false,
             separator: pending_sep,
             deferred_wait: false,
             primary_action: !is_pure_sub && !nested.is_empty(),
@@ -190,7 +189,6 @@ pub(super) fn preview_resolve_offers(
                             id,
                             title: child.action.title.clone(),
                             icon: child.custom_icon.clone().or(child.action.icon.clone()),
-                            show_title: false,
                             separator: sep,
                             deferred_wait: false,
                             primary_action: !is_pure_sub && !grand.is_empty(),
@@ -237,7 +235,6 @@ pub(super) fn preview_offer_submenu(
                         .custom_icon
                         .clone()
                         .or(resolved_child.action.icon.clone()),
-                    show_title: false,
                     separator: pending_sep,
                     deferred_wait: false,
                     primary_action: !is_pure_sub && !nested.is_empty(),
@@ -270,7 +267,6 @@ pub(super) fn offer_action(
     ActionOffer {
         title: offer.action.title.clone(),
         icon: offer.custom_icon.clone().or(offer.action.icon.clone()),
-        show_title: false,
         separator,
         deferred_wait,
         has_submenu: !submenu.is_empty(),

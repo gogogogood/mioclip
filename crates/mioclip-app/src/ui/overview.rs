@@ -452,7 +452,6 @@ fn preview_actions_from(snap: &AppSnapshot) -> Vec<ActionOffer> {
         out.push(ActionOffer {
             title: t_owned(&entry.name).to_string(),
             icon,
-            show_title: false,
             separator,
             deferred_wait: false,
             has_submenu: entry.folder,
@@ -509,7 +508,6 @@ fn tools_preview_actions_from(
                             id: 0,
                             title: String::new(),
                             icon: None,
-                            show_title: false,
                             separator: true,
                             deferred_wait: false,
                             primary_action: false,
@@ -524,7 +522,6 @@ fn tools_preview_actions_from(
                             .icon
                             .clone()
                             .or_else(|| Some("labeled:folder".to_owned())),
-                        show_title: false,
                         separator: false,
                         deferred_wait: false,
                         primary_action: false,
@@ -540,7 +537,6 @@ fn tools_preview_actions_from(
                         id: 0,
                         title: String::new(),
                         icon: None,
-                        show_title: false,
                         separator: true,
                         deferred_wait: false,
                         primary_action: false,
@@ -554,7 +550,6 @@ fn tools_preview_actions_from(
                     id,
                     title: localize(&item.title),
                     icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
-                    show_title: false,
                     separator: false,
                     deferred_wait: false,
                     primary_action: false,
@@ -594,7 +589,6 @@ fn tools_preview_actions_from(
                     out.push(ActionOffer {
                         title: String::new(),
                         icon: None,
-                        show_title: false,
                         separator: true,
                         deferred_wait: false,
                         has_submenu: false,
@@ -609,7 +603,6 @@ fn tools_preview_actions_from(
                         .icon
                         .clone()
                         .or_else(|| Some("labeled:folder".to_owned())),
-                    show_title: false,
                     separator: false,
                     deferred_wait: false,
                     has_submenu: true,
@@ -625,7 +618,6 @@ fn tools_preview_actions_from(
                 out.push(ActionOffer {
                     title: String::new(),
                     icon: None,
-                    show_title: false,
                     separator: true,
                     deferred_wait: false,
                     has_submenu: false,
@@ -637,7 +629,6 @@ fn tools_preview_actions_from(
             out.push(ActionOffer {
                 title: localize(&item.title),
                 icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
-                show_title: false,
                 separator: false,
                 deferred_wait: false,
                 has_submenu: false,
@@ -667,7 +658,6 @@ fn tools_preview_actions_from(
             out.push(ActionOffer {
                 title: localize(if single_cmd { &entry.name } else { &cmd.title }),
                 icon,
-                show_title: false,
                 separator: false,
                 deferred_wait: false,
                 has_submenu: false,

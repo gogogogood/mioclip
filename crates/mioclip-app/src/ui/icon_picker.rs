@@ -4,13 +4,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use nsh_base::{button, theme};
-use nsh_core::{
-    element::{ImageSrc, input},
-    prelude::*,
-};
+use nsh_core::{element::input, prelude::*};
 
 use crate::{
-    backend::app_icon::{app_icon_cache_revision, get_cached_app_icon, parse_app_icon_path},
     backend::iconify::{
         ICONIFY_COLLECTIONS, OnlineIconItem, format_iconify_value, get_cached_svg,
         icon_cache_revision, parse_iconify_id, prefetch_iconify_icon, resolve_cached_svg,
@@ -428,7 +424,6 @@ pub fn icon_picker_dialog(
                                             let _ = state.svg_draft.get();
                                             let _ = state.show_label.get();
                                             let _ = icon_cache_revision();
-                                            let _ = app_icon_cache_revision();
                                             let _ = crate::i18n::language();
                                             untracked(|| {
                                                 let val = state
@@ -461,19 +456,6 @@ pub fn icon_picker_dialog(
                                                             )
                                                             .into_element(),
                                                         )
-                                                    } else if let Some(app_path) =
-                                                        parse_app_icon_path(Some(val_inner))
-                                                    {
-                                                        get_cached_app_icon(&app_path).map(|uri| {
-                                                            image(ImageSrc::from(
-                                                                SharedString::from(uri),
-                                                            ))
-                                                            .w(px(15.0))
-                                                            .h(px(15.0))
-                                                            .object_fit(ResizeMode::Contain)
-                                                            .rounded(px(3.0))
-                                                            .into_element()
-                                                        })
                                                     } else {
                                                         let val_lower =
                                                             val_inner.trim().to_ascii_lowercase();

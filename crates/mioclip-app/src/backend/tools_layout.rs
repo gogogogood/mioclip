@@ -409,7 +409,6 @@ struct ToolsMenuEntry {
     id: u32,
     title: String,
     icon: Option<String>,
-    show_title: bool,
     separator: bool,
     deferred_wait: bool,
     primary_action: bool,
@@ -421,12 +420,35 @@ struct ToolsMenuEntry {
 struct ToolsBarLabel {
     title: String,
     icon: Option<String>,
-    show_title: bool,
     separator: bool,
     deferred_wait: bool,
     has_submenu: bool,
     primary_action: bool,
     submenu: Vec<ToolsMenuEntry>,
+}
+
+/// Normalizes a JS `DynamicCommandItem` `(icon, show_title)` pair into the single
+/// internal `"labeled:"` icon representation while keeping pure-text specs intact.
+fn normalize_dynamic_icon(icon: Option<&str>, fallback: &str, show_title: bool) -> Option<String> {
+    let raw = icon
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback);
+    let (inner_opt, already_labeled) = crate::ui::action_bar::split_labeled_icon(Some(raw));
+    let inner = inner_opt?;
+    let is_text = inner.eq_ignore_ascii_case("text")
+        || inner.eq_ignore_ascii_case("none")
+        || inner
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("text:"));
+    if is_text {
+        Some(inner.to_owned())
+    } else {
+        Some(crate::ui::action_bar::format_labeled_icon(
+            inner,
+            show_title || already_labeled,
+        ))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -466,11 +488,11 @@ fn append_dynamic_command_entries(
             out.push(ToolsMenuEntry {
                 id: 0,
                 title: item.title.clone(),
-                icon: item
-                    .icon
-                    .clone()
-                    .or_else(|| Some("labeled:folder".to_owned())),
-                show_title: item.show_title,
+                icon: normalize_dynamic_icon(
+                    item.icon.as_deref(),
+                    "labeled:folder",
+                    item.show_title,
+                ),
                 separator: sep,
                 deferred_wait: false,
                 primary_action: false,
@@ -493,8 +515,7 @@ fn append_dynamic_command_entries(
         out.push(ToolsMenuEntry {
             id,
             title: item.title.clone(),
-            icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
-            show_title: item.show_title,
+            icon: normalize_dynamic_icon(item.icon.as_deref(), "zap", item.show_title),
             separator: sep,
             deferred_wait: false,
             primary_action: false,
@@ -557,7 +578,6 @@ fn build_submenu_entries(
                     .icon
                     .clone()
                     .or_else(|| Some("labeled:folder".to_owned())),
-                show_title: false,
                 separator: sep,
                 deferred_wait: false,
                 primary_action: false,
@@ -592,7 +612,6 @@ fn build_submenu_entries(
                         id: 0,
                         title: item.title.clone(),
                         icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
-                        show_title: false,
                         separator: sep,
                         deferred_wait: false,
                         primary_action: false,
@@ -613,7 +632,6 @@ fn build_submenu_entries(
             id,
             title: item.title.clone(),
             icon: item.icon.clone().or_else(|| Some("zap".to_owned())),
-            show_title: false,
             separator: sep,
             deferred_wait: false,
             primary_action: false,
@@ -816,7 +834,6 @@ pub fn build_tools_bar_payload(
                 let lbl = ToolsBarLabel {
                     title,
                     icon: icon.or_else(|| Some("zap".to_owned())),
-                    show_title: false,
                     separator: sep_before,
                     deferred_wait: false,
                     has_submenu,
@@ -833,7 +850,6 @@ pub fn build_tools_bar_payload(
                 let lbl = ToolsBarLabel {
                     title,
                     icon: icon.or_else(|| Some("labeled:folder".to_owned())),
-                    show_title: false,
                     separator: sep_before,
                     deferred_wait: false,
                     has_submenu: true,
@@ -1551,6 +1567,34 @@ module.exports = {
         assert_eq!(btns_f.len(), 3);
         assert_eq!(roots_f, vec![0, 0, 0]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_dynamic_icon_collapses_show_title_into_labeled_prefix() {
+        assert_eq!(
+            normalize_dynamic_icon(Some("folder"), "zap", true).as_deref(),
+            Some("labeled:folder")
+        );
+        assert_eq!(
+            normalize_dynamic_icon(Some("labeled:folder"), "zap", true).as_deref(),
+            Some("labeled:folder")
+        );
+        assert_eq!(
+            normalize_dynamic_icon(Some("appicon:/Applications/Code.app"), "zap", false).as_deref(),
+            Some("appicon:/Applications/Code.app")
+        );
+        assert_eq!(
+            normalize_dynamic_icon(Some("text"), "zap", true).as_deref(),
+            Some("text")
+        );
+        assert_eq!(
+            normalize_dynamic_icon(Some("text:AI"), "zap", true).as_deref(),
+            Some("text:AI")
+        );
+        assert_eq!(
+            normalize_dynamic_icon(None, "labeled:folder", false).as_deref(),
+            Some("labeled:folder")
+        );
     }
 
     #[test]
