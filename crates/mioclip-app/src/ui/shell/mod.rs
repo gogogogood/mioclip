@@ -907,6 +907,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                     });
                     close_q();
                     b_q.dismiss();
+                    crate::backend::stats::flush_pending();
                     quit();
                 }),
             ]);

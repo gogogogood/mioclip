@@ -54,6 +54,10 @@ static TEST_FIXTURES: LazyLock<Mutex<HashMap<u64, BoxedFixtureFactory>>> =
 static NEXT_TEST_FIXTURE_ID: AtomicU64 = AtomicU64::new(1);
 static APP_INIT: Once = Once::new();
 
+pub fn flush_on_exit() {
+    backend::stats::flush_pending();
+}
+
 pub fn ensure_app_initialized() {
     APP_INIT.call_once(|| {
         backend::init_tracing();

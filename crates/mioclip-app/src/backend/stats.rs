@@ -1,9 +1,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(test))]
+use std::path::PathBuf;
+#[cfg(not(test))]
 use std::sync::{Condvar, Mutex, OnceLock};
+#[cfg(not(test))]
 use std::time::Duration;
 
+#[cfg(not(test))]
 use mioclip_runtime::settings;
 use serde_json::{Map, Value, json};
 
@@ -190,13 +195,16 @@ pub struct UsageStats {
     pub extra: Map<String, Value>,
 }
 
+#[cfg(not(test))]
 struct BgWriter {
     pending: Mutex<Option<(PathBuf, Vec<u8>)>>,
     signal: Condvar,
 }
 
+#[cfg(not(test))]
 static WRITER: OnceLock<BgWriter> = OnceLock::new();
 
+#[cfg(not(test))]
 fn writer() -> &'static BgWriter {
     WRITER.get_or_init(|| {
         let _ = std::thread::Builder::new()
@@ -225,6 +233,18 @@ fn writer() -> &'static BgWriter {
     })
 }
 
+/// Synchronously writes any debounced stats snapshot waiting in the background writer.
+pub fn flush_pending() {
+    #[cfg(not(test))]
+    if let Some(w) = WRITER.get()
+        && let Ok(mut guard) = w.pending.lock()
+        && let Some((path, bytes)) = guard.take()
+    {
+        drop(guard);
+        let _ = write_atomic(&path, &bytes);
+    }
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -235,6 +255,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl UsageStats {
+    #[cfg(not(test))]
     fn stats_path() -> Option<PathBuf> {
         settings::local_dir().map(|d| d.join("stats.json"))
     }
@@ -243,6 +264,14 @@ impl UsageStats {
         Self::load_with_now(LocalNow::now())
     }
 
+    #[cfg(test)]
+    fn load_with_now(now: LocalNow) -> Self {
+        let mut s = Self::default();
+        s.ensure_current(now);
+        s
+    }
+
+    #[cfg(not(test))]
     fn load_with_now(now: LocalNow) -> Self {
         let Some(path) = Self::stats_path() else {
             let mut s = Self::default();
@@ -332,6 +361,10 @@ impl UsageStats {
         write_atomic(path, &self.to_bytes())
     }
 
+    #[cfg(test)]
+    fn enqueue_save(&self) {}
+
+    #[cfg(not(test))]
     fn enqueue_save(&self) {
         let Some(path) = Self::stats_path() else {
             return;

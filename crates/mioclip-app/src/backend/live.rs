@@ -2321,6 +2321,8 @@ impl LiveBackend {
             let number_options = catalog::resolve_number_options(ext);
             let secret_options = catalog::resolve_secret_options(ext);
             let base_dir = (!entry.path.as_os_str().is_empty()).then(|| entry.path.clone());
+            m.stats
+                .record_extension(ext_id, crate::backend::stats::LocalNow::now());
             m.next_bubble_id = m.next_bubble_id.wrapping_add(1).max(1);
             let bid = m.next_bubble_id;
             let ctx = action_runner::UiExecContext {
@@ -2670,6 +2672,16 @@ pub(super) fn trigger_tools_bar_with_source(
         m.last_source = target_hwnd;
     }
     m.is_tools_bar = true;
+    let trigger = match source {
+        mioclip_core::manifest::ToolsBarTriggerSource::Hotkey => {
+            crate::backend::stats::PopupTrigger::Hotkey
+        }
+        mioclip_core::manifest::ToolsBarTriggerSource::Extra => {
+            crate::backend::stats::PopupTrigger::Hold
+        }
+    };
+    m.stats
+        .record_popup(trigger, crate::backend::stats::LocalNow::now());
     m.last_anchor = Some((x, y, place, target_hwnd, work_area));
     crate::backend::model::clear_and_cancel(&mut m.active_cancel);
     m.event = serde_json::json!({

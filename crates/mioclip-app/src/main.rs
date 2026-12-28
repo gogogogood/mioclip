@@ -15,7 +15,7 @@ fn main() -> impl std::process::Termination {
         .url_schemes(["mioclip", "file"])
         .capabilities(mioclip_app::app_capabilities());
 
-    run_app(
+    let res = run_app(
         AppSource::Rust(root),
         AppOptions {
             title: "MioClip".to_owned(),
@@ -28,7 +28,9 @@ fn main() -> impl std::process::Termination {
             notifications: true,
             ..Default::default()
         },
-    )
+    );
+    mioclip_app::flush_on_exit();
+    res
 }
 
 #[cfg(target_os = "macos")]
@@ -65,7 +67,7 @@ fn main() -> impl std::process::Termination {
         .url_schemes(["mioclip", "file"])
         .capabilities(mioclip_app::app_capabilities());
 
-    run_app(
+    let res = run_app(
         AppSource::Rust(root),
         AppOptions {
             title: "MioClip".to_owned(),
@@ -79,7 +81,9 @@ fn main() -> impl std::process::Termination {
             notifications: true,
             ..Default::default()
         },
-    )
+    );
+    mioclip_app::flush_on_exit();
+    res
 }
 
 #[cfg(target_os = "linux")]
@@ -95,7 +99,7 @@ fn main() -> impl std::process::Termination {
         .url_schemes(["mioclip", "file"])
         .capabilities(mioclip_app::app_capabilities());
 
-    run_app(
+    let res = run_app(
         AppSource::Rust(root),
         AppOptions {
             title: "MioClip".to_owned(),
@@ -109,7 +113,9 @@ fn main() -> impl std::process::Termination {
             schemes: vec!["mioclip".to_owned()],
             ..Default::default()
         },
-    )
+    );
+    mioclip_app::flush_on_exit();
+    res
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

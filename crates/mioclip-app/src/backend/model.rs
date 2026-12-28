@@ -1465,7 +1465,6 @@ impl Model {
                 let cmd_id = command_id.clone();
                 let item_id = item_id.clone();
                 let target_hwnd = anchor.map_or(self.source, |a| a.3);
-                self.stats.record_extension(&ext_id, stats::LocalNow::now());
                 self.buttons.clear();
                 self.button_roots.clear();
                 self.current_labels.clear();
