@@ -2,7 +2,7 @@
 
 | 元信息 | 内容 |
 | :--- | :--- |
-| **状态** | Frozen — Ready for M0（核心协议与范围已冻结，不再扩增新原语，待进入 M0 验证） |
+| **状态** | **Implemented in v0.6.0** — 权威最新 API 文档请参见 [RESULT_CARDS.md](./RESULT_CARDS.md)（本文保留为历史架构 RFC；v0.6.0 在冻结基线上新增了第 19 原语 `menu`、`UiDoc.help`、`row` press/hoverBg、`col.reorderable`、`closeUI`/`notifyUI`/`triggerActions`、`settings ui`、`commands`/`populateCommand` 与 `appicon:`/`labeled:` 等特性） |
 | **目标版本** | MioClip `0.6.x+` |
 | **基线提交** | `feat/result-cards` @ `cb3d232` |
 | **兼容性契约** | 对 V1 JSON 结构、默认值、回调参数、事件顺序与单节点 `patchUI` 容错语义保持向后兼容（详见 §1.3） |

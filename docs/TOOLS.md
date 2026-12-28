@@ -1,78 +1,49 @@
-# MioClip 工具与工程维护指南 (TOOLS.md)
+# MioClip 工程工具与维护指南 (TOOLS.md)
 
-本文档是 **MioClip** 的工具维护分类专用手册，汇总了项目日常开发、诊断调试、数据更新、图标维护、性能分析及打包发布的全部工具集与使用说明。
+本文档汇总 MioClip 当前（**v0.6.0 · NSH `0.11.1`**）日常开发、诊断调试、数据同步、图标维护及跨平台打包发布的全部工程工具与命令。
+
+> 注：用户侧的「快捷工具条（Tools Bar）」开发与扩展命令说明请参见 [RESULT_CARDS.md](RESULT_CARDS.md)。
 
 ---
 
-## 1. 构建与发布工具 (Build & Release Scripts)
+## 1. 构建、测试与打包脚本 (`scripts/`)
 
-项目所有构建脚本均位于 [`scripts/`](../scripts) 目录下，提供了 PowerShell 原生脚本与 Windows 双击快捷批处理（`.bat`）：
-
-| 脚本文件 | 适用场景 | 核心功能与说明 |
+| 脚本 / 命令 | 适用平台 | 用途说明 |
 | :--- | :--- | :--- |
-| [`scripts/dev.bat`](../scripts/dev.bat) / [`dev.ps1`](../scripts/dev.ps1) | 日常调试 | 以 Debug 模式运行并保留控制台，实时输出 `tracing` 日志 |
-| [`scripts/release.bat`](../scripts/release.bat) / [`release.ps1`](../scripts/release.ps1) | 发布构建 | 运行 test + clippy 校验，构建 Release 单文件并输出体积报告至 `dist/` |
-| [`scripts/release-run.bat`](../scripts/release-run.bat) | 本地试用 | 自动构建 Release 版并直接运行验证真实手感 |
-| [`scripts/package-installer.bat`](../scripts/package-installer.bat) / [`package-installer.ps1`](../scripts/package-installer.ps1) | 安装包制作 | 打包标准 Windows 安装包（Inno Setup 自动化构建） |
-| [`scripts/package-portable.bat`](../scripts/package-portable.bat) / [`package-portable.ps1`](../scripts/package-portable.ps1) | 便携版制作 | 打包绿色便携版 Zip，自带 `mioclip.portable` 引导标记与独立 `data/` 目录 |
+| `nsh run` | Windows / macOS | 启动开发模式（读取当前系统真实配置目录） |
+| `nsh check` / `nsh test` | Windows / macOS | 纯 Rust NSH 应用检查与无头 UI 集成测试 |
+| `cargo test --workspace` | 全平台 | 运行全部 5 个 crate 的单元与集成测试 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 全平台 | 严格静态检查（零警告门禁） |
+| [`scripts/dev.ps1`](../scripts/dev.ps1) / [`dev.bat`](../scripts/dev.bat) | Windows | 运行调试构建或快速执行诊断探针（`-Example <name>`） |
+| [`scripts/build-exe.ps1`](../scripts/build-exe.ps1) | Windows | 快速构建本地调试版 `target/debug/MioClip.exe` |
+| [`scripts/package-windows.ps1`](../scripts/package-windows.ps1) | Windows | 打包 Windows Release Zip 与 Inno Setup 安装包（含 `mioclip://`、`.mioclipextz` / `.miocliprules` 关联） |
+| [`scripts/package-macos.sh`](../scripts/package-macos.sh) | macOS | 打包 macOS Apple Silicon (`arm64`) `.dmg` 镜像与协议/文件关联 |
+| [`scripts/extract-release-notes.ps1`](../scripts/extract-release-notes.ps1) | Windows | 从 `CHANGELOG.md` 提取指定版本发布说明 |
+| [`scripts/winget-initial-manifest.ps1`](../scripts/winget-initial-manifest.ps1) | Windows | 生成 WinGet 初始清单（`ManifestVersion 1.28.0`） |
 
 ---
 
-## 2. 诊断探针与测试工具 (Diagnostic Probes & Verifiers)
+## 2. 诊断探针与验证工具 (`examples/`)
 
-针对 Windows 选区、底层钩子、剪贴板争用与扩展兼容性，提供了专用独立探针工具：
-
-### 2.1 剪贴板诊断探针 (`clipprobe`)
-- **位置**：[`crates/mioclip-core/examples/clipprobe.rs`](../crates/mioclip-core/examples/clipprobe.rs)
-- **运行方式**：`scripts\dev.bat -Example clipprobe` 或 `cargo run -p mioclip-core --example clipprobe`
-- **用途**：诊断系统剪贴板被哪个进程（如 GameViewer、输入法、截图工具）占用，测量锁争用毫秒数，自检 OLE 读取链路。
-
-### 2.2 选区抓词流水线诊断 (`spike`)
-- **位置**：[`crates/mioclip-core/examples/spike.rs`](../crates/mioclip-core/examples/spike.rs)
-- **运行方式**：`scripts\dev.bat -Example spike` 或 `cargo run -p mioclip-core --example spike`
-- **用途**：在真实应用中手动划词，打印 UIA TextPattern、光标下元素探测、坐标与 OLE 剪贴板兜底的每层抓词结果与耗时。
-
-### 2.3 底层鼠标钩子自检 (`hooktest`)
-- **位置**：[`crates/mioclip-core/examples/hooktest.rs`](../crates/mioclip-core/examples/hooktest.rs)
-- **运行方式**：`scripts\dev.bat -Example hooktest` 或 `cargo run -p mioclip-core --example hooktest`
-- **用途**：自检全局 `WH_MOUSE_LL` 钩子链路、拖拽手势欧式距离判定、双击/三击状态机流转。
-
-### 2.4 PopClip 官方扩展语料库验证 (`corpus`)
-- **位置**：[`crates/mioclip-ext/examples/corpus.rs`](../crates/mioclip-ext/examples/corpus.rs)
-- **运行方式**：`scripts\dev.bat -Example corpus` 或 `cargo run -p mioclip-ext --example corpus`
-- **用途**：批量对 PopClip 官方 217 个扩展语料进行配置解析、正则编译、动作编译器及按键映射一致性验证。
+| 工具 | 源码位置 | 运行方式 | 核心用途 |
+| :--- | :--- | :--- | :--- |
+| **`clipprobe`** | [`crates/mioclip-core/examples/clipprobe.rs`](../crates/mioclip-core/examples/clipprobe.rs) | `scripts\dev.bat -Example clipprobe` | 诊断剪贴板占用程序、锁争用耗时与 OLE 读取链路 |
+| **`spike`** | [`crates/mioclip-core/examples/spike.rs`](../crates/mioclip-core/examples/spike.rs) | `scripts\dev.bat -Example spike` | 实测单次划词链路每一层（Win32/MSAA/UIA/OLE）结果与耗时 |
+| **`hooktest`** | [`crates/mioclip-core/examples/hooktest.rs`](../crates/mioclip-core/examples/hooktest.rs) | `scripts\dev.bat -Example hooktest` | 自检底层全局鼠标钩子延迟与拖拽/双击状态机 |
+| **`corpus`** | [`crates/mioclip-ext/examples/corpus.rs`](../crates/mioclip-ext/examples/corpus.rs) | `scripts\dev.bat -Example corpus` | 批量验证 PopClip/MioClip 扩展清单解析、正则编译与动作映射 |
 
 ---
 
-## 3. 性能分析与画像工具 (Profiling & Benchmark Tools)
+## 3. 性能基准测试 (`benches/`)
 
-针对 120 FPS 流畅度与极低内存常驻要求，提供了基准测试与画像探针：
-
-| 工具名称 | 源码位置 | 核心用途 |
-| :--- | :--- | :--- |
-| **GPUI 渲染性能画像** | [`crates/mioclip/examples/profile_gpui.rs`](../crates/mioclip/examples/profile_gpui.rs) | 统计 Action Bar 与设置面板在 120Hz 下的帧时间、重绘抖动与 GPU 渲染开销 |
-| **内存与 Working Set 画像** | [`crates/mioclip/examples/profile_memory.rs`](../crates/mioclip/examples/profile_memory.rs) | 监控常驻内存、GC/Trim 策略执行前后物理内存变化 |
-| **核心抓词基准测试** | [`crates/mioclip-core/benches/core_benchmarks.rs`](../crates/mioclip-core/benches/core_benchmarks.rs) | 使用 Criterion 压测 URL 规则双遍匹配、TLD 探测与字符串清洗性能 |
-| **实体匹配基准测试** | [`crates/mioclip-ext/benches/detect_benchmarks.rs`](../crates/mioclip-ext/benches/detect_benchmarks.rs) | 压测复杂 Markdown 文本中 URL、邮箱及路径正则匹配吞吐量 |
+| 基准 | 源码位置 | 运行方式 | 用途 |
+| :--- | :--- | :--- | :--- |
+| 核心规则与 TLD 压测 | [`crates/mioclip-core/benches/core_benchmarks.rs`](../crates/mioclip-core/benches/core_benchmarks.rs) | `cargo bench -p mioclip-core` | 压测 URL 规则双遍匹配、通配符与正则缓存吞吐量 |
+| 实体检测压测 | [`crates/mioclip-ext/benches/detect_benchmarks.rs`](../crates/mioclip-ext/benches/detect_benchmarks.rs) | `cargo bench -p mioclip-ext` | 压测复杂文本中 URL、邮箱与路径匹配性能 |
 
 ---
 
-## 4. 数据维护与同步工具 (Data Sync & Maintenance)
+## 4. 数据维护与图标维护
 
-### 4.1 IANA 顶级域名库自动同步 (`update_tld.py`)
-- **位置**：[`scripts/update_tld.py`](../scripts/update_tld.py)
-- **运行方式**：`python scripts/update_tld.py`
-- **功能**：自动从 IANA 官方源拉取最新 Root Zone TLD 列表，生成经过 ASCII 排序的超高速（~10ns）二分查找代码并更新至 [`crates/mioclip-core/src/tld.rs`](../crates/mioclip-core/src/tld.rs)。
-
----
-
-## 5. 图标库维护与设计规范 (Icons Maintenance)
-
-- **详见规范**：[`docs/ICONS.md`](ICONS.md)
-- **设计标准**：24×24 视口、2px stroke、`round/round` 端点、`fill="none"`（遵循 Lucide / Tabler 规范）。
-- **新增图标流程**：
-  1. 获取标准 24×24 SVG 路径；
-  2. 在 `crates/mioclip-ui/src/icon.rs` 的 `enum Icon` 中添加枚举项；
-  3. 在 `render()` 中添加 SVG 矢量路径分支；
-  4. 在 `from_name()` 中配置多语言语义别名；
-  5. 运行 `cargo test -p mioclip-ui` 进行编译和渲染测试。
+- **IANA 顶级域名同步**：运行 `python scripts/update_tld.py`，拉取最新 Root Zone TLD 列表并重新生成 [`crates/mioclip-core/src/tld.rs`](../crates/mioclip-core/src/tld.rs) 二分查找表。
+- **图标库维护**：详见 [`docs/ICONS.md`](ICONS.md)（维护位置已迁移至 `crates/mioclip-app/src/ui/icons/`）。

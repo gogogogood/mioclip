@@ -5,6 +5,28 @@ All notable changes to MioClip will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-28
+
+### Added
+- **Declarative UI Engine v2**: Pure-Rust `UiModel` / `UiSession` keyed reconciliation with **19 orthogonal primitives** (adding `progress` and `menu` with `UiMenuItem.shortcut` hints), `UiDoc.help` tooltip button, 3-state `hidden` (`false`/`true`/`"collapse"`/`"keepSpace"`), atomic `patchUI(ops[])` (16 `UiOp` variants), `setUIState`, `toast`, `ViewStack` (`pushUI`/`popUI(doc?)`/`closeUI`), `scroll` (`filterBy`, `keyboardNav`, `virtualized`, `autoScrollBottom`), `row` (`on.press`, `hoverBg`), `col.reorderable`, frameless resizable windows (`window.resizable`, `minWidth`/`minHeight`), and `positionMode` (`cursor`/`remember`/`perScreen`) + `lockPositionMode`.
+- **Independent Tools Bar & Extension Commands**: Manifest `commands` (`id`, `title`, `mode: panel|silent`, `icon`), nested folders/separators, dedicated **Tools Commands** UI tab, per-command icons & hotkeys, and dynamic submenus via sandboxed `populateCommand` (`onCommand` / `commands[id]`).
+- **Custom Settings UI & Stateful Event VMs**: Manifest `settings ui: true` backed by `settingsUI` / `onSettingsAction`; persistent background event VMs (`events` + `entitlements`, `onStart`/`onEvent`/`onStop`) and `mioclip.notifyUI(payload)` (`hostNotify`) to push live updates into open windows.
+- **Async QuickJS Event Loop, Dialogs & Storage**: `async/await` event loop for `fetch` (streaming `onChunk`), `download` (`20 MiB` cap), `downloadAll` (up to `32` tasks), `globalThis.sleep`, and native cross-platform `mioclip.dialog.{openFile, openFolder, saveFile}` (single-flight guard, 30-minute timeout pause). Added `mioclip.storage.sync`, OS-encrypted `mioclip.storage.secret`, `keys()`, `mioclip.context.cacheDir`, `mioclip.fs.remove` (`4 MiB` text cap, `200 MiB` directory quota), `mioclip.clipboard.writeImage`, and `mioclip.triggerActions`.
+- **Native App Icons & Labeled Bar Display**: Cross-platform `appicon:<path>` extraction (Windows `.lnk`/`.exe` without shortcut arrow, macOS `.app`, Linux `.desktop`) with LRU cache & reactive pump, plus `labeled:<icon>` prefix for side-by-side Icon + Title bar display.
+- **Game-Safe Middle-Hold Tools Trigger & Clipboard Shortcut**: Middle-button hold (`300ms`, 80ms wheel grace, Strict `6` / Normal `10` / Relaxed `16 DIP` sensitivity) with 4-layer Windows fullscreen suppression & macOS `AXFullScreen` suppression, per-app `tools_rules`, and standalone `clipboard_hotkey`.
+- **Interactive Onboarding & macOS Packaging**: First-run interactive onboarding wizard with macOS Accessibility setup, 3-step virtual sandbox exercises (selection, hold/double-click paste, and middle-hold/preview tools bar), replay entry in **General** and **About**, macOS Apple Silicon (`arm64`) DMG workflow, `.mioclipextz`/`.miocliprules` file associations on Windows & macOS, and local extension overwrite.
+
+### Changed
+- Upgraded to NSH `0.11.1` and `resvg` `0.51.0`; added `populate`/`populateCommand` LRU VM caches (24 entries), periodic event VM GC (every 16 events), macOS idle malloc reclaim & clipboard polling backoff, pooled HTTP agents, debounced `window_positions` disk writes, and streaming UI in-place fast-path.
+- Unified icon rendering across Action Bar, Tools Bar, Extensions Center, and UI Engine; collapsed internal `showTitle` into the `labeled:` prefix.
+- Default secondary shortcuts are now empty (`""`).
+
+### Fixed
+- Fixed `appicon:` hover flicker on Windows by keying dropdown panels by path prefix via `each` and memoizing per-path icon cache lookups.
+- Fixed macOS `.app` launching in `mioclip.spawn` (`open -a <app>`), UTF-8 slicing panic in `strip_exe_suffix`, and `window_positions` debounce flush edge cases.
+- Preserved `showTitle` in `populateCommand` item sanitization and prevented duplicate icon selection highlights in dynamic icon controls.
+- Fixed Tools Bar and auto-dismiss panels losing stability when opened over the main MioClip window.
+
 ## [0.5.1] - 2026-12-24
 
 ### Added

@@ -55,21 +55,34 @@ MioClip 在启动时会自动扫描并加载用户扩展目录：
 
 | 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :---: | :--- |
-| `name` | `string` | ✅ | 扩展显示名称（如 `Google 翻译`） |
+| `name` | `string \| i18n` | ✅ | 扩展显示名称（支持 `{ en, zh-CN, ... }`） |
 | `identifier` | `string` | 推荐 | 扩展唯一标识符（反向域名规范，如 `com.mioclip.extension.translate`），用于配置持久化与在线更新 |
-| `description` | `string` | 否 | 扩展的功能描述，在设置页信息弹窗中展示 |
-| `icon` | `string` | 否 | 扩展图标。支持内联 `<svg>`（≤ 4 KB、≤ 128 图元）、内置 Lucide 图标名（90+ 个，支持离线 `iconify:` 别名回退）或纯文字（`text` / `text:译`） |
+| `description` | `string \| i18n` | 否 | 扩展的功能描述，在设置页信息弹窗中展示 |
+| `icon` | `string` | 否 | 扩展图标。支持 `labeled:<icon>`、`appicon:<path>`（动作条/工具条/UI 卡片）、`iconify:<prefix>:<name>`、内联 `<svg>`（≤ 4 KiB、≤ 128 图元）、125 个内置 Lucide 图标或纯文字（`text` / `text:译`） |
 | `version` | `string \| number` | 否 | 扩展版本号（如 `1.0.2`） |
-| `platforms` | `list<string>` | 否 | 支持的操作系统平台限制（如 `[windows]` 或 `[macos, linux]`）。未声明则默认全平台激活 |
+| `mioclip version` | `string` | 否 | 最低 MioClip 主程序版本要求（如 `"0.6.0"`）；低于该版本时触发升级提示 |
+| `author` | `string \| object` | 否 | 作者署名（如 `{ name, url }`），用于扩展商店展示 |
+| `platforms` | `list<string>` | 否 | 支持的操作系统平台限制（`windows` / `macos` / `linux`）。未声明则默认全平台激活 |
+| `entitlements` | `list<string>` | 否 | 声明所需权限（如 `[clipboard]`，配合 `events: [clipboard.change]`） |
+| `events` | `list<string>` | 否 | 声明常驻后台事件订阅（如 `[clipboard.change]`，需导出 `onStart`/`onEvent`/`onStop`） |
+| `commands` | `list<Command>` | 否 | 独立 **Tools Bar** 命令列表：`{ id, title?, mode?: "panel" \| "silent", icon? }`（模块导出 `populateCommand` 即自动启用动态子菜单，无需 YAML 开关） |
+| `settings ui` | `boolean` | 否 | 设为 `true` 时使用 JS 模块导出的 `settingsUI` / `onSettingsAction` 渲染自定义设置页 |
+| `position mode` | `string` | 否 | 默认弹窗定位模式：`"cursor"` / `"remember"` / `"perScreen"` |
+| `lock position mode` | `boolean` | 否 | 是否锁定 `position mode`，禁止用户覆盖 |
+| `capture html` | `boolean` | 否 | 是否向动作传入选中内容的 HTML / Markdown（别名 `pass html`） |
 | `options` | `list<Option>` | 否 | 扩展声明的用户可配置参数列表（见第 5 节） |
-| `actions` | `list<Action>` | ✅ | 扩展所包含的操作动作列表 |
+| `actions` | `list<Action>` | 视形态 | 扩展动作列表（纯 Tools Bar 命令扩展可仅声明 `commands`）；支持 `module`、`submenu`、`submenu option`、`auto unwrap`（默认 `true`） |
 
 ### 2.1 图标声明与自定义 (`icon`)
-* **内联 `<svg>`（推荐定制品牌图标）**：直接传入 `<svg viewBox="0 0 24 24" ...>...</svg>` 字符串。大小上限 **4 KB（4096 B）**、最多 **128** 个矢量图元（支持 `path`、`circle`、`ellipse`、`rect`、`line`、`polyline`、`polygon`、`g`），推荐使用 `currentColor` 自动适配浅色/深色主题。安全起见，不执行脚本，也不发起外网图标请求。
-* **内置离线图标库（90+ Lucide 图标）**：例如 `search`、`copy`、`translate`、`sparkles`、`code`、`terminal`、`globe`、`mail`、`cloud` 等；传统 `iconify:<set>:<name>` 写法会在本地离线映射回内置最接近的图标，零网络开销。
-* **纯文字 / 自定义短文本**：设为 `text` 或 `none` 时在弹出条显示动作标题；设为 `text:译`、`text:AI`（`text:<短文本>`）时可自定义显示短标签。
-* **界面可视化修改**：用户可在 MioClip「扩展中心」点击任意扩展图标或调色板按钮打开独立外观弹窗，实时预览切换图标库 / 文字 / SVG，或一键「恢复默认」。
-* **参数隔离**：每个扩展通过 `options` 声明的参数（如 `action`、`exe_path`、`port`）严格按扩展隔离存储与下发，不同扩展之间使用同名 `identifier` 不会互相覆盖。
+详见 [ICONS.md](./ICONS.md)。支持 6 类图标来源：
+* **`labeled:<icon>` 图文并显前缀**：在动作条/工具条/子菜单并排显示图标与文字（可与 `iconify:`、`appicon:`、内联 `<svg>` 组合）。
+* **`appicon:<path>` 原生应用图标**：跨平台后台异步提取（Windows 解析 `.lnk`/`.exe` 且去除快捷方式角标、macOS `.app`、Linux `.desktop`），仅在动作条/工具条与 UI Engine v2 卡片启用（扩展管理列表默认禁用）。
+* **`iconify:<prefix>:<name>` 在线图标**：支持 Iconify 在线搜索、本地磁盘缓存（`local/icon-cache/`）与多镜像回退，未命中缓存时回退至最接近的内置图标。
+* **内联 `<svg>` 与 `file:<rel>.svg`**：上限 **4 KiB（4096 B）**、最多 **128** 个图元，支持 `preserve-color` 修饰符；未指定颜色时自动注入 `fill="currentColor"`。
+* **内置矢量图标库（125 个 Lucide 图标）**：例如 `search`、`copy`、`translate`、`sparkles`、`code`、`terminal`、`globe`、`rocket` 等，兼容 `camelCase` / `kebab-case` 与常用别名。
+* **纯文字与几何徽章**：`text` / `none` 显示动作标题，`text:<短文本>` 自定义短标签（最多 16 字符），以及 `square`/`circle`/`monospaced` PopClip 几何徽章。
+* **界面可视化修改**：用户可在 MioClip「扩展中心」点击任意扩展图标或调色板按钮打开独立外观弹窗，实时预览切换或「恢复默认」。
+* **参数隔离**：每个扩展通过 `options` 声明的参数严格按扩展隔离存储与下发。
 
 ---
 
@@ -147,7 +160,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.context` | `object` | `{ appName, appIdentifier, process, platform, language, appVersion, extensionDir, dataDir, cacheDir, canPaste, canCut, hasFormatting }`（首次读取按需创建：`dataDir` 位于 `local/data/<ext_id>/`，用于用户数据且不会被「清除缓存数据」删除；`cacheDir` 位于 `local/cache/<ext_id>/`，用于可重建缓存并可由「清除缓存数据」一键清理） |
 | `mioclip.options.<id>` | `string \| boolean \| number` | 获取用户在设置界面配置的对应选项值（`list` 为 JSON 数组字符串） |
 | `mioclip.item` | `object \| null` | 通过 `from option` 展开的动态列表动作点击时注入当前条目对象（字段已按 schema 归一化为原生类型） |
-| `mioclip.fs` | `object` | 跨平台 UTF-8 文本文件 API（上限 `4 MiB`，支持 `~` 与环境变量展开、原子写入）：`exists(path)`、`readText(path)`、`writeText(path, content)`、`appendText(path, content)` |
+| `mioclip.fs` | `object` | 跨平台 UTF-8 文本文件 API（上限 `4 MiB`，支持 `~` 与环境变量展开、原子写入、`dataDir`/`cacheDir` 均受 `200 MiB` 配额约束）：`exists(path)`、`readText(path)`、`writeText(path, content)`、`appendText(path, content)`、`remove(path)`（**仅限删除当前扩展 `dataDir` 或 `cacheDir` 内文件**） |
 | `mioclip.storage` | `object` | 按扩展隔离的本机 KV 缓存（存于 `local/storage/`，上限 256 键 / `256 KiB`，支持嵌套 JSON 对象/数组与可选 TTL）：`get(key?)`（不传返回全部对象）、`set(key, val, { ttl? })` / `set(obj, { ttl? })`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.sync` | `object` | 按扩展隔离的**可同步 JSON 存储**（存于 `sync_storage/`，上限 256 键 / `256 KiB`，不支持 TTL，随本地备份与 WebDAV/S3 云同步自动同步；敏感密钥请使用 `Config.yaml` `type: secret` 或 `mioclip.storage.secret`）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.secret` | `object` | 按扩展严格隔离的**系统加密密钥存储**（存于 `local/secret_storage/`，Windows 使用绑定扩展 ID entropy 的 DPAPI `dpapi-scoped:`、macOS/Linux 使用带扩展命名空间的 Keychain/Secret Service；上限 256 键 / `256 KiB`，不支持 TTL、**默认不进云同步**，仅在备份/云同步勾选「包含/同步扩展密钥」时与 `type: secret` 一并解密打包并在目标设备重新加密恢复，**不会被「清除缓存数据」删除**，`populate` 与 `mioclip.fs.*` / `mioclip.download` 禁止访问）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
@@ -155,18 +168,26 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.copy(text)` | `function(text: string)` | 将文本写入系统剪贴板 |
 | `mioclip.paste(text?)` | `function(text?: string)` | 写入剪贴板并模拟粘贴快捷键输出到焦点光标处 |
 | `mioclip.openUrl(url)` | `function(url: string)` | 调用系统默认浏览器打开指定 URL |
+| `mioclip.openPath(path, opts?)` | `function(path, { reveal? })` | 非阻塞打开本地文件/应用/文件夹，或 `reveal: true` 在文件管理器中定位 |
+| `mioclip.openHtml(html)` | `function(html: string)` | 将自包含 HTML（上限 `512 KiB`）写入临时预览目录并在浏览器中打开 |
+| `mioclip.clipboard.writeImage(path)` | `function(path: string): boolean` | 将本地图片文件写入剪贴板（屏蔽敏感密钥路径） |
+| `mioclip.triggerActions(text)` | `function(text: string): boolean` | 将非空文本交给划词动作条弹出处理 |
+| `mioclip.dialog` | `object` | **异步 Promise** 原生文件/文件夹对话框（单飞锁、暂停脚本超时至 30 分钟、`populate`/`populateCommand` 中禁用）：`openFile(opts?)`、`openFolder(opts?)`、`saveFile(opts?)` |
 | `mioclip.pressKey(combo)` | `function(combo: string)` | 模拟硬件按键（如 `mioclip.pressKey("ctrl c")`） |
-| `mioclip.showText(text, opts?)` | `function(text: string, opts?)` | 弹出结果气泡（自动支持 Markdown、滚动；`opts` 支持 `style: "large"`, `preview`, `window: { movable?, closeOnBlur?, alwaysOnTop?, rememberPosition?, showCopy?, showPin?, showSettings? }`） |
+| `mioclip.showText(text, opts?)` | `function(text: string, opts?)` | 弹出结果气泡（自动支持 Markdown、滚动；`opts` 支持 `style: "large"`, `preview`, `window: { movable?, resizable?, closeOnBlur?, alwaysOnTop?, rememberPosition?, showCopy?, showPin?, showSettings? }`） |
 | `mioclip.showImage(src, opts?)` | `function(src: string, opts?)` | 展示安全校验后的 SVG、data URI、本地路径或远程 `https://` 图片（同样支持 `opts.window`） |
-| `mioclip.showUI(doc)` | `function(doc: ResultCardDoc)` | 弹出声明式结构化原生 UI 弹窗（18 个原语含 `progress`、`canvas`/`rect`、`style`、复用 `actions`、`shortcuts`、多事件交互、`hidden` 三态、通用窗口选项含 `resizable`），详见 [RESULT_CARDS.md](./RESULT_CARDS.md) |
-| `mioclip.patchUI(idOrOps, patchOrOpts?)` | `function(id, patch) \| function(ops[], opts?)` | 按 `id` 原地局部刷新（含 `hidden` 三态、`appendChildren`/`prependChildren`/`insertAt`/`remove`/`replace`/`children`、`value: null` 清除），或提交原子批量事务（默认 `mode: "atomic"`，可选 `"bestEffort"`） |
+| `mioclip.showSettings()` | `function()` | 打开当前扩展的设置弹窗 |
+| `mioclip.showUI(doc)` | `function(doc: UiDoc)` | 弹出声明式原生 UI 弹窗（**19 个原语**含 `progress` 与 `menu`、`UiDoc.help`、`shortcuts`、`hidden` 三态、`window.resizable`/`positionMode`/`lockPositionMode`），详见 [UI 扩展专题 RESULT_CARDS.md](./RESULT_CARDS.md) |
+| `mioclip.patchUI(idOrOps, patchOrOpts?)` | `function(id, patch) \| function(ops[], opts?)` | 按 `id` 原地局部刷新或提交原子批量事务（16 种 `UiOp`，默认 `mode: "atomic"`，可选 `"bestEffort"`） |
 | `mioclip.setUIState(value, opts?)` | `function(value, { merge?: boolean })` | 更新当前视图根 `state`（默认浅合并，`null` 视为空对象 `{}`，上限 `256 KiB`） |
-| `mioclip.toast(msg, tone?, durationMs?)` | `function(msg, tone?, ms?)` | 弹出原生非阻塞轻提示（`info`/`success`/`warning`/`error`，`800..=10000ms`） |
-| `mioclip.pushUI(doc)` / `mioclip.popUI()` | `function(doc) / function()` | 压入/弹出 `ViewStack` 子页面（上限 4 层，顶栏自动显示 `←` 返回且 `Esc` 优先退栈） |
-| `mioclip.fetchAll(reqs, onEach?)` | `function(reqs[], onEach?)` | 并发发起最多 8 路 HTTP 请求，先到先回调（适合多引擎翻译） |
+| `mioclip.toast(msg, tone?, durationMs?)` | `function(msg, tone?, ms?)` | 弹出原生非阻塞轻提示（`success`/`warning`/`error`/默认深色胶囊，`800..=10000ms`） |
+| `mioclip.pushUI(doc)` / `mioclip.popUI(doc?)` | `function(doc) / function(doc?)` | 压入/弹出 `ViewStack` 子页面（上限 4 层）；`popUI(doc)` 弹栈并替换新顶层文档 |
+| `mioclip.closeUI()` | `function()` | 关闭当前 UI 弹窗 |
+| `mioclip.notifyUI(payload)` | `function(payload): boolean` | 向该扩展所有已打开的独立/置顶窗口投递 `hostNotify` 事件（常用于后台事件 VM 实时刷新界面） |
+| `mioclip.fetchAll(reqs, onEach?)` | `function(reqs[], onEach?)` | 并发发起最多 **16** 路 HTTP 请求（每路 `2 MiB` 上限），先到先回调 |
 | `mioclip.download(url, destPath, opts?)` | `function(url, path, opts?)` | 流式下载二进制文件到指定路径（仅 `http://`/`https://`，上限 `20 MiB`，原子落盘，支持 `overwrite: false` 命中本地缓存） |
 | `mioclip.downloadAll(tasks, onEach?, opts?)` | `function(tasks[], onEach?, opts?)` | 并发批量下载多个文件（最多 32 个任务，`concurrency` 默认 `4`、范围 `1..=8`，完成即回调） |
-| `mioclip.ui` | `object` | 声明式 UI 节点快捷构造器（`row`、`col`、`canvas`、`scroll`、`group`、`tabs`、`listItem`、`text`、`markdown`、`icon`、`image`、`divider`、`spacer`、`button`、`select`、`toggle`、`input`） |
+| `mioclip.ui` | `object` | 19 个声明式 UI 节点构造器：`row`、`col`、`canvas`、`scroll`、`group`、`tabs`、`listItem`、`text`、`markdown`、`icon`、`image`、`progress`、`divider`、`spacer`、`button`、`menu`、`select`、`toggle`、`input` |
 | `mioclip.showSuccess(text?)` | `function(text?: string)` | 标记成功并展示可选提示文本 |
 | `mioclip.showFailure(text?)` | `function(text?: string)` | 中止动作并将失败原因返回/记录到日志 |
 | `mioclip.run(cmd, args?, opts?)` | `function` | 同步执行本地命令，返回 `{ stdout, stderr, code }` |
@@ -291,6 +312,19 @@ const results = mioclip.downloadAll(
 | `JSON.parse` / `JSON.stringify` | `JSON.stringify(obj)` | 标准 JSON 序列化与反序列化 |
 | `console.log(...)` / `warn` / `error` | `console.log("debug info")` | 输出到有界诊断日志（`local/mioclip.log`，来源 `ext:<id>`，单次运行上限 50 条 / `16 KiB`），可在 **设置 → 关于 → 诊断日志** 中实时筛选查看 |
 
+### 4.4 JS 模块导出钩子（`module: main.js`）
+
+支持 CommonJS（`module.exports` / `exports.*`）、`defineExtension(def)` 及轻量 ESM 导出。完整 UI 扩展范例见 [RESULT_CARDS.md](./RESULT_CARDS.md)。
+
+| 导出钩子 | 说明 |
+| :--- | :--- |
+| `actions` / `action` | 静态数组或动态 `(input, options, context) => ActionItem[]`（`populate` 沙盒 50ms / 16 MiB / 最多 24 项 / 深度 4，支持 LRU 缓存） |
+| `onUIAction(ev, options, context)` | 响应 `showUI` 弹窗内的控件交互事件 |
+| `commands` / `onCommand(cmdId, options, context, itemId?)` | 处理清单 `commands` 触发（若返回 `UiDoc` 自动调用 `showUI`） |
+| `populateCommand(cmdId, options, context)` | 为 Tools Bar 命令提供动态子菜单 `{ id, title, icon?, showTitle?, separator?, children? }`（只读沙盒 200ms / 16 MiB / 最多 24 项 / 深度 4，仅可读 `storage`/`storage.sync`） |
+| `settingsUI(options, context)` / `onSettingsAction(ev, options, context)` | 清单声明 `settings ui: true` 时提供自定义设置页 |
+| `onStart` / `onEvent` / `onStop` | 常驻后台事件 VM 生命周期钩子（配合 `events` + `entitlements`，如 `clipboard.change`；`onStart` 2000ms、`onEvent` 3000ms、`onStop` 500ms） |
+
 ---
 
 ## 5. 多维配置选项系统 (Options)
@@ -377,11 +411,14 @@ options:
 MioClip 仅在满足特定条件时才会激活并显示动作，避免干扰用户正常操作。
 
 ### 6.1 `requirements` 条件列表
-* `text`：当选中文本非空时匹配（默认缺省值）。
-* `url`：当选中文本为有效 URL 格式时匹配。
-* `email`：当选中文本为有效电子邮箱时匹配。
-* `path`：当选中文本为本地存在的文件/目录路径时匹配。
-* `cut` / `copy` / `paste`：基于当前目标应用的剪贴板操作支持情况匹配。
+所有条件均支持 `!` 前缀取反（如 `!paste`、`!url`）：
+* `text`（别名 `copy`）：当选中文本非空时匹配（未显式声明时的默认缺省值）。
+* `url` / `isurl` / `urls`：文本包含 URL / 整体是 URL / 包含多个 URL（`url`/`isurl` 会自动收窄 `mioclip.input.text`）。
+* `email` / `emails`：文本包含邮箱 / 多个邮箱（`email` 会自动收窄）。
+* `path` / `file` / `folder`（别名 `dir`/`directory`）：本地存在的路径 / 文件 / 文件夹（均自动收窄）。
+* `html`（别名 `markdown`）：捕获到了 HTML 富文本内容。
+* `formatting` / `cut` / `paste`：基于当前目标应用的选区格式与剪贴板操作支持情况匹配。
+* `option-<id>=<value>`：仅当指定配置选项等于 `<value>` 时显示该动作。
 
 ### 6.2 正则收窄 (`regex`)
 可使用正则表达式提取选中文本中的特定模式，`mioclip.input.text` 会自动收窄为匹配捕获到的文本：

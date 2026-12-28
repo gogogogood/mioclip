@@ -3,8 +3,8 @@ https://github.com/user-attachments/assets/e6093967-b928-4fc1-a837-b2071c18d9e9
 <div align="center">
   <p><img src="icon.png" width="96" alt="MioClip Logo" /></p>
   <h1>MioClip</h1>
-  <p><strong>The PopClip Experience, Built Natively for Windows — High-Performance Selection Toolbar</strong></p>
-  <p>Powered by Rust + <a href="https://github.com/longbridge/nsh"><code>NSH</code></a> Direct2D · Zero Electron / WebView · PopClip-Compatible · 0% Idle CPU · Ultra-Low Tray Memory</p>
+  <p><strong>The PopClip Experience, Built Natively for Windows &amp; macOS — High-Performance Selection &amp; Tools Bar</strong></p>
+  <p>Powered by Rust + <a href="https://github.com/longbridge/nsh"><code>NSH</code></a> Direct2D / Metal · Zero Electron / WebView · PopClip-Compatible · 0% Idle CPU · Ultra-Low Tray Memory</p>
 
   <p>
     <a href="https://github.com/mioclip/mioclip/releases/latest"><img src="https://img.shields.io/github/v/release/mioclip/mioclip?style=flat-square&logo=github&logoColor=white&label=Release&labelColor=18181b&color=007AFF" alt="Latest Release" /></a>
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/e6093967-b928-4fc1-a837-b2071c18d9e9
 
 `MioClip` brings the PopClip workflow natively to Windows: select text in any application and a lightweight action bar appears beside your cursor—ready to search, translate, copy, open links, format code, or trigger your own QuickJS / shell scripts.
 
-Built with **pure Rust** and the **NSH (`nsh` 0.11.0)** Direct2D native UI runtime, MioClip eliminates Electron/WebView bloat completely, achieving **0 idle wakeups/sec**, **0% idle CPU**, and **ultra-low memory footprint** in the background tray.
+Built with **pure Rust** and the **NSH (`nsh` 0.11.1)** native UI runtime, MioClip eliminates Electron/WebView bloat completely, achieving **0 idle wakeups/sec**, **0% idle CPU**, and **ultra-low memory footprint** in the background tray.
 
 ---
 
@@ -92,15 +92,17 @@ Visit the [Official Website](https://mioclip.github.io/) or [GitHub Releases](ht
 - Subscribe to the [Official MioClip Ruleset](https://github.com/mioclip/mioclip-rules) or third-party HTTP/local `.json` manifests for per-app strategies (Pure UIA, Clipboard Fallback, Disabled), Office/WPS adapters, terminal auto-copy adapters (`Ctrl+Insert` / `Shift+Insert`), browser URL filters (`!` whitelist, `*` wildcards, `regex:`), and automatic mirror failover.
 - User-defined local rules always override subscribed rules cleanly.
 
-### 🧩 PopClip-Compatible Extensions, In-App Store & Embedded QuickJS (v0.5.0)
-- **In-App Extension Store (`Discover` Tab) & Updates**: Virtualized browsing, custom third-party HTTPS/loopback store sources, 6-hour per-source disk cache with mirror fallback, and one-shot startup update checks (subtle indicator dot on the sidebar & `Update extensions` button with a selectable batch update modal).
-- **150+ Official Extensions**: Supports `.mioclipextz` / `.popclipextz` packages (YAML / JSON configs), URL templates, keystroke sequences, Shell/PowerShell actions, JS Modules (`module: main.js`), and sandboxed QuickJS (`mioclip.fetch` with 15s default timeout, SSE streaming `onChunk` + 10s `idleTimeout`, `XMLHttpRequest`, `mioclip.showImage` native SVG/WebP/GIF preview bubbles with 1-click copy preserving GIF animation, `file`/`folder` requirements + `mioclip.openPath`, `mioclip.fs`, `mioclip.storage`, `mioclip.openHtml`, `capture html` + GFM table Markdown conversion, cooperative spinner-click cancel).
-- **Upgraded Result Bubbles & Loading Pill**: Native Markdown rendering, scrollable long content, detach/pin floating windows (`detach` / `alwaysOnTop` / `pinned`), tray recall (**Show Last Result**), and slow actions collapsing into a cancellable loading pill.
-- **Per-Extension App Filter, Source Viewer & Diagnostic Log Viewer**: Visual allow/deny app filtering per extension, upgraded source viewer (`Copy as Snippet`), and a bounded `5 MiB` diagnostic log modal (searchable source picker incl. `ext:<id>`, level filters, and per-device verbose logging toggle).
-- **Iconify Online Icons, DPAPI Secrets & UI Scale**: `iconify:<prefix>:<name>` online icon search with local disk cache & mirror fallback, Windows DPAPI-encrypted `local/secrets.json`, and 100%–150% per-device interface scaling.
-- **Cascading Horizontal Submenus & Nested Folders**: Up to 4 levels deep with hover expansion, single-item `auto unwrap`, user-toggleable `submenu option`, and popclip-style icon modifiers (`preserve-color`, `svg:`, `file:<rel>.svg`, `square`/`circle`/`monospaced`).
-- **Streamlined Extension Center**: Built-in **Cut** extension, direct drag-and-drop reordering & nesting, keyboard layout undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), empty folders without disclosure chevrons, smart insert near selection with auto-scroll, duplicate extension, clickable links in option descriptions, and `mioclip version` upgrade prompts.
-- **Tuned Floating Bar Ergonomics**: Default `40px` height with size presets (`Compact` / `Standard` / `Large` / `Extra Large`, min `32px` text button width), configurable max visible item count with overflow collapse (`...`), standalone **Trigger & Position** settings tab, HiDPI DIP-consistent placement & edge flipping, synced Tooltip Speed, keyboard input auto-dismiss, and `150 DIP` dynamic AABB away auto-dismiss.
+### 🧩 PopClip-Compatible Extensions, Tools Bar, UI Engine v2 &amp; QuickJS (v0.6.0)
+- **Independent Tools Bar &amp; Extension Commands**: Declare zero-selection `commands` in extensions, organize them into nested folders/separators with per-command icons and global hotkeys, and power dynamic submenus via `populateCommand`. Open the Tools Bar via hotkey or the game-safe **middle-button hold** trigger (`300ms`, wheel grace, configurable DIP sensitivity, and 4-layer fullscreen suppression) with per-app Tools Bar rules.
+- **Declarative UI Engine v2 &amp; Custom Settings UI**: Build native, resizable, frameless-ready panels with **19 orthogonal primitives** (incl. `menu` with shortcut hints, `progress`, `tabs`, `group`, `scroll` w/ `virtualized`/`filterBy`/`keyboardNav`, `row` w/ `press`/`hoverBg`, `col.reorderable`), `UiDoc.help`, 3-state `hidden`, atomic `patchUI(ops[])`, `ViewStack` (`pushUI`/`popUI`/`closeUI`), `settings ui: true` custom settings panels, and stateful background event VMs (`onStart`/`onEvent`/`onStop` + `notifyUI`).
+- **Async QuickJS, Dialogs, Storage &amp; Icons**: `async/await` event loop for `fetch` (streaming `onChunk`), `download`/`downloadAll`, `sleep`, and native cross-platform `mioclip.dialog.{openFile, openFolder, saveFile}`. Three KV stores (`storage`, cloud-synced `storage.sync`, OS-encrypted `storage.secret`), `mioclip.fs` (`4 MiB` cap, `remove`), `mioclip.clipboard.writeImage`, `appicon:<path>` native app icon extraction, and `labeled:<icon>` Icon + Title bar display.
+- **In-App Extension Store (`Discover` Tab) &amp; Updates**: Virtualized browsing, custom third-party HTTPS/loopback store sources, 6-hour per-source disk cache with mirror fallback, and one-shot startup update checks with a selectable batch update modal.
+- **129 Official Extensions**: Supports `.mioclipextz` / `.popclipextz` packages (YAML / JSON configs), URL templates, keystroke sequences, Shell/PowerShell actions, JS Modules (`module: main.js`), and sandboxed QuickJS with `mioclip.showImage` native SVG/WebP/GIF preview bubbles and cooperative spinner-click cancel.
+- **Standalone Process-Clipboard Shortcut &amp; First-Run Onboarding**: Trigger the selection bar directly on current clipboard content via hotkey, plus an interactive 4–5 step onboarding wizard with virtual sandbox exercises and macOS Accessibility guidance.
+- **Per-Extension App Filter, Source Viewer &amp; Diagnostic Log Viewer**: Visual allow/deny app filtering per extension, upgraded source viewer (`Copy as Snippet`), and a bounded `5 MiB` diagnostic log modal (searchable source picker incl. `ext:<id>`, level filters, and per-device verbose logging toggle).
+- **Iconify Online Icons, DPAPI/Keychain Secrets &amp; UI Scale**: `iconify:<prefix>:<name>` online icon search with local disk cache &amp; mirror fallback, OS-encrypted `local/secrets.json` &amp; `local/secret_storage/`, and 100%–150% per-device interface scaling.
+- **Cascading Horizontal Submenus &amp; Nested Folders**: Up to 4 levels deep with hover expansion, single-item `auto unwrap`, user-toggleable `submenu option`, and popclip-style icon modifiers (`preserve-color`, `svg:`, `file:<rel>.svg`, `square`/`circle`/`monospaced`).
+- **Streamlined Extension Center &amp; Tuned Bar Ergonomics**: Built-in **Cut** extension, direct drag-and-drop reordering &amp; nesting, undo/redo sorting, `40px` default height with size presets, configurable overflow collapse (`...`), HiDPI DIP-consistent placement, and `150 DIP` dynamic AABB away auto-dismiss.
 
 ### 📊 Local Usage Analytics & Native System Tray
 - Lightweight hourly/daily local usage storage (`today`, `7 days`, `30 days`, `6 months` with automatic rolling retention past 6 months).
@@ -144,7 +146,7 @@ Or reference the raw `SKILL.md` URLs directly in your AI tool:
 ## Tech Stack
 
 - **Language**: [Rust 2024 Edition](https://www.rust-lang.org/) (MSRV 1.92+)
-- **UI Runtime**: [NSH (`nsh` 0.11.0)](https://github.com/longbridge/nsh) (Pure Rust Direct2D native UI, zero JavaScript UI VM)
+- **UI Runtime**: [NSH (`nsh` 0.11.1)](https://github.com/longbridge/nsh) (Pure Rust Direct2D / Metal native UI, zero JavaScript UI VM)
 - **Script Engine**: Embedded [QuickJS](https://bellard.org/quickjs/) (`quickjs-jit`) for PopClip/MioClip extension scripts
 - **Windows Integration**: Raw Win32 Hooks, UI Automation (`TextPattern2`), COM/OLE DataObject, Native Tray & Global Hotkeys
 - **Networking & Serialization**: `ureq` (`rustls` + platform verifier), `serde`, `serde_json`, `yaml_serde`
@@ -153,7 +155,7 @@ Or reference the raw `SKILL.md` URLs directly in your AI tool:
 
 ## Development & Build
 
-Requires **Rust 1.92+** and **NSH CLI (`nsh` 0.11.0)**.
+Requires **Rust 1.92+** and **NSH CLI (`nsh` 0.11.1)**.
 
 ```powershell
 # Launch MioClip in development mode (uses real %LOCALAPPDATA%\com.unifan.mioclip config)
@@ -195,6 +197,7 @@ python scripts\update_tld.py         # Sync IANA top-level domain table
 - [Selection Capture & Popup Logic](docs/POPUP_LOGIC.md)
 - [App / URL Rules & Subscriptions](docs/RULES.md)
 - [Extensions & QuickJS API Guide](docs/EXTENSIONS.md)
+- [UI Extensions & Result Cards Guide](docs/RESULT_CARDS.md)
 - [Tools & Maintenance](docs/TOOLS.md) · [Icons](docs/ICONS.md) · [Roadmap](docs/ROADMAP.md)
 
 ---

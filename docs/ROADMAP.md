@@ -1,35 +1,37 @@
 # mioclip 开发计划与进度
 
 > 状态口径：**已完成** = 代码合入 + 测试通过 + 发布或实机验证；**进行中/部分完成** = 核心代码已就绪但仍有明确缺口；**已规划** = 方向已确认，待逐项确认设计后实施。
-> 最后更新：2026-12-24（当前版本：`v0.5.0`）
+> 最后更新：2026-12-28（当前版本：`v0.6.0`）
 
 ---
 
-## 架构与里程碑总览（截至 v0.5.0）
+## 架构与里程碑总览（截至 v0.6.0）
 
-当前技术栈为纯 Rust（edition 2024，`resolver = "3"`）+ **NSH (`0.11.0`)** + **`quickjs-jit` (`0.15.3`)**，工作区采用单向分层：
+当前技术栈为纯 Rust（edition 2024，`resolver = "3"`）+ **NSH (`0.11.1`)** + **`resvg` (`0.51.0`)** + **`quickjs-jit`**，工作区采用 5-crate 单向分层：
 
-- `mioclip-app` —— 桌面主界面、动作条、托盘、设置、安装器、同步与更新（NSH）
+- `mioclip-app` —— 桌面主界面、动作条、工具条、UI Engine v2、托盘、设置、安装器、同步与更新（NSH）
+- `mioclip-runtime` —— 配置读写、规则订阅、同步边界与运行时状态协调
 - `mioclip-core` —— 选区捕获引擎（钩子、手势、Win32/MSAA 直读、UIA / `ElementFromPoint` / OLE 剪贴板兜底）
 - `mioclip-ext` —— 扩展配置解析、匹配管线、URL 模板、按键翻译（纯函数）
-- `mioclip-exec` —— 动作执行、内置动作、PowerShell / QuickJS 宿主
+- `mioclip-exec` —— 动作执行、UI 引擎协议与事务模型、异步 QuickJS / 对话框 / 存储 / 事件 VM 宿主
 
 | 领域 | 现状 | 说明 |
 |---|---|---|
-| **选区引擎（Windows）** | ✅ 已完成 | Win32 `Edit`/`RichEdit`/WinForms/Delphi 直读 + MSAA 角色/密码检测（fail-closed）→ UIA（含 Chromium 冷启动唤醒重试）→ `ElementFromPoint` → OLE/Win32 剪贴板兜底与安全还原 |
-| **桌面界面与交互** | ✅ 已完成 | NSH 主窗口 + 不抢焦点动作条、工具条溢出折叠与可取消加载胶囊、Markdown/滚动/独立置顶结果气泡与托盘回看、深浅色主题、UI 缩放、Iconify 在线图标与缓存、中英双语 i18n |
-| **扩展引擎、商店与生态** | ✅ 已完成 | QuickJS（`showImage`、`openPath`、`fs`、`storage`、流式 `fetch` `onChunk`/`idleTimeout`、气泡窗口控制参数、`file`/`folder` 需求）、应用内「发现扩展」商店与自定义源、启动更新检测与勾选批量更新、单扩展应用过滤、升级版源码查看器 |
-| **诊断日志与可观测性** | ✅ 已完成 | 有界 `5 MiB` 诊断日志查看器（启动重置、实时刷新、源筛选含 `ext:<id>`、级别过滤、防抖搜索、本机详细日志开关） |
-| **规则与订阅** | ✅ 已完成 | 应用/域名/路径/白名单/正则过滤、600ms LRU 缓存、规则订阅管理 |
-| **安全与同步** | ✅ 已完成 | `secrets.json`（Windows DPAPI 加密）、WebDAV / S3 云同步与备份 |
-| **分发与自更新** | ✅ 已完成 | 安装版 / 便携版、签名自更新（`latest.json` + 镜像回退）、`mioclip://` 协议一键安装（安装版）、WinGet 自动提交工作流（`Unifan.MioClip`） |
-| **跨平台核心代码** | 🟡 部分完成 | macOS / Linux 核心代码、macOS 关闭窗口隐藏 Dock 驻留菜单栏与更新二进制记录已合入 `main`，待真机验收与多平台发布打包 |
+| **选区引擎（Windows）** | ✅ 已完成 | Win32 `Edit`/`RichEdit`/WinForms/Delphi 直读 + MSAA 角色/密码检测（fail-closed）→ UIA（含 Chromium 冷启动唤醒重试）→ `ElementFromPoint` → OLE/Win32 剪贴板兜底与安全还原；5s+4s 连续拖拽续期 |
+| **桌面界面、工具条与引导** | ✅ 已完成 | NSH 主窗口 + 动作条 + 独立 **Tools Bar**（中键长按防游戏误触、热键、`tools_rules`）、独立剪贴板热键、交互式首次使用引导、UI 缩放、中英双语 i18n |
+| **UI 引擎 v2 与扩展生态** | ✅ 已完成 | 19 个原语（含 `menu` / `progress`）、原子 `patchUI(ops[])`、`ViewStack`、可缩放无边框窗口、`positionMode`、`settings ui: true`、`commands` + `populateCommand`、常驻事件 VM + `notifyUI`、异步 `fetch`/`download`/`dialog`、`storage.sync`/`secret`、`appicon:` / `labeled:`、应用内商店与批量更新 |
+| **诊断日志与可观测性** | ✅ 已完成 | 有界 `5 MiB` 诊断日志查看器（异步写入、panic 崩溃日志、源筛选含 `ext:<id>`、防抖搜索、详细日志开关） |
+| **规则与订阅** | ✅ 已完成 | 应用/网址/工具条规则、600ms LRU 缓存、规则订阅管理（`.miocliprules` 文件关联） |
+| **安全与同步** | ✅ 已完成 | `secrets.json` 与 `secret_storage/` 系统加密（Windows DPAPI / macOS Keychain）、WebDAV / S3 云同步与备份 |
+| **分发与跨平台打包** | ✅ 已完成 | Windows 安装包 / 便携版 + macOS Apple Silicon (`arm64`) DMG、签名自更新、`.mioclipextz`/`.miocliprules` 文件关联与 `mioclip://` 协议 |
+| **Linux 桌面发行打包** | 🟡 规划中 | 核心代码已兼容 Linux，待真机验收与 `.AppImage` / `.deb` 自动化流水线 |
 
 ---
 
-## 下一阶段路线图（v0.5.x+，逐项确认设计后实施）
+## 下一阶段路线图（v0.6.x+）
 
-1. **macOS / Linux 真机验收与多平台发布打包** —— 完善 `release.yml` 产出 `.dmg` / `.AppImage` / `.deb` 与多平台 `latest.json`。
+1. **Linux 桌面打包与多平台验收** —— 完善 `.AppImage` / `.deb` 打包与多平台 `latest.json` 分发。
+2. **旗舰 0.6.0 扩展正式入库** —— 将 `QuickLauncher`、`ClipboardHistory`、`Todo`、`EnglishNotebook`、`MultiTranslate` 等 UI 扩展收录至 `mioclip/mioclip-extensions`。
 
 ### 暂不计划
 

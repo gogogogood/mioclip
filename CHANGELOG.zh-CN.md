@@ -4,6 +4,28 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。
 
+## [0.6.0] - 2026-12-28
+
+### 新增
+- **声明式 UI 引擎 v2**：纯 Rust `UiModel` / `UiSession` keyed 增量协调，提供 **19 个正交原语**（新增 `progress` 与带 `shortcut` 提示的 `menu`）、`UiDoc.help` 问号提示、三态 `hidden`（`false`/`true`/`"collapse"`/`"keepSpace"`）、原子 `patchUI(ops[])`（16 种 `UiOp`）、`setUIState`、`toast`、`ViewStack`（`pushUI`/`popUI(doc?)`/`closeUI`）、`scroll`（`filterBy`/`keyboardNav`/`virtualized`/`autoScrollBottom`）、`row`（`on.press`/`hoverBg`）、`col.reorderable`、无边框可缩放窗口（`window.resizable`/`minWidth`/`minHeight`）及 `positionMode`（`cursor`/`remember`/`perScreen`）+ `lockPositionMode`。
+- **独立快捷工具条（Tools Bar）与扩展命令**：支持清单 `commands`（`id`/`title`/`mode: panel|silent`/`icon`）、嵌套文件夹与分隔符、独立「工具命令」页签、单命令图标与全局快捷键，并通过沙盒 `populateCommand` 提供动态子菜单（`onCommand` / `commands[id]`）。
+- **自定义设置页与常驻事件 VM**：支持 `settings ui: true`（`settingsUI` / `onSettingsAction`）；支持常驻后台事件 VM（`events` + `entitlements`、`onStart`/`onEvent`/`onStop`）及 `mioclip.notifyUI(payload)`（`hostNotify`）向已打开窗口推送实时更新。
+- **异步 QuickJS 事件循环、文件对话框与多级存储**：为 `fetch`（流式 `onChunk`）、`download`（`20 MiB` 上限）、`downloadAll`（最多 `32` 任务）、`globalThis.sleep` 与跨平台 `mioclip.dialog.{openFile, openFolder, saveFile}`（单飞锁、30 分钟超时暂停）提供 `async/await` 事件循环；新增 `mioclip.storage.sync`、系统加密 `mioclip.storage.secret`、`keys()`、`mioclip.context.cacheDir`、`mioclip.fs.remove`（文本上限 `4 MiB`、目录配额 `200 MiB`）、`mioclip.clipboard.writeImage` 与 `mioclip.triggerActions`。
+- **原生应用图标提取与图文并显**：支持跨平台 `appicon:<path>`（Windows 解析 `.lnk`/`.exe` 且去除快捷方式角标、macOS `.app`、Linux `.desktop`）与 LRU 缓存响应式泵，新增 `labeled:<icon>` 前缀支持工具条图标+文字并显。
+- **防游戏误触中键长按与独立剪贴板热键**：支持中键长按呼出工具条（`300ms`、80ms 滚轮宽限、严格 `6` / 标准 `10` / 宽松 `16 DIP` 灵敏度）、Windows 4 层全屏抑制与 macOS `AXFullScreen` 抑制、按应用工具条规则（`tools_rules`），以及独立「处理剪贴板」快捷键（`clipboard_hotkey`）。
+- **交互式首次引导与 macOS 打包**：新增首次使用交互式引导（支持 macOS 辅助功能引导、划词/长按或双击粘贴/工具条 3 步虚拟沙盒演练，并可在「常规设置」与「关于」页随时重开）、macOS Apple Silicon (`arm64`) DMG 构建流程、Windows/macOS `.mioclipextz` 与 `.miocliprules` 文件关联及本地扩展覆盖安装。
+
+### 变更
+- 升级至 NSH `0.11.1` 与 `resvg` `0.51.0`；引入 `populate`/`populateCommand` LRU VM 缓存（24 槽）、事件 VM 周期性 GC（每 16 次事件）、macOS 闲置内存回收与剪贴板轮询退避、HTTP 连接池、`window_positions` 防抖落盘及流式 UI 原地更新快路径。
+- 统一动作条、工具条、扩展中心与 UI 引擎的图标渲染路径，并将内部 `showTitle` 收敛为 `labeled:` 前缀。
+- 次要默认快捷键调整为空（`""`）。
+
+### 修复
+- 修复 Windows 下悬停带 `appicon:` 图标子菜单时的闪烁问题：按路径前缀 keyed 渲染子菜单面板并 `computed` 隔离单条图标缓存订阅。
+- 修复 macOS `mioclip.spawn` 启动 `.app` 应用失败（改用 `open -a`）、`strip_exe_suffix` UTF-8 切片 panic 以及 `window_positions` 防抖刷盘边界问题。
+- 修复 `populateCommand` 清洗时丢失 `showTitle` 的问题，并避免动态图标按钮出现双高亮。
+- 修复在主窗口上方呼出快捷工具条或自动收起面板时偶发不稳定或误关闭的问题。
+
 ## [0.5.1] - 2026-12-24
 
 ### 新增
