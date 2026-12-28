@@ -819,6 +819,7 @@ impl UiModel {
             blocks,
             footer,
             copy_text: self.meta.copy_text.clone(),
+            timers: self.meta.timers.clone(),
             patched_revs: HashMap::new(),
         }
     }

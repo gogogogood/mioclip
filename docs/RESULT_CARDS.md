@@ -1,6 +1,6 @@
-# MioClip UI 扩展与结果卡片开发专题 (UI Extensions & Declarative UI Engine v2)
+# MioClip UI 扩展与结果卡片开发专题 (UI Extensions & Declarative UI Engine)
 
-本文档是 MioClip **v0.6.0** 声明式原生 UI 引擎（UI Engine v2）、快捷工具条命令（Tools Bar & Commands）、自定义设置页（`settings ui`）与后台事件 VM（`events`）的权威专题指南。开发者可以使用纯 JSON 文档（或 `mioclip.ui.*` 构造器）配合轻量 QuickJS 模块构建原生、可缩放、支持键盘导航、局部事务刷新与动态子菜单的桌面工具面板，无需 Electron / WebView 或前端构建链。
+本文档是 MioClip **v0.6.0** 声明式原生 UI 引擎、快捷工具条命令（Tools Bar & Commands）、自定义设置页（`settings ui`）与后台事件 VM（`events`）的权威专题指南。开发者可以使用纯 JSON 文档（或 `mioclip.ui.*` 构造器）配合轻量 QuickJS 模块构建原生、可缩放、支持键盘导航、局部事务刷新与动态子菜单的桌面工具面板，无需 Electron / WebView 或前端构建链。
 
 ---
 
@@ -23,7 +23,7 @@
 
 ## 1. 概览与架构定位
 
-MioClip UI Engine v2 的核心理念是：**高频交互由 Rust/NSH 宿主原生管理，低频业务逻辑交给短生命周期 QuickJS 扩展脚本**。
+MioClip 声明式 UI 引擎的核心理念是：**高频交互由 Rust/NSH 宿主原生管理，低频业务逻辑交给短生命周期 QuickJS 扩展脚本**。
 
 | 能力层 | 实现方式 | 优势 |
 | :--- | :--- | :--- |
@@ -103,6 +103,7 @@ mioclip.showText("result", { preview: true, window: { movable: true } });
 | `styles` | `Record<string, NodeStyle>` | `{}` | 文档级命名样式表，节点通过 `style: "name"` 复用 |
 | `actions` | `Record<string, UiActionSpec>` | `{}` | 文档级命名动作表，事件槽位传字符串即可复用 |
 | `shortcuts` | `Record<string, string \| UiActionSpec>` | `{}` | 文档级快捷键映射（如 `"mod+k"`、`"enter"`、`"up"`、`"down"`；`"escape"` 由宿主保留用于退栈/关闭） |
+| `timers` | `UiTimerSpec[]` | `[]` | 宿主托管视图级定时器：`{ id, intervalMs, action?, payload?, enabled? }`（每视图最多 `8` 个、周期限幅 `250ms–1h`、单条 `payload ≤ 16 KiB`；仅在栈顶运行时触发，压栈自动暂停、弹栈恢复、关窗或 `setMeta.timers: null` 自动取消） |
 | `state` | `any` | `null`（≤ `256 KiB`） | 文档级自定义 JSON 状态，回调通过 `event.state` 原样回传 |
 | `header` | `UiNode` | — | 固定头部节点（常放搜索框、语言下拉、标签栏） |
 | `blocks` | `UiNode[]` | `[]` | 主体节点列表（滚动区） |
@@ -232,7 +233,8 @@ interface UiActionSpec {
 ### 6.3 回调对象 (`UiEventPayload`)
 - JS 模块导出 `exports.onUIAction = (ev, options, context) => { ... }`（非模块脚本通过 `mioclip.input.uiEvent` 读取）。
 - 字段：`{ event, component, id, action?, payload?, value?, values, state, text, windowPinned? }`。
-- `event` 取值：`"press"` | `"rightClick"` | `"change"` | `"toggle"` | `"submit"` | `"blur"` | `"reorder"` | `"shortcut"` | `"hostNotify"`。
+- `event` 取值：`"press"` | `"rightClick"` | `"change"` | `"toggle"` | `"submit"` | `"blur"` | `"reorder"` | `"shortcut"` | `"timer"` | `"hostNotify"`。
+- 当 `event === "timer"` 时，`component` 为 `"timer"`，`payload` 为 `{ tick, timestamp, data }`，并按 `timer:<id>` 执行 `latest-wins` 去重防止慢回调堆积。
 - 后台按 `bubbleId` 隔离执行，同一窗口新事件自动取消该窗口未完成的旧请求。
 
 ---
@@ -252,7 +254,7 @@ interface UiActionSpec {
 | `replaceNode` | `{ op: "replaceNode", id, node }` | 整体替换节点 |
 | `replaceChildren` | `{ op: "replaceChildren", id, children }` | 替换全部子节点 |
 | `setState` | `{ op: "setState", value, merge? }` | 更新文档根 `state`（默认 `merge: true`） |
-| `setMeta` | `{ op: "setMeta", title?, source?, copyText? }` | 更新顶栏元信息（传 `null` 清除） |
+| `setMeta` | `{ op: "setMeta", title?, source?, copyText?, timers? }` | 更新顶栏元信息或视图定时器（字段传 `null` 可清除） |
 | `toast` | `{ op: "toast", message, tone?, durationMs? }` | 提交后显示原生轻提示 |
 | `focus` | `{ op: "focus", id }` | 提交后聚焦指定控件 |
 | `scrollTo` | `{ op: "scrollTo", id, to }` | 提交后滚动到目标位置 |
@@ -308,7 +310,7 @@ settings ui: true
 ```
 
 然后在 JS 模块中导出：
-- `exports.settingsUI = (options, context) => UiDoc | void`：点击扩展设置时调用，返回的 `UiDoc` 直接在设置弹窗内由 UI Engine v2 原生渲染。
+- `exports.settingsUI = (options, context) => UiDoc | void`：点击扩展设置时调用，返回的 `UiDoc` 直接在设置弹窗内由声明式 UI 引擎原生渲染。
 - `exports.onSettingsAction = (ev, options, context) => { ... }`：处理设置页内的按钮、输入、开关与菜单事件（未导出时回退到 `onUIAction`）。
 
 ---
@@ -328,6 +330,7 @@ JS 模块导出以下三个生命周期钩子（`16 MiB` 内存隔离，每 16 �
 - `exports.onEvent = (ev, options, context) => { ... }`（超时 `3000ms`）
   - 文本事件：`{ type: "clipboard.change", kind: "text", text, hash, charCount, sourceApp, timestamp }`
   - 图片事件：`{ type: "clipboard.change", kind: "image", imagePath, thumbPath?, width, height, hash, sourceApp, timestamp }`（PNG + 240×180 缩略图保存于扩展 `<dataDir>/clipboard/`）
+  - 整分定时事件：`events: [timer.minute]`（无需 `entitlements`，仅在有启用扩展订阅时于整分钟边界派发 `{ type: "timer.minute", timestamp, epochSec }`，0 订阅时 0% 空闲 CPU）
   - 写入本地历史后可调用 `mioclip.notifyUI({ type: "refresh" })`，所有已打开的独立窗口将收到 `event: "hostNotify"` 并原地 `patchUI` 刷新。
 - `exports.onStop = (options, context) => { ... }`（超时 `500ms`，停用/卸载/重载/退出时调用）
 

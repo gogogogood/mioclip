@@ -13,10 +13,11 @@ use crate::ui::sanitize::{
     MAX_BATCH_OPS, MAX_DEPTH, MAX_NODES, MAX_STATE_BYTES, MAX_TEXT_CHARS, MAX_VIEW_TEXT_BYTES,
     clamp_text, json_byte_size, resolve_image_into_fields, sanitize_action_map,
     sanitize_input_value_with_multiline, sanitize_menu_items, sanitize_node,
-    sanitize_select_options, sanitize_style_ref,
+    sanitize_select_options, sanitize_style_ref, sanitize_timers,
 };
 use crate::ui::schema::{
     BubbleWindowOpts, NodeStyle, ToastSpec, UiActionRef, UiActionSpec, UiDoc, UiNode, UiTabItem,
+    UiTimerSpec,
 };
 
 /// Stable internal node identity decoupled from user-facing business `id`s.
@@ -49,6 +50,7 @@ pub struct ViewMeta {
     pub styles: HashMap<String, NodeStyle>,
     pub actions: HashMap<String, UiActionSpec>,
     pub shortcuts: HashMap<String, UiActionRef>,
+    pub timers: Vec<UiTimerSpec>,
 }
 
 impl ViewMeta {
@@ -66,6 +68,7 @@ impl ViewMeta {
             styles: doc.styles.clone(),
             actions: doc.actions.clone(),
             shortcuts: doc.shortcuts.clone(),
+            timers: doc.timers.clone(),
         }
     }
 
@@ -698,6 +701,7 @@ impl UiModel {
                 title,
                 source,
                 copy_text,
+                timers,
             } => {
                 let mut changed = false;
                 if let PatchField::Clear = title {
@@ -723,6 +727,17 @@ impl UiModel {
                     clamp_text(&mut c);
                     self.meta.copy_text = Some(c);
                     changed = true;
+                }
+                match timers {
+                    PatchField::Absent => {}
+                    PatchField::Clear => {
+                        self.meta.timers.clear();
+                        changed = true;
+                    }
+                    PatchField::Set(ts) => {
+                        self.meta.timers = sanitize_timers(ts);
+                        changed = true;
+                    }
                 }
                 if changed {
                     res.meta_dirty = true;

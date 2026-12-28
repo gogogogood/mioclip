@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **执行分支** | `feat/result-cards`（已无冲突 rebase 到 `main` `2e2f4ca`） |
 | **当前 HEAD** | `e250e33`（未新增提交、未推送） |
-| **设计依据** | `docs/UI_ENGINE_RFC.md`（v2.3 · Frozen） |
+| **设计依据** | `docs/UI_ENGINE_RFC.md`（Frozen） |
 | **工作环境** | 主工作区 `D:\program\rust\mioclip\mioclip`（按要求未使用 worktree，正式业务代码零改动） |
 | **独立原型 EXE** | `D:\program\rust\mioclip\mioclip\target\release\examples\ui_engine_m0_prototype.exe`（`14.13 MB` / `14,818,816` bytes，`2026-12-24 20:09:09`） |
 | **NSH / Rust 工具链** | `nsh-core = 0.11.0`、`nsh-base = 0.11.0`、`nsh-platform-windows = 0.11.0`、`nsh-testing = 0.11.0` |

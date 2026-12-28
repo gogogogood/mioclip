@@ -389,13 +389,13 @@ fn js_console_log_enforces_per_run_quota_against_flood() {
 }
 
 #[test]
-fn ui_engine_v2_js_apis_batch_state_toast_progress_and_view_stack() {
+fn ui_engine_js_apis_batch_state_toast_progress_and_view_stack() {
     let opts = HashMap::new();
     let inv = test_inv("hello", "hello", &opts);
     let script = r#"
 const ui = mioclip.ui;
 mioclip.showUI({
-  title: "Engine V2",
+  title: "UI Engine",
   state: { turn: 0 },
   blocks: [
     ui.col([], { id: "chat" }),

@@ -43,6 +43,7 @@ use mioclip_ext::url;
 use serde::{Deserialize, Serialize};
 
 pub use builtin::Builtin;
+pub use host_bridge::ClipboardImageInfo;
 pub use open::dir_in_default_manager as open_dir_in_default_manager;
 pub use open::{
     path_in_default_app as open_path_in_default_app,

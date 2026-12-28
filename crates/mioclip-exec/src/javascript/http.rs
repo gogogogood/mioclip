@@ -13,6 +13,7 @@ use super::{
 };
 
 pub(super) const MAX_STREAM_BODY_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_UPLOAD_FILE_BYTES: usize = 20 * 1024 * 1024;
 
 pub(super) const MAX_ASYNC_CONCURRENCY: usize = 8;
 
@@ -68,26 +69,88 @@ pub(super) enum AsyncTaskResult {
     Sleep(u64),
 }
 
+pub(super) struct MultipartField {
+    pub(super) name: String,
+    pub(super) value: Option<String>,
+    pub(super) file_path: Option<String>,
+    pub(super) filename: Option<String>,
+    pub(super) content_type: Option<String>,
+}
+
 pub(super) struct ParsedFetchOpts {
     pub(super) method: String,
     pub(super) body: Option<String>,
+    pub(super) body_file: Option<String>,
+    pub(super) multipart: Option<Vec<MultipartField>>,
     pub(super) headers: Vec<(String, String)>,
     pub(super) timeout_ms: u64,
     pub(super) idle_timeout_ms: Option<u64>,
+    pub(super) secret_dir: Option<std::path::PathBuf>,
 }
 
 pub(super) fn parse_fetch_opts(opts_json: &str) -> ParsedFetchOpts {
     let mut method = "GET".to_string();
     let mut body = None;
+    let mut body_file = None;
+    let mut multipart = None;
     let mut headers = Vec::new();
     let mut timeout_ms = DEFAULT_FETCH_TIMEOUT_MS;
     let mut idle_timeout_ms = None;
+    let secret_dir = crate::current_secret_storage_target().map(|(d, _)| d);
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(opts_json) {
         if let Some(m) = val.get("method").and_then(|v| v.as_str()) {
             method = m.to_uppercase();
         }
         if let Some(b) = val.get("body").and_then(|v| v.as_str()) {
             body = Some(b.to_string());
+        }
+        if let Some(bf) = val
+            .get("bodyFile")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            body_file = Some(bf.to_string());
+        }
+        if let Some(arr) = val.get("multipart").and_then(|v| v.as_array()) {
+            let mut fields = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                let Some(name) = obj
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                else {
+                    continue;
+                };
+                fields.push(MultipartField {
+                    name: name.to_owned(),
+                    value: obj.get("value").and_then(|v| {
+                        v.as_str()
+                            .map(str::to_owned)
+                            .or_else(|| (!v.is_null()).then(|| v.to_string()))
+                    }),
+                    file_path: obj
+                        .get("filePath")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned),
+                    filename: obj
+                        .get("filename")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned),
+                    content_type: obj
+                        .get("contentType")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned),
+                });
+            }
+            if !fields.is_empty() {
+                multipart = Some(fields);
+            }
         }
         if let Some(t) = val.get("timeout").and_then(|v| v.as_u64()) {
             timeout_ms = t;
@@ -107,25 +170,132 @@ pub(super) fn parse_fetch_opts(opts_json: &str) -> ParsedFetchOpts {
     ParsedFetchOpts {
         method,
         body,
+        body_file,
+        multipart,
         headers,
         timeout_ms,
         idle_timeout_ms,
+        secret_dir,
     }
+}
+
+fn sanitize_multipart_header_val(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| c != '\r' && c != '\n' && c != '"')
+        .collect()
+}
+
+fn read_upload_file(
+    raw_path: &str,
+    secret_dir: Option<&std::path::Path>,
+) -> Result<(String, Vec<u8>), String> {
+    let path = crate::fs_ops::resolve_path(raw_path)?;
+    crate::fs_ops::guard_not_protected_secret_path_with(&path, secret_dir)?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("failed to stat upload file: {e}"))?;
+    if !meta.is_file() {
+        return Err("upload path is not a regular file".into());
+    }
+    if meta.len() > MAX_UPLOAD_FILE_BYTES as u64 {
+        return Err(format!(
+            "upload file exceeds {MAX_UPLOAD_FILE_BYTES} bytes limit ({} bytes)",
+            meta.len()
+        ));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("failed to read upload file: {e}"))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_owned();
+    Ok((name, bytes))
+}
+
+fn encode_multipart(
+    fields: &[MultipartField],
+    secret_dir: Option<&std::path::Path>,
+) -> Result<(String, Vec<u8>), String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let boundary = format!("----MioClipBoundary{}{nanos}", std::process::id());
+    let mut out: Vec<u8> = Vec::new();
+    for field in fields {
+        let name = sanitize_multipart_header_val(&field.name);
+        if name.is_empty() {
+            continue;
+        }
+        out.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        if let Some(ref raw_path) = field.file_path {
+            let (default_name, bytes) = read_upload_file(raw_path, secret_dir)?;
+            if out.len().saturating_add(bytes.len()) > MAX_UPLOAD_FILE_BYTES {
+                return Err(format!(
+                    "multipart payload exceeds {MAX_UPLOAD_FILE_BYTES} bytes limit"
+                ));
+            }
+            let filename =
+                sanitize_multipart_header_val(field.filename.as_deref().unwrap_or(&default_name));
+            let ct = sanitize_multipart_header_val(
+                field
+                    .content_type
+                    .as_deref()
+                    .unwrap_or("application/octet-stream"),
+            );
+            out.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\nContent-Type: {ct}\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            out.extend_from_slice(&bytes);
+            out.extend_from_slice(b"\r\n");
+        } else {
+            let val = field.value.as_deref().unwrap_or("");
+            if out.len().saturating_add(val.len()) > MAX_UPLOAD_FILE_BYTES {
+                return Err(format!(
+                    "multipart payload exceeds {MAX_UPLOAD_FILE_BYTES} bytes limit"
+                ));
+            }
+            out.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
+            );
+            out.extend_from_slice(val.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    Ok((format!("multipart/form-data; boundary={boundary}"), out))
 }
 
 pub(super) fn build_http_request(
     url: &str,
     opts: &ParsedFetchOpts,
-) -> Result<ureq::http::Request<String>, String> {
+) -> Result<ureq::http::Request<Vec<u8>>, String> {
     let method = match opts.method.as_str() {
         "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" => opts.method.as_str(),
         _ => "GET",
     };
     let mut req = ureq::http::Request::builder().method(method).uri(url);
+    let has_content_type = opts
+        .headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
     for (k, v) in &opts.headers {
         req = req.header(k.as_str(), v.as_str());
     }
-    req.body(opts.body.clone().unwrap_or_default())
+    let body_bytes = if let Some(ref fields) = opts.multipart {
+        let (ct_header, bytes) = encode_multipart(fields, opts.secret_dir.as_deref())?;
+        if !has_content_type {
+            req = req.header("Content-Type", ct_header);
+        }
+        bytes
+    } else if let Some(ref raw_path) = opts.body_file {
+        let (_name, bytes) = read_upload_file(raw_path, opts.secret_dir.as_deref())?;
+        bytes
+    } else {
+        opts.body.as_deref().unwrap_or("").as_bytes().to_vec()
+    };
+    req.body(body_bytes)
         .map_err(|e| ureq::Error::from(e).to_string())
 }
 

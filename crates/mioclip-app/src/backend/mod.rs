@@ -10,6 +10,7 @@ pub mod iconify;
 pub mod install;
 mod live;
 mod model;
+mod notify;
 mod preview_deliver;
 pub mod protocol;
 #[cfg(any(windows, test))]
@@ -42,6 +43,8 @@ pub(crate) use clipboard_media::{
     decode_gif_data_uri, rasterize_image_for_clipboard, stage_gif_for_clipboard,
 };
 pub use live::LiveBackend;
+#[cfg(debug_assertions)]
+pub(crate) use live::ensure_live_host_bridge;
 #[cfg(test)]
 use live::{macos_choose_file_script, parse_filter_extensions};
 #[cfg(test)]

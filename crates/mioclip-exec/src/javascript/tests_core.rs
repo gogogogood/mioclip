@@ -1158,3 +1158,199 @@ fn new_catalog_extensions_run_cleanly_in_quickjs() {
     );
     assert!(js.text.as_deref().unwrap().contains("\"count\": 3"));
 }
+
+#[test]
+fn js_notify_read_image_base64_fs_and_multipart_upload() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    struct TestBridge {
+        notifs: Arc<Mutex<Vec<(String, String)>>>,
+        clip_img: Arc<Mutex<Option<crate::ClipboardImageInfo>>>,
+    }
+
+    impl crate::host_bridge::HostActionBridge for TestBridge {
+        fn write_clipboard_image(&self, _path: &std::path::Path) -> bool {
+            false
+        }
+        fn read_clipboard_image(
+            &self,
+            _dest_dir: &std::path::Path,
+        ) -> Option<crate::ClipboardImageInfo> {
+            self.clip_img.lock().unwrap().clone()
+        }
+        fn show_notification(&self, title: &str, body: &str) -> bool {
+            self.notifs
+                .lock()
+                .unwrap()
+                .push((title.to_owned(), body.to_owned()));
+            true
+        }
+        fn focus_and_paste(
+            &self,
+            _target_hwnd: isize,
+            _shortcut: mioclip_core::manifest::PasteShortcut,
+        ) -> bool {
+            false
+        }
+        fn trigger_actions(&self, _text: String, _target_hwnd: isize) -> bool {
+            false
+        }
+        fn notify_ui(&self, _extension_id: &str, _payload: serde_json::Value) -> bool {
+            false
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("mioclip_js_new_apis_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let sample_png = root.join("sample.png");
+    let sample_bytes: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+    std::fs::write(&sample_png, &sample_bytes).unwrap();
+
+    // 1. mioclip.notify + mioclip.clipboard.readImage + mioclip.fs.writeBase64/readBase64
+    let notifs = Arc::new(Mutex::new(Vec::new()));
+    let clip_img = Arc::new(Mutex::new(Some(crate::ClipboardImageInfo {
+        path: sample_png.to_string_lossy().into_owned(),
+        width: 12,
+        height: 8,
+        bytes: sample_bytes.len() as u64,
+    })));
+    let bridge = Arc::new(TestBridge {
+        notifs: Arc::clone(&notifs),
+        clip_img: Arc::clone(&clip_img),
+    });
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let out_bin = root.join("copy.png").to_string_lossy().into_owned();
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const n1 = mioclip.notify("Done", "Saved 1 file");
+        const n2 = mioclip.notify({{ title: "Alert", body: "Ready" }});
+        const img = mioclip.clipboard.readImage();
+        const b64 = mioclip.fs.readBase64(img.path);
+        const written = mioclip.fs.writeBase64({}, "data:image/png;base64," + b64);
+        return JSON.stringify({{ n1, n2, w: img.width, h: img.height, written, same: b64 === mioclip.fs.readBase64({}) }});
+        "#,
+        serde_json::to_string(&out_bin).unwrap(),
+        serde_json::to_string(&out_bin).unwrap()
+    ));
+    let res = crate::host_bridge::with_host_action_bridge(bridge.clone(), || {
+        run(&code, None, None, &inv).unwrap().unwrap()
+    });
+    let parsed: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(parsed["n1"], true);
+    assert_eq!(parsed["n2"], true);
+    assert_eq!(parsed["w"], 12);
+    assert_eq!(parsed["h"], 8);
+    assert_eq!(parsed["written"], sample_bytes.len());
+    assert_eq!(parsed["same"], true);
+    assert_eq!(
+        *notifs.lock().unwrap(),
+        vec![
+            ("Done".into(), "Saved 1 file".into()),
+            ("Alert".into(), "Ready".into()),
+        ]
+    );
+
+    *clip_img.lock().unwrap() = None;
+    let empty_res = crate::host_bridge::with_host_action_bridge(bridge, || {
+        run(
+            &ScriptSource::Inline("return String(mioclip.clipboard.readImage());".into()),
+            None,
+            None,
+            &inv,
+        )
+        .unwrap()
+        .unwrap()
+    });
+    assert_eq!(empty_res, "null");
+
+    // 2. mioclip.fetch with bodyFile and multipart against local loopback server
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let captured = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let cap_srv = Arc::clone(&captured);
+    let srv = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 8192];
+            let mut total = 0usize;
+            let mut expected_total: Option<usize> = None;
+            loop {
+                let n = stream.read(&mut buf[total..]).unwrap();
+                if n == 0 {
+                    break;
+                }
+                total += n;
+                if expected_total.is_none()
+                    && let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    let hdr = String::from_utf8_lossy(&buf[..pos]);
+                    let cl = hdr
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    expected_total = Some(pos + 4 + cl);
+                }
+                if let Some(exp) = expected_total
+                    && total >= exp
+                {
+                    break;
+                }
+            }
+            cap_srv.lock().unwrap().push(buf[..total].to_vec());
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+        }
+    });
+
+    let sample_path_js = serde_json::to_string(&sample_png.to_string_lossy().into_owned()).unwrap();
+    let fetch_code = ScriptSource::Inline(format!(
+        r#"
+        const r1 = await mioclip.fetch("http://{addr}/raw", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/octet-stream" }},
+            bodyFile: {sample_path_js}
+        }});
+        const r2 = await mioclip.fetch("http://{addr}/mp", {{
+            method: "POST",
+            multipart: [
+                {{ name: "meta", value: "hello" }},
+                {{ name: "file", filePath: {sample_path_js}, filename: "shot.png", contentType: "image/png" }}
+            ]
+        }});
+        return JSON.stringify({{ ok1: r1.ok, ok2: r2.ok }});
+        "#
+    ));
+    let fetch_res = run(&fetch_code, None, None, &inv).unwrap().unwrap();
+    srv.join().unwrap();
+    let fjson: serde_json::Value = serde_json::from_str(&fetch_res).unwrap();
+    assert_eq!(fjson["ok1"], true);
+    assert_eq!(fjson["ok2"], true);
+
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    let body1_start = reqs[0].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    assert_eq!(&reqs[0][body1_start..], sample_bytes.as_slice());
+
+    let req2_lossy = String::from_utf8_lossy(&reqs[1]);
+    assert!(req2_lossy.contains("multipart/form-data; boundary=----MioClipBoundary"));
+    assert!(req2_lossy.contains("name=\"meta\"\r\n\r\nhello"));
+    assert!(req2_lossy.contains("filename=\"shot.png\""));
+    assert!(req2_lossy.contains("Content-Type: image/png"));
+    assert!(
+        reqs[1]
+            .windows(sample_bytes.len())
+            .any(|w| w == sample_bytes.as_slice())
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

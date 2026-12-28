@@ -611,9 +611,12 @@ pub(super) fn register_sync_net_bindings<'js>(
                         let fetch_opts = ParsedFetchOpts {
                             method: task.method.as_deref().unwrap_or("GET").to_ascii_uppercase(),
                             body: task.body,
+                            body_file: None,
+                            multipart: None,
                             headers: merged.into_iter().collect(),
                             timeout_ms: task.timeout.unwrap_or(default_timeout_ms),
                             idle_timeout_ms: None,
+                            secret_dir: None,
                         };
                         let eff_timeout = Duration::from_millis(
                             fetch_opts

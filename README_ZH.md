@@ -92,9 +92,9 @@ https://github.com/user-attachments/assets/214e61ce-216a-46f3-bc83-5e834202355a
 - 默认内置并自动同步 [MioClip 官方规则集](https://github.com/mioclip/mioclip-rules)，支持远程 HTTPS / `mioclip://` 一键订阅与本地 JSON 规则导入。
 - 深度覆盖 Office / WPS、Herdr 与 SSH 终端（自动复制 + `Ctrl+Insert`/`Shift+Insert`）、UU 远程静默、浏览器网址规则（`!` 白名单 / 通配符 / `regex:`）；**用户本地手写规则优先级始终高于订阅规则**。
 
-### 🧩 PopClip 扩展生态、快捷工具条、UI 引擎 v2 与 QuickJS（v0.6.0）
+### 🧩 PopClip 扩展生态、快捷工具条、声明式 UI 引擎与 QuickJS（v0.6.0）
 - **独立快捷工具条（Tools Bar）与扩展命令**：扩展可声明零选区 `commands`，支持嵌套文件夹、分隔符、独立命令图标与全局快捷键，并通过 `populateCommand` 提供动态子菜单；支持热键或防游戏误触的**中键长按**呼出（`300ms`、滚轮宽限、灵敏度预设、4 层全屏抑制）及按应用工具条规则（`tools_rules`）。
-- **声明式 UI 引擎 v2 与自定义设置页**：提供 **19 个正交原生原语**（含带快捷键提示的 `menu`、`progress`、`tabs`、`group`、支持虚拟化/`filterBy`/`keyboardNav` 的 `scroll`、支持 `press`/`hoverBg` 的 `row`、`col.reorderable`），支持 `UiDoc.help`、三态 `hidden`、原子批量 `patchUI(ops[])`、`ViewStack`（`pushUI`/`popUI`/`closeUI`）、可缩放无边框窗口（`resizable`/`positionMode`）、`settings ui: true` 自定义设置页，以及常驻后台事件 VM（`onStart`/`onEvent`/`onStop` + `notifyUI`）。
+- **声明式 UI 引擎与自定义设置页**：提供 **19 个正交原生原语**（含带快捷键提示的 `menu`、`progress`、`tabs`、`group`、支持虚拟化/`filterBy`/`keyboardNav` 的 `scroll`、支持 `press`/`hoverBg` 的 `row`、`col.reorderable`），支持 `UiDoc.help`、三态 `hidden`、原子批量 `patchUI(ops[])`、`ViewStack`（`pushUI`/`popUI`/`closeUI`）、可缩放无边框窗口（`resizable`/`positionMode`）、`settings ui: true` 自定义设置页，以及常驻后台事件 VM（`onStart`/`onEvent`/`onStop` + `notifyUI`）。
 - **异步 QuickJS、文件对话框、多级存储与原生图标**：内置 `async/await` 事件循环，支持流式 `fetch`、`download`/`downloadAll`、`sleep` 及跨平台 `mioclip.dialog.{openFile, openFolder, saveFile}`；新增三套 KV 存储（本地 `storage`、云同步 `storage.sync`、系统加密 `storage.secret`）、`mioclip.fs`（上限 `4 MiB`、支持 `remove`）、`mioclip.clipboard.writeImage`、跨平台 `appicon:<path>` 应用图标提取与 `labeled:<icon>` 图标+文字显示。
 - **应用内扩展商店（「发现扩展」）与启动更新检测**：虚拟化列表浏览、自定义第三方 HTTPS / 回环商店源、按源 6 小时磁盘缓存与镜像回退；启动时单次检测扩展更新，弹窗支持勾选批量更新。
 - **129 款官方扩展**：兼容 `.mioclipextz` / `.popclipextz` 扩展包（YAML / JSON）、URL 模板、模拟组合键、Shell / PowerShell 脚本、JS Module（`module: main.js`）及 `mioclip.showImage` 原生 SVG/WebP/GIF 预览气泡与协作取消。

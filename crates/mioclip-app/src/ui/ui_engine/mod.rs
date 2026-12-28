@@ -124,6 +124,60 @@ fn render_single_view(
         cbs,
     };
 
+    // Host-managed per-view timers: run strictly while this view is on top and alive.
+    let timers_sig = computed(move || meta_sig.get().timers);
+    let sess_timer = session.clone();
+    let cbs_timer = ctx.cbs.clone();
+    let src_timer = ctx.source_text.clone();
+    effect(move || {
+        let is_top = sess_timer.top_view_id_sig.get() == view_id;
+        let timers = timers_sig.get();
+        if !is_top || timers.is_empty() {
+            return;
+        }
+        for spec in timers {
+            if !spec.enabled {
+                continue;
+            }
+            let tid = spec.id.clone();
+            let interval = std::time::Duration::from_millis(spec.interval_ms);
+            let action_name = spec.action.clone().unwrap_or_else(|| spec.id.clone());
+            let extra_data = spec.payload.clone();
+            let s_t = sess_timer.clone();
+            let c_t = cbs_timer.clone();
+            let txt_t = src_timer.clone();
+            spawn(async move {
+                let mut tick: u64 = 0;
+                loop {
+                    timer(interval).await;
+                    tick = tick.wrapping_add(1);
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let ev = UiEventPayload {
+                        event: "timer".to_owned(),
+                        component: "timer".to_owned(),
+                        id: tid.clone(),
+                        action: Some(action_name.clone()),
+                        payload: Some(serde_json::json!({
+                            "tick": tick,
+                            "timestamp": now_ms,
+                            "data": extra_data,
+                        })),
+                        value: None,
+                        values: s_t.form_values_snapshot(view_id),
+                        state: s_t.view_state_snapshot(view_id),
+                        text: txt_t.clone(),
+                        window_pinned: pinned,
+                    };
+                    let view_gen = s_t.view_generation(view_id);
+                    (c_t.on_event_for_view)(view_id, view_gen, Some(format!("timer:{tid}")), ev);
+                }
+            });
+        }
+    });
+
     let has_src = computed(move || {
         meta_sig
             .get()

@@ -940,6 +940,23 @@ impl UiNode {
     }
 }
 
+fn default_timer_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiTimerSpec {
+    pub id: String,
+    pub interval_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+    #[serde(default = "default_timer_enabled")]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiDoc {
@@ -975,6 +992,8 @@ pub struct UiDoc {
     pub footer: Option<Box<UiNode>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timers: Vec<UiTimerSpec>,
     /// Internal per-id revision counter bumped when a control's `value`, `checked`,
     /// or `collapsed` field is explicitly patched so the UI still syncs even if the
     /// target value equals the document's original value.

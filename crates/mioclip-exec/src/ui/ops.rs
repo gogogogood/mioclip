@@ -151,6 +151,8 @@ pub enum UiOp {
         source: PatchField<String>,
         #[serde(default, skip_serializing_if = "PatchField::is_absent")]
         copy_text: PatchField<String>,
+        #[serde(default, skip_serializing_if = "PatchField::is_absent")]
+        timers: PatchField<Vec<crate::ui::schema::UiTimerSpec>>,
     },
     Toast {
         message: String,

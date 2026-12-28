@@ -659,12 +659,28 @@ globalThis.mioclip = {{
         writeImage: function(path) {{
             return !!__mioclip_native_clip_write_image(String(path == null ? "" : path));
         }},
+        readImage: function() {{
+            var raw = __mioclip_native_clip_read_image();
+            return raw ? JSON.parse(raw) : null;
+        }},
         get text() {{
             return __mioclip_native_clip_read();
         }},
         set text(val) {{
             __mioclip_native_clip_write(String(val));
         }}
+    }},
+    notify: function(titleOrOpts, body) {{
+        if (titleOrOpts && typeof titleOrOpts === "object") {{
+            return !!__mioclip_native_notify(
+                String(titleOrOpts.title == null ? "" : titleOrOpts.title),
+                String(titleOrOpts.body == null ? "" : titleOrOpts.body)
+            );
+        }}
+        return !!__mioclip_native_notify(
+            String(titleOrOpts == null ? "" : titleOrOpts),
+            String(body == null ? "" : body)
+        );
     }},
     run: function(cmd, args, opts) {{
         return JSON.parse(__mioclip_native_run(String(cmd), JSON.stringify(args || []), JSON.stringify(opts || {{}})));
@@ -697,6 +713,16 @@ globalThis.mioclip = {{
             var res = JSON.parse(__mioclip_native_fs_remove(String(path)));
             if (!res.ok) throw new Error(res.error || "fs.remove failed");
             return !!res.value;
+        }},
+        readBase64: function(path) {{
+            var res = JSON.parse(__mioclip_native_fs_read_base64(String(path)));
+            if (!res.ok) throw new Error(res.error || "fs.readBase64 failed");
+            return res.value;
+        }},
+        writeBase64: function(path, b64) {{
+            var res = JSON.parse(__mioclip_native_fs_write_base64(String(path), String(b64 == null ? "" : b64)));
+            if (!res.ok) throw new Error(res.error || "fs.writeBase64 failed");
+            return res.bytes;
         }}
     }},
     storage: Object.assign(__mioclip_make_storage("local", true), {{
@@ -845,6 +871,7 @@ globalThis.popclip = {{
     showFailure: globalThis.mioclip.showFailure,
     showSettings: globalThis.mioclip.showSettings,
     showImage: globalThis.mioclip.showImage,
+    notify: globalThis.mioclip.notify,
     showUI: globalThis.mioclip.showUI,
     patchUI: globalThis.mioclip.patchUI,
     setUIState: globalThis.mioclip.setUIState,

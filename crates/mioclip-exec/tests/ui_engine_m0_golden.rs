@@ -1,4 +1,4 @@
-//! M0-B Protocol Golden Tests (RFC v2.3 · Frozen).
+//! M0-B Protocol Golden Tests (RFC · Frozen).
 //!
 //! - G01–G04, G13–G14 anchor directly to the existing V1 `mioclip_exec::ui` types.
 //! - G05–G12 live in an isolated experimental module `proto` so formal `card.rs`
@@ -277,7 +277,7 @@ fn g13_existing_multi_engine_translate_doc_and_mixed_patch_compat() {
     assert!(!*collapsed && !common.hidden.is_hidden());
     assert_eq!(children.len(), 1);
 
-    // Experimental RFC v2.3 normalization rule: mixed patch expands atomically; conflicts reject.
+    // Experimental RFC normalization rule: mixed patch expands atomically; conflicts reject.
     let expanded = proto::normalize_js_patch(
         "google",
         json!({
@@ -304,7 +304,7 @@ fn g13_existing_multi_engine_translate_doc_and_mixed_patch_compat() {
 
 #[test]
 fn g14_existing_event_payload_and_hidden_field_snapshot_compat() {
-    // Hidden form fields remain present in defaults/event snapshots (RFC v2.3 §4.2).
+    // Hidden form fields remain present in defaults/event snapshots (RFC §4.2).
     let doc = serde_json::from_value::<UiDoc>(json!({
         "blocks": [
             { "type": "input", "id": "token", "value": "secret-val", "hidden": true },
@@ -351,7 +351,7 @@ fn g14_existing_event_payload_and_hidden_field_snapshot_compat() {
     assert_eq!(round_trip, ev);
 }
 
-/// Experimental standalone RFC v2.3 protocol module (does not modify `card.rs`).
+/// Experimental standalone RFC protocol module (does not modify `card.rs`).
 mod proto {
     use std::fmt;
 

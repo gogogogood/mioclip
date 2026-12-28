@@ -24,12 +24,13 @@ pub use runtime::{
     WindowId,
 };
 pub use sanitize::{
-    MAX_BATCH_OPS, MAX_DEPTH, MAX_NODES, MAX_STATE_BYTES, MAX_TEXT_CHARS, MAX_UPDATE_JSON_BYTES,
-    MAX_VIEW_STACK, MAX_VIEW_TEXT_BYTES, interpolate_template, interpolate_ui_values,
-    sanitize_input_value, sanitize_input_value_with_multiline,
+    MAX_BATCH_OPS, MAX_DEPTH, MAX_NODES, MAX_STATE_BYTES, MAX_TEXT_CHARS, MAX_TIMER_INTERVAL_MS,
+    MAX_TIMERS_PER_VIEW, MAX_UPDATE_JSON_BYTES, MAX_VIEW_STACK, MAX_VIEW_TEXT_BYTES,
+    MIN_TIMER_INTERVAL_MS, interpolate_template, interpolate_ui_values, sanitize_input_value,
+    sanitize_input_value_with_multiline,
 };
 pub use schema::{
     BubbleWindowOpts, ConfirmSpec, NodeCommon, NodeStyle, NodeVisibility, ScrollToSpec, StyleRef,
     ToastSpec, UiActionRef, UiActionSpec, UiColor, UiDoc, UiEventPayload, UiMenuItem, UiNode,
-    UiPadding, UiRect, UiSelectOption, UiTabItem,
+    UiPadding, UiRect, UiSelectOption, UiTabItem, UiTimerSpec,
 };

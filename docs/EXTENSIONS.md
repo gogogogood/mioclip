@@ -64,7 +64,7 @@ MioClip 在启动时会自动扫描并加载用户扩展目录：
 | `author` | `string \| object` | 否 | 作者署名（如 `{ name, url }`），用于扩展商店展示 |
 | `platforms` | `list<string>` | 否 | 支持的操作系统平台限制（`windows` / `macos` / `linux`）。未声明则默认全平台激活 |
 | `entitlements` | `list<string>` | 否 | 声明所需权限（如 `[clipboard]`，配合 `events: [clipboard.change]`） |
-| `events` | `list<string>` | 否 | 声明常驻后台事件订阅（如 `[clipboard.change]`，需导出 `onStart`/`onEvent`/`onStop`） |
+| `events` | `list<string>` | 否 | 声明常驻后台事件订阅（如 `[clipboard.change, timer.minute]`，需导出 `onStart`/`onEvent`/`onStop`；`timer.minute` 无需 `entitlements`） |
 | `commands` | `list<Command>` | 否 | 独立 **Tools Bar** 命令列表：`{ id, title?, mode?: "panel" \| "silent", icon? }`（模块导出 `populateCommand` 即自动启用动态子菜单，无需 YAML 开关） |
 | `settings ui` | `boolean` | 否 | 设为 `true` 时使用 JS 模块导出的 `settingsUI` / `onSettingsAction` 渲染自定义设置页 |
 | `position mode` | `string` | 否 | 默认弹窗定位模式：`"cursor"` / `"remember"` / `"perScreen"` |
@@ -76,7 +76,7 @@ MioClip 在启动时会自动扫描并加载用户扩展目录：
 ### 2.1 图标声明与自定义 (`icon`)
 详见 [ICONS.md](./ICONS.md)。支持 6 类图标来源：
 * **`labeled:<icon>` 图文并显前缀**：在动作条/工具条/子菜单并排显示图标与文字（可与 `iconify:`、`appicon:`、内联 `<svg>` 组合）。
-* **`appicon:<path>` 原生应用图标**：跨平台后台异步提取（Windows 解析 `.lnk`/`.exe` 且去除快捷方式角标、macOS `.app`、Linux `.desktop`），仅在动作条/工具条与 UI Engine v2 卡片启用（扩展管理列表默认禁用）。
+* **`appicon:<path>` 原生应用图标**：跨平台后台异步提取（Windows 解析 `.lnk`/`.exe` 且去除快捷方式角标、macOS `.app`、Linux `.desktop`），仅在动作条/工具条与声明式 UI 卡片启用（扩展管理列表默认禁用）。
 * **`iconify:<prefix>:<name>` 在线图标**：支持 Iconify 在线搜索、本地磁盘缓存（`local/icon-cache/`）与多镜像回退，未命中缓存时回退至最接近的内置图标。
 * **内联 `<svg>` 与 `file:<rel>.svg`**：上限 **4 KiB（4096 B）**、最多 **128** 个图元，支持 `preserve-color` 修饰符；未指定颜色时自动注入 `fill="currentColor"`。
 * **内置矢量图标库（125 个 Lucide 图标）**：例如 `search`、`copy`、`translate`、`sparkles`、`code`、`terminal`、`globe`、`rocket` 等，兼容 `camelCase` / `kebab-case` 与常用别名。
@@ -160,7 +160,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.context` | `object` | `{ appName, appIdentifier, process, platform, language, appVersion, extensionDir, dataDir, cacheDir, canPaste, canCut, hasFormatting }`（首次读取按需创建：`dataDir` 位于 `local/data/<ext_id>/`，用于用户数据且不会被「清除缓存数据」删除；`cacheDir` 位于 `local/cache/<ext_id>/`，用于可重建缓存并可由「清除缓存数据」一键清理） |
 | `mioclip.options.<id>` | `string \| boolean \| number` | 获取用户在设置界面配置的对应选项值（`list` 为 JSON 数组字符串） |
 | `mioclip.item` | `object \| null` | 通过 `from option` 展开的动态列表动作点击时注入当前条目对象（字段已按 schema 归一化为原生类型） |
-| `mioclip.fs` | `object` | 跨平台 UTF-8 文本文件 API（上限 `4 MiB`，支持 `~` 与环境变量展开、原子写入、`dataDir`/`cacheDir` 均受 `200 MiB` 配额约束）：`exists(path)`、`readText(path)`、`writeText(path, content)`、`appendText(path, content)`、`remove(path)`（**仅限删除当前扩展 `dataDir` 或 `cacheDir` 内文件**） |
+| `mioclip.fs` | `object` | 跨平台文件 API（文本上限 `4 MiB`、Base64 二进制上限 `8 MiB`，支持 `~` 与环境变量展开、原子写入、`dataDir`/`cacheDir` 均受 `200 MiB` 配额约束，屏蔽密钥存储目录）：`exists(path)`、`readText(path)`、`writeText(path, content)`、`appendText(path, content)`、`readBase64(path)`、`writeBase64(path, b64)`（自动剥离 `data:*;base64,` 前缀与空白，返回写入字节数）、`remove(path)`（**仅限删除当前扩展 `dataDir` 或 `cacheDir` 内文件**） |
 | `mioclip.storage` | `object` | 按扩展隔离的本机 KV 缓存（存于 `local/storage/`，上限 256 键 / `256 KiB`，支持嵌套 JSON 对象/数组与可选 TTL）：`get(key?)`（不传返回全部对象）、`set(key, val, { ttl? })` / `set(obj, { ttl? })`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.sync` | `object` | 按扩展隔离的**可同步 JSON 存储**（存于 `sync_storage/`，上限 256 键 / `256 KiB`，不支持 TTL，随本地备份与 WebDAV/S3 云同步自动同步；敏感密钥请使用 `Config.yaml` `type: secret` 或 `mioclip.storage.secret`）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.secret` | `object` | 按扩展严格隔离的**系统加密密钥存储**（存于 `local/secret_storage/`，Windows 使用绑定扩展 ID entropy 的 DPAPI `dpapi-scoped:`、macOS/Linux 使用带扩展命名空间的 Keychain/Secret Service；上限 256 键 / `256 KiB`，不支持 TTL、**默认不进云同步**，仅在备份/云同步勾选「包含/同步扩展密钥」时与 `type: secret` 一并解密打包并在目标设备重新加密恢复，**不会被「清除缓存数据」删除**，`populate` 与 `mioclip.fs.*` / `mioclip.download` 禁止访问）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
@@ -171,6 +171,8 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.openPath(path, opts?)` | `function(path, { reveal? })` | 非阻塞打开本地文件/应用/文件夹，或 `reveal: true` 在文件管理器中定位 |
 | `mioclip.openHtml(html)` | `function(html: string)` | 将自包含 HTML（上限 `512 KiB`）写入临时预览目录并在浏览器中打开 |
 | `mioclip.clipboard.writeImage(path)` | `function(path: string): boolean` | 将本地图片文件写入剪贴板（屏蔽敏感密钥路径） |
+| `mioclip.clipboard.readImage()` | `function(): { path, width, height, bytes } \| null` | 按需读取剪贴板图片并以 SHA-256 去重 PNG 落盘到 `<cacheDir>/clipboard/`，无图片时返回 `null` |
+| `mioclip.notify(titleOrOpts, body?)` | `function(title \| { title, body }, body?): boolean` | 非阻塞发送跨平台系统通知（别名 `popclip.notify`；`title ≤ 128`、`body ≤ 512`，5 秒最多 5 条防刷屏限流；Windows WinRT Toast / macOS `osascript` / Linux `notify-send`） |
 | `mioclip.triggerActions(text)` | `function(text: string): boolean` | 将非空文本交给划词动作条弹出处理 |
 | `mioclip.dialog` | `object` | **异步 Promise** 原生文件/文件夹对话框（单飞锁、暂停脚本超时至 30 分钟、`populate`/`populateCommand` 中禁用）：`openFile(opts?)`、`openFolder(opts?)`、`saveFile(opts?)` |
 | `mioclip.pressKey(combo)` | `function(combo: string)` | 模拟硬件按键（如 `mioclip.pressKey("ctrl c")`） |
@@ -255,6 +257,28 @@ await mioclip.fetch("https://api.example.com/v1/chat/completions", {
 });
 ```
 使用 `XMLHttpRequest` 时可通过 `xhr.timeout = 20000` 设置请求超时（同样受上限钳制）。
+
+**磁盘直传上传（`bodyFile` / `multipart`，上限 `20 MiB`）**：Rust 侧直接读盘发送并拦截敏感密钥路径，无需在 QuickJS 中缓存大体积 Base64/字节数组：
+```javascript
+// 1. 读取剪贴板图片并按 RFC 7578 multipart/form-data 直传
+const img = mioclip.clipboard.readImage();
+if (img) {
+  await mioclip.fetch("https://api.example.com/upload", {
+    method: "POST",
+    multipart: [
+      { name: "source", value: "mioclip" },
+      { name: "file", filePath: img.path, filename: "clip.png", contentType: "image/png" }
+    ]
+  });
+  // 2. 或直接上传原始文件字节
+  await mioclip.fetch("https://api.example.com/raw", {
+    method: "POST",
+    headers: { "Content-Type": "image/png" },
+    bodyFile: img.path
+  });
+  mioclip.notify("上传完成", `${img.width}×${img.height}`);
+}
+```
 
 | API | 当前执行语义 |
 | :--- | :--- |

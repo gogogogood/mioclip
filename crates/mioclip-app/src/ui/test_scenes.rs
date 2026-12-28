@@ -1718,3 +1718,472 @@ pub fn ui_menu_showcase_window() -> impl IntoElement {
         .open(true)
         .content(content)
 }
+
+/// Real-window end-to-end test scene for the three new v0.6.0 JS/UI capabilities:
+/// 1. Host-managed per-view timers (`UiDoc.timers` + `setMeta.timers: null` + push/pop pause)
+/// 2. Cross-platform OS notifications (`mioclip.notify` + sliding-window burst limit)
+/// 3. Clipboard image read/write + Base64 FS + disk-streamed `multipart` / `bodyFile` upload
+pub fn v060_apis_showcase_window() -> impl IntoElement {
+    use base64::Engine as _;
+    use std::io::{Cursor, Read, Write};
+    use std::net::TcpListener;
+
+    crate::backend::ensure_live_host_bridge();
+
+    // Start a tiny loopback HTTP server that inspects multipart/raw PNG uploads.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback upload server");
+    let port = listener.local_addr().expect("upload server addr").port();
+    let upload_url = format!("http://127.0.0.1:{port}/upload");
+    let _ = std::thread::Builder::new()
+        .name("v060-test-upload-server".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut buf = Vec::with_capacity(4096);
+                let mut tmp = [0u8; 2048];
+                let header_end = loop {
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break Some(pos + 4);
+                    }
+                    match stream.read(&mut tmp) {
+                        Ok(0) | Err(_) => break None,
+                        Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                    }
+                };
+                let Some(h_end) = header_end else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&buf[..h_end]);
+                let mut content_length = 0usize;
+                let mut content_type = String::new();
+                for line in headers.lines() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        let key = k.trim().to_ascii_lowercase();
+                        if key == "content-length" {
+                            content_length = v.trim().parse().unwrap_or(0);
+                        } else if key == "content-type" {
+                            content_type = v.trim().to_owned();
+                        }
+                    }
+                }
+                while buf.len() < h_end + content_length {
+                    match stream.read(&mut tmp) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                    }
+                }
+                let body_end = (h_end + content_length).min(buf.len());
+                let body = &buf[h_end..body_end];
+                let is_multipart = content_type
+                    .to_ascii_lowercase()
+                    .starts_with("multipart/form-data");
+                let has_png = body.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n");
+                let has_field = body.windows(9).any(|w| w == b"v060-real");
+                let resp_body = json!({
+                    "ok": true,
+                    "isMultipart": is_multipart,
+                    "hasPng": has_png,
+                    "hasField": has_field,
+                    "bytes": body.len(),
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+    // Generate a crisp 32x32 PNG test image with a blue/teal gradient and white border.
+    let mut img = image::RgbaImage::new(32, 32);
+    for y in 0..32u32 {
+        for x in 0..32u32 {
+            let px = if !(2..30).contains(&x) || !(2..30).contains(&y) {
+                image::Rgba([255, 255, 255, 255])
+            } else {
+                let r = (x * 4) as u8;
+                let g = (110 + y * 4) as u8;
+                let b = (220 - x * 2) as u8;
+                image::Rgba([r, g, b, 255])
+            };
+            img.put_pixel(x, y, px);
+        }
+    }
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .expect("encode 32x32 png");
+    let seed_png_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+
+    let tmp_root = std::env::temp_dir().join("mioclip-v060-apis-showcase");
+    let local_dir = tmp_root.join("local");
+    let sync_dir = tmp_root.join("sync");
+    let secret_dir = tmp_root.join("secret_storage");
+    let data_dir = tmp_root.join("data");
+    let _ = std::fs::remove_dir_all(&tmp_root);
+    let ext_id = "com.mioclip.test.v060-apis".to_owned();
+
+    let source_code = r##"
+const TIMER_SPEC = [{ id: "live_clock", intervalMs: 250, action: "onTick", payload: { tag: "clock" } }];
+
+module.exports = {
+  settingsUI: function() {
+    mioclip.storage.set("totalTicks", 0);
+    return {
+      title: "v0.6.0 API Real Test",
+      timers: TIMER_SPEC,
+      blocks: [
+        { type: "text", id: "sec_timer", text: "1. Host-Managed Timers", style: { fontWeight: "semibold" } },
+        { type: "text", id: "timer_status", text: "Timer ticks: 0" },
+        {
+          type: "row",
+          gap: "sm",
+          children: [
+            { type: "button", id: "btn_stop_timer", label: "停止定时", action: "btn_stop_timer" },
+            { type: "button", id: "btn_resume_timer", label: "恢复定时", action: "btn_resume_timer" },
+            { type: "button", id: "btn_push_sub", label: "进入子页", action: "btn_push_sub" }
+          ]
+        },
+        { type: "divider" },
+        { type: "text", id: "sec_notify", text: "2. Cross-Platform System Notification", style: { fontWeight: "semibold" } },
+        { type: "text", id: "notify_status", text: "Notify: idle" },
+        {
+          type: "row",
+          gap: "sm",
+          children: [
+            { type: "button", id: "btn_notify_once", label: "发送通知", action: "btn_notify_once" },
+            { type: "button", id: "btn_notify_burst", label: "测试限流", action: "btn_notify_burst" }
+          ]
+        },
+        { type: "divider" },
+        { type: "text", id: "sec_img", text: "3. Clipboard Image + Base64 + Upload", style: { fontWeight: "semibold" } },
+        { type: "text", id: "img_status", text: "Image: idle" },
+        { type: "text", id: "upload_status", text: "Upload: idle" },
+        { type: "image", id: "preview_img", src: "", width: 72, height: 72, hidden: "collapse" },
+        { type: "button", id: "btn_img_pipeline", label: "运行图片流水线", action: "btn_img_pipeline" }
+      ]
+    };
+  },
+  onSettingsAction: async function(ev, options) {
+    var act = (ev && (ev.action || ev.id)) || "";
+    if (act === "onTick") {
+      var prev = Number(mioclip.storage.get("totalTicks") || 0);
+      var next = prev + 1;
+      mioclip.storage.set("totalTicks", next);
+      var seq = (ev.payload && ev.payload.tick) || 0;
+      mioclip.patchUI([{ op: "patchNode", id: "timer_status", patch: { text: "Timer ticks: " + next + " (seq=" + seq + ")" } }]);
+      return;
+    }
+    if (act === "btn_stop_timer") {
+      mioclip.patchUI([{ op: "setMeta", timers: null }]);
+      return;
+    }
+    if (act === "btn_resume_timer") {
+      mioclip.patchUI([{ op: "setMeta", timers: TIMER_SPEC }]);
+      return;
+    }
+    if (act === "btn_push_sub") {
+      mioclip.pushUI({
+        title: "子视图（暂停父定时器）",
+        blocks: [
+          { type: "text", id: "sub_hint", text: "SubView Active - Parent Timer Paused" }
+        ]
+      });
+      return;
+    }
+    if (act === "btn_notify_once") {
+      var ok = mioclip.notify({ title: "MioClip v0.6.0 实测", body: "真实 UI 触发系统通知成功" });
+      mioclip.patchUI([{ op: "patchNode", id: "notify_status", patch: { text: "Notify: single=" + ok } }]);
+      return;
+    }
+    if (act === "btn_notify_burst") {
+      var okCount = 0;
+      var droppedCount = 0;
+      for (var i = 1; i <= 6; i++) {
+        if (mioclip.notify("MioClip Burst", "#" + i)) okCount++;
+        else droppedCount++;
+      }
+      mioclip.patchUI([{ op: "patchNode", id: "notify_status", patch: { text: "Notify: burst ok=" + okCount + " dropped=" + droppedCount } }]);
+      return;
+    }
+    if (act === "btn_img_pipeline") {
+      var seedPath = mioclip.context.cacheDir + "/seed.png";
+      var written = mioclip.fs.writeBase64(seedPath, "data:image/png;base64," + options.seedPngB64);
+      var copied = mioclip.clipboard.writeImage(seedPath);
+      var img = copied ? mioclip.clipboard.readImage() : null;
+      if (!copied || !img) {
+        mioclip.patchUI([{ op: "patchNode", id: "img_status", patch: { text: "Image: fail copied=" + copied + " img=" + !!img } }]);
+        return;
+      }
+      var b64 = mioclip.fs.readBase64(img.path);
+      var b64Ok = typeof b64 === "string" && b64.indexOf("iVBORw0KGgo") === 0;
+      mioclip.patchUI([
+        { op: "patchNode", id: "preview_img", patch: { src: img.path, hidden: false } },
+        { op: "patchNode", id: "img_status", patch: { text: "Image: OK " + img.width + "x" + img.height + " b64=" + b64Ok + " written=" + written } }
+      ]);
+      var r1 = await mioclip.fetch(options.uploadUrl, {
+        method: "POST",
+        multipart: [
+          { name: "note", value: "v060-real" },
+          { name: "file", filePath: img.path, filename: "clip.png", contentType: "image/png" }
+        ]
+      });
+      var j1 = JSON.parse(await r1.text());
+      var r2 = await mioclip.fetch(options.uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        bodyFile: img.path
+      });
+      var j2 = JSON.parse(await r2.text());
+      mioclip.patchUI([{
+        op: "patchNode",
+        id: "upload_status",
+        patch: {
+          text: "Upload: mp=" + (j1.isMultipart && j1.hasPng && j1.hasField) + " raw=" + (!j2.isMultipart && j2.hasPng) + " bytes=" + j2.bytes
+        }
+      }]);
+    }
+  }
+};
+"##;
+
+    let script_src = mioclip_ext::model::ScriptSource::Inline(source_code.to_owned());
+    let mut opts = std::collections::HashMap::new();
+    opts.insert("uploadUrl".to_owned(), upload_url);
+    opts.insert("seedPngB64".to_owned(), seed_png_b64);
+
+    fn make_inv(o: &std::collections::HashMap<String, String>) -> mioclip_exec::Invocation<'_> {
+        mioclip_exec::Invocation {
+            full_text: "v060",
+            matched: "v060",
+            html: None,
+            markdown: None,
+            options: o,
+            boolean_options: None,
+            number_options: None,
+            item: None,
+            modifiers: mioclip_ext::keycombo::Modifiers::default(),
+            can_paste: false,
+            can_cut: false,
+            app_name: "MioClip Test",
+            process: "MioClip.exe",
+            copy_shortcut: mioclip_core::manifest::CopyShortcut::default(),
+            paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
+            paste_settle_ms: None,
+        }
+    }
+
+    let init_doc = {
+        let inv = make_inv(&opts);
+        match mioclip_exec::with_extension_scope_full(
+            Some(local_dir.clone()),
+            Some(sync_dir.clone()),
+            Some(secret_dir.clone()),
+            Some(data_dir.clone()),
+            ext_id.clone(),
+            || {
+                mioclip_exec::module_rt::execute_module_settings_ui(
+                    &script_src,
+                    None,
+                    None,
+                    None,
+                    &inv,
+                )
+            },
+        ) {
+            Ok(mioclip_exec::Effect::ShowUi(doc)) => *doc,
+            Ok(_) => serde_json::from_value(json!({
+                "title": "v0.6.0 API Real Test",
+                "blocks": [{ "type": "text", "text": "settingsUI returned non-UI effect", "tone": "danger" }]
+            }))
+            .expect("fallback doc"),
+            Err(e) => serde_json::from_value(json!({
+                "title": "v0.6.0 API Real Test",
+                "blocks": [{ "type": "text", "text": format!("settingsUI error: {e}"), "tone": "danger" }]
+            }))
+            .expect("fallback doc"),
+        }
+    };
+
+    let sess = UiSessionHandle::new(TEST_WINDOW_ID, init_doc);
+    let seq = stored(0_u64);
+    let exec_seq = stored(1_u64);
+
+    let cbs = {
+        let sess_ev = sess.clone();
+        let src_ev = script_src.clone();
+        let l_dir = local_dir.clone();
+        let s_dir = sync_dir.clone();
+        let sec_dir = secret_dir.clone();
+        let d_dir = data_dir.clone();
+        let eid = ext_id.clone();
+        let opts_ev = opts.clone();
+        UiCallbacks {
+            on_event_for_view: Rc::new(move |vid, vgen, _src, ev| {
+                let next_seq = |s: &Stored<u64>| {
+                    s.try_with(|n| {
+                        *n += 1;
+                        *n
+                    })
+                    .unwrap_or(1)
+                };
+                let exec_id = ExecutionId(next_seq(&exec_seq));
+                sess_ev.ensure_execution_registered(exec_id, vid, vgen);
+                let inv = make_inv(&opts_ev);
+                let updates = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let u_cb = std::sync::Arc::clone(&updates);
+                let _ = mioclip_exec::with_extension_scope_full(
+                    Some(l_dir.clone()),
+                    Some(s_dir.clone()),
+                    Some(sec_dir.clone()),
+                    Some(d_dir.clone()),
+                    eid.clone(),
+                    || {
+                        mioclip_exec::with_live_ui(
+                            std::sync::Arc::new(move |upd, ign| {
+                                u_cb.lock().unwrap().push((upd, ign));
+                            }),
+                            || {
+                                mioclip_exec::module_rt::execute_module_settings_ui(
+                                    &src_ev,
+                                    None,
+                                    Some(&ev),
+                                    None,
+                                    &inv,
+                                )
+                            },
+                        )
+                    },
+                );
+                let collected = std::mem::take(&mut *updates.lock().unwrap());
+                for (upd, ign) in collected {
+                    sess_ev.apply_envelope(UiEnvelope {
+                        window_id: TEST_WINDOW_ID,
+                        view_id: vid,
+                        generation: vgen,
+                        execution_id: exec_id,
+                        sequence: next_seq(&seq),
+                        update: upd,
+                        single_entry_ignore_missing: ign,
+                    });
+                }
+            }),
+            ..Default::default()
+        }
+    };
+
+    let content = move || {
+        let s_back_vis = sess.clone();
+        let s_back_title = sess.clone();
+        let s_back_act = sess.clone();
+        let sess_render = sess.clone();
+        let cbs_render = cbs.clone();
+        view()
+            .flex_1()
+            .w_full()
+            .h_full()
+            .bg(move || theme().background)
+            .p(px(12.0))
+            .child(
+                view()
+                    .w_full()
+                    .flex_1()
+                    .p(px(12.0))
+                    .gap(px(8.0))
+                    .rounded(px(12.0))
+                    .bg(move || theme().card)
+                    .border_1()
+                    .border_color(move || theme().border)
+                    .shadow_md()
+                    .child(when(
+                        move || s_back_vis.stack_depth_sig.get() > 1,
+                        move || {
+                            let s_pop = s_back_act.clone();
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    nsh_base::button()
+                                        .test_id("ext-custom-settings-back")
+                                        .h(px(24.0))
+                                        .px(px(8.0))
+                                        .rounded(px(6.0))
+                                        .border_1()
+                                        .border_color(move || theme().border)
+                                        .bg(AdaptiveColor::new(
+                                            rgb(0xFFFFFF).opacity(0.82),
+                                            rgb(0xFFFFFF).opacity(0.08),
+                                        ))
+                                        .hover(|s| {
+                                            s.bg(AdaptiveColor::new(
+                                                rgb(0x000000).opacity(0.06),
+                                                rgb(0xFFFFFF).opacity(0.14),
+                                            ))
+                                        })
+                                        .active(|s| s.opacity(0.80))
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(4.0))
+                                        .on_press(move || {
+                                            let _ = s_pop.pop_view_user();
+                                        })
+                                        .child(crate::ui::icons::icon(
+                                            crate::ui::icons::IconName::ChevronLeft,
+                                            13.0,
+                                            1.9,
+                                            crate::ui::surface::text_primary,
+                                        ))
+                                        .child(
+                                            text("返回")
+                                                .text_size(px(12.0))
+                                                .text_color(crate::ui::surface::text_primary),
+                                        ),
+                                )
+                                .child(when(
+                                    move || {
+                                        s_back_title.top_meta_sig.with(|m| {
+                                            m.title.as_deref().is_some_and(|t| !t.is_empty())
+                                        })
+                                    },
+                                    move || {
+                                        text(move || {
+                                            s_back_title
+                                                .top_meta_sig
+                                                .with(|m| m.title.clone().unwrap_or_default())
+                                        })
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(crate::ui::surface::text_primary)
+                                        .number_of_lines(1)
+                                    },
+                                ))
+                        },
+                    ))
+                    .child(
+                        render_ui_session(
+                            sess_render,
+                            "v060".to_owned(),
+                            false,
+                            Some(580.0),
+                            cbs_render,
+                        )
+                        .flex_1(),
+                    ),
+            )
+    };
+
+    app_window()
+        .id("main")
+        .kind(WindowKind::Normal)
+        .title("MioClip · v0.6.0 API Real Test")
+        .default_size(size(px(520.0), px(640.0)))
+        .default_position(WindowPosition::Center)
+        .open(true)
+        .content(content)
+}

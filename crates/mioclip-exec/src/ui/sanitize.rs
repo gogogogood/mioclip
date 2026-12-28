@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::ui::schema::{
     NodeCommon, StyleRef, UiActionRef, UiActionSpec, UiDoc, UiMenuItem, UiNode, UiRect,
-    UiSelectOption,
+    UiSelectOption, UiTimerSpec,
 };
 
 pub const MAX_NODES: usize = 8_192;
@@ -18,6 +18,39 @@ pub const MAX_UPDATE_JSON_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_BATCH_OPS: usize = 128;
 pub const MAX_VIEW_STACK: usize = 4;
 pub const MAX_INTERP_DEPTH: usize = 4;
+pub const MAX_TIMERS_PER_VIEW: usize = 8;
+pub const MIN_TIMER_INTERVAL_MS: u64 = 250;
+pub const MAX_TIMER_INTERVAL_MS: u64 = 3_600_000;
+const MAX_TIMER_PAYLOAD_BYTES: usize = 16 * 1024;
+
+pub(crate) fn sanitize_timers(timers: Vec<UiTimerSpec>) -> Vec<UiTimerSpec> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(timers.len().min(MAX_TIMERS_PER_VIEW));
+    for mut t in timers {
+        if out.len() >= MAX_TIMERS_PER_VIEW {
+            break;
+        }
+        let id: String = t.id.trim().chars().take(64).collect();
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        t.id = id;
+        t.interval_ms = t
+            .interval_ms
+            .clamp(MIN_TIMER_INTERVAL_MS, MAX_TIMER_INTERVAL_MS);
+        t.action = t.action.and_then(|a| {
+            let trimmed: String = a.trim().chars().take(64).collect();
+            (!trimmed.is_empty()).then_some(trimmed)
+        });
+        if let Some(p) = &t.payload
+            && json_byte_size(p) > MAX_TIMER_PAYLOAD_BYTES
+        {
+            t.payload = None;
+        }
+        out.push(t);
+    }
+    out
+}
 
 pub(crate) fn clamp_text(s: &mut String) {
     if s.chars().count() > MAX_TEXT_CHARS {
@@ -659,6 +692,7 @@ impl UiDoc {
             act.clamp();
         }
         sanitize_action_map(&mut self.shortcuts);
+        self.timers = sanitize_timers(self.timers);
         let mut count = 0usize;
         if let Some(header) = &mut self.header {
             sanitize_node(header, 0, &mut count)?;

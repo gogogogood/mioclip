@@ -9,7 +9,7 @@
 
 当前技术栈为纯 Rust（edition 2024，`resolver = "3"`）+ **NSH (`0.11.1`)** + **`resvg` (`0.51.0`)** + **`quickjs-jit`**，工作区采用 5-crate 单向分层：
 
-- `mioclip-app` —— 桌面主界面、动作条、工具条、UI Engine v2、托盘、设置、安装器、同步与更新（NSH）
+- `mioclip-app` —— 桌面主界面、动作条、工具条、声明式 UI 引擎、托盘、设置、安装器、同步与更新（NSH）
 - `mioclip-runtime` —— 配置读写、规则订阅、同步边界与运行时状态协调
 - `mioclip-core` —— 选区捕获引擎（钩子、手势、Win32/MSAA 直读、UIA / `ElementFromPoint` / OLE 剪贴板兜底）
 - `mioclip-ext` —— 扩展配置解析、匹配管线、URL 模板、按键翻译（纯函数）
@@ -19,7 +19,7 @@
 |---|---|---|
 | **选区引擎（Windows）** | ✅ 已完成 | Win32 `Edit`/`RichEdit`/WinForms/Delphi 直读 + MSAA 角色/密码检测（fail-closed）→ UIA（含 Chromium 冷启动唤醒重试）→ `ElementFromPoint` → OLE/Win32 剪贴板兜底与安全还原；5s+4s 连续拖拽续期 |
 | **桌面界面、工具条与引导** | ✅ 已完成 | NSH 主窗口 + 动作条 + 独立 **Tools Bar**（中键长按防游戏误触、热键、`tools_rules`）、独立剪贴板热键、交互式首次使用引导、UI 缩放、中英双语 i18n |
-| **UI 引擎 v2 与扩展生态** | ✅ 已完成 | 19 个原语（含 `menu` / `progress`）、原子 `patchUI(ops[])`、`ViewStack`、可缩放无边框窗口、`positionMode`、`settings ui: true`、`commands` + `populateCommand`、常驻事件 VM + `notifyUI`、异步 `fetch`/`download`/`dialog`、`storage.sync`/`secret`、`appicon:` / `labeled:`、应用内商店与批量更新 |
+| **声明式 UI 引擎与扩展生态** | ✅ 已完成 | 19 个原语（含 `menu` / `progress`）、原子 `patchUI(ops[])`、`ViewStack`、可缩放无边框窗口、`positionMode`、`settings ui: true`、`commands` + `populateCommand`、常驻事件 VM + `notifyUI`、异步 `fetch`/`download`/`dialog`、`storage.sync`/`secret`、`appicon:` / `labeled:`、应用内商店与批量更新 |
 | **诊断日志与可观测性** | ✅ 已完成 | 有界 `5 MiB` 诊断日志查看器（异步写入、panic 崩溃日志、源筛选含 `ext:<id>`、防抖搜索、详细日志开关） |
 | **规则与订阅** | ✅ 已完成 | 应用/网址/工具条规则、600ms LRU 缓存、规则订阅管理（`.miocliprules` 文件关联） |
 | **安全与同步** | ✅ 已完成 | `secrets.json` 与 `secret_storage/` 系统加密（Windows DPAPI / macOS Keychain）、WebDAV / S3 云同步与备份 |

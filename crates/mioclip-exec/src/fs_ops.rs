@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 /// Safety limit on read/write/append text file size (4 MiB).
 pub const MAX_TEXT_FILE_BYTES: usize = 4 * 1024 * 1024;
+/// Safety limit on decoded binary file size for `readBase64` / `writeBase64` (8 MiB).
+pub const MAX_BINARY_FILE_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) fn resolve_path(raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
@@ -140,6 +142,24 @@ fn enforce_local_dir_quota(path: &Path, new_file_bytes: u64) -> Result<(), Strin
     Ok(())
 }
 
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mioclip");
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_name = format!(".{file_name}.mioclip-tmp-{}-{seq}", std::process::id());
+    let tmp_path = path.with_file_name(tmp_name);
+    if std::fs::write(&tmp_path, bytes).is_ok() {
+        if std::fs::rename(&tmp_path, path).is_ok() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    std::fs::write(path, bytes).map_err(|e| format!("failed to write file: {e}"))
+}
+
 /// Atomically writes UTF-8 text up to [`MAX_TEXT_FILE_BYTES`], creating parent directories.
 pub fn write_text(raw_path: &str, content: &str) -> Result<(), String> {
     if content.len() > MAX_TEXT_FILE_BYTES {
@@ -153,22 +173,73 @@ pub fn write_text(raw_path: &str, content: &str) -> Result<(), String> {
     enforce_local_dir_quota(&path, content.len() as u64)?;
     ensure_parent_dir(&path)?;
     tracing::info!(bytes = content.len(), "mioclip.fs.writeText");
+    write_atomic_bytes(&path, content.as_bytes())
+}
 
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("mioclip");
-    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp_name = format!(".{file_name}.mioclip-tmp-{}-{seq}", std::process::id());
-    let tmp_path = path.with_file_name(tmp_name);
-    if std::fs::write(&tmp_path, content.as_bytes()).is_ok() {
-        if std::fs::rename(&tmp_path, &path).is_ok() {
-            return Ok(());
-        }
-        let _ = std::fs::remove_file(&tmp_path);
+/// Reads a regular file up to [`MAX_BINARY_FILE_BYTES`] and returns standard Base64.
+pub fn read_base64(raw_path: &str) -> Result<String, String> {
+    use base64::Engine as _;
+    let path = resolve_path(raw_path)?;
+    guard_not_protected_secret_path(&path)?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("failed to stat file: {e}"))?;
+    if !meta.is_file() {
+        return Err("target path is not a regular file".into());
     }
-    std::fs::write(&path, content.as_bytes()).map_err(|e| format!("failed to write file: {e}"))
+    if meta.len() > MAX_BINARY_FILE_BYTES as u64 {
+        return Err(format!(
+            "file exceeds {MAX_BINARY_FILE_BYTES} bytes limit ({} bytes)",
+            meta.len()
+        ));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("failed to read file: {e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(&bytes))
+}
+
+fn strip_data_uri_base64_prefix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some((header, payload)) = trimmed.split_once(',')
+        && header.len() >= 12
+        && header[..5].eq_ignore_ascii_case("data:")
+        && header.to_ascii_lowercase().ends_with(";base64")
+    {
+        return payload;
+    }
+    trimmed
+}
+
+/// Decodes Base64 (with optional `data:<mime>;base64,` prefix) up to
+/// [`MAX_BINARY_FILE_BYTES`] and writes it atomically. Returns bytes written.
+pub fn write_base64(raw_path: &str, raw_b64: &str) -> Result<usize, String> {
+    use base64::Engine as _;
+    let payload = strip_data_uri_base64_prefix(raw_b64);
+    let max_b64_len = (MAX_BINARY_FILE_BYTES / 3 + 2) * 4;
+    let mut cleaned = String::with_capacity(payload.len().min(max_b64_len));
+    for ch in payload.chars() {
+        if !ch.is_ascii_whitespace() {
+            if cleaned.len() >= max_b64_len {
+                return Err(format!(
+                    "decoded content exceeds {MAX_BINARY_FILE_BYTES} bytes limit"
+                ));
+            }
+            cleaned.push(ch);
+        }
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&cleaned)
+        .map_err(|e| format!("invalid base64 payload: {e}"))?;
+    if bytes.len() > MAX_BINARY_FILE_BYTES {
+        return Err(format!(
+            "content exceeds {MAX_BINARY_FILE_BYTES} bytes limit ({} bytes)",
+            bytes.len()
+        ));
+    }
+    let path = resolve_path(raw_path)?;
+    guard_not_protected_secret_path(&path)?;
+    enforce_local_dir_quota(&path, bytes.len() as u64)?;
+    ensure_parent_dir(&path)?;
+    tracing::info!(bytes = bytes.len(), "mioclip.fs.writeBase64");
+    write_atomic_bytes(&path, &bytes)?;
+    Ok(bytes.len())
 }
 
 /// Removes a regular file strictly confined inside the active extension's
@@ -292,6 +363,45 @@ mod tests {
         assert!(check_dir_quota_with_limit(&f1, &cache_dir, "cacheDir", 101, 100).is_err());
         // Outside path is unaffected
         assert!(check_dir_quota_with_limit(&outside, &cache_dir, "cacheDir", 500, 100).is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_and_write_base64_roundtrip_data_uri_and_guards() {
+        use base64::Engine as _;
+        let root = std::env::temp_dir().join(format!("mioclip_fs_b64_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin_path = root.join("nested").join("shot.png");
+        let bin_str = bin_path.to_string_lossy().into_owned();
+        let raw_bytes: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
+        let data_uri = format!("data:image/png;base64,\n{b64}  ");
+
+        let written = write_base64(&bin_str, &data_uri).unwrap();
+        assert_eq!(written, raw_bytes.len());
+        assert_eq!(std::fs::read(&bin_path).unwrap(), raw_bytes);
+        assert_eq!(read_base64(&bin_str).unwrap(), b64);
+
+        assert!(write_base64(&bin_str, "!!!not-base64!!!").is_err());
+
+        // Secret storage paths must stay inaccessible to base64 helpers.
+        let secret_root = root.join("local").join("secret_storage");
+        std::fs::create_dir_all(&secret_root).unwrap();
+        let secret_file = secret_root.join("tok.bin");
+        std::fs::write(&secret_file, b"secret").unwrap();
+        crate::with_extension_scope_full(
+            None,
+            None,
+            Some(secret_root.clone()),
+            None,
+            "ext.demo".into(),
+            || {
+                let s = secret_file.to_string_lossy().into_owned();
+                assert!(read_base64(&s).is_err());
+                assert!(write_base64(&s, &b64).is_err());
+            },
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

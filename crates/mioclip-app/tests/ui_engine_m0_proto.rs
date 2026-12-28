@@ -1,4 +1,4 @@
-//! M0-A & M0-C Headless Verification Prototype (RFC v2.3 · Frozen).
+//! M0-A & M0-C Headless Verification Prototype (RFC · Frozen).
 //!
 //! Validates NSH 0.11.0 keyed `each()` native identity reuse, mount/unmount
 //! lifecycle cleanup, reactive `Visible -> KeepSpace -> Collapse -> Visible`

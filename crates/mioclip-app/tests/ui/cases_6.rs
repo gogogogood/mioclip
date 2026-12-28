@@ -2704,3 +2704,89 @@ fn ui_engine_hidden_virtualized_flex_scroll_unhides_in_fill_parent() -> Result<(
     app.wait_for("添加")?;
     Ok(())
 }
+
+#[test]
+fn ui_engine_doc_timer_ticks_and_stops_when_cleared() -> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session};
+    use mioclip_exec::ui::{
+        ExecutionId, PatchField, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId, WindowId,
+    };
+    use nsh_core::prelude::*;
+
+    let ticks = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let ticks_cb = Arc::clone(&ticks);
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
+        "timers": [
+            { "id": "pulse", "intervalMs": 250, "action": "onTick", "payload": { "tag": "demo" } }
+        ],
+        "blocks": [{ "type": "text", "id": "lbl", "text": "Timer Ready" }]
+    }))
+    .unwrap();
+
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(9), doc.clone());
+        let sess_stop = sess.clone();
+        let ticks_inner = Arc::clone(&ticks_cb);
+        let cbs = UiCallbacks {
+            on_event_for_view: Rc::new(move |_vid, _gen, _sk, ev| {
+                if ev.event == "timer"
+                    && ev.action.as_deref() == Some("onTick")
+                    && let Some(t) = ev.payload.as_ref().and_then(|p| p["tick"].as_u64())
+                {
+                    ticks_inner.lock().unwrap().push(t);
+                }
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(320.0))
+            .h(px(180.0))
+            .child(render_ui_session(sess, String::new(), true, None, cbs))
+            .child(
+                nsh_base::button()
+                    .test_id("btn-stop-timer")
+                    .on_press(move || {
+                        sess_stop.apply_envelope(UiEnvelope {
+                            window_id: WindowId(9),
+                            view_id: ViewId(1),
+                            generation: 1,
+                            execution_id: ExecutionId(2),
+                            sequence: 1,
+                            update: UiUpdate::single_op(UiOp::SetMeta {
+                                title: PatchField::Absent,
+                                source: PatchField::Absent,
+                                copy_text: PatchField::Absent,
+                                timers: PatchField::Clear,
+                            }),
+                            single_entry_ignore_missing: false,
+                        });
+                    })
+                    .child(text("StopTimer")),
+            )
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(320.0), Points(180.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start ui doc timer test");
+
+    app.wait_for("Timer Ready")?;
+    app.wait(Duration::from_millis(620))?;
+    let count_before_stop = ticks.lock().unwrap().len();
+    assert!(
+        count_before_stop >= 1,
+        "expected timer to fire at least once, got {count_before_stop}"
+    );
+    assert_eq!(ticks.lock().unwrap()[0], 1);
+
+    app.press("id:btn-stop-timer")?;
+    app.settle();
+    let count_after_stop = ticks.lock().unwrap().len();
+    app.wait(Duration::from_millis(550))?;
+    assert_eq!(ticks.lock().unwrap().len(), count_after_stop);
+    Ok(())
+}

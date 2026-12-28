@@ -92,6 +92,58 @@ pub(super) fn register_os_and_process_bindings<'js>(
         .set("__mioclip_native_clip_write_image", clip_write_image_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
+    let clip_read_image_fn = Function::new(ctx.clone(), || -> String {
+        let Some(bridge) = crate::host_bridge::current_host_action_bridge() else {
+            return "null".to_owned();
+        };
+        let dest_dir = if let Some((root, ext_id)) = crate::current_cache_dir_target() {
+            crate::storage::extension_cache_dir(&root, &ext_id).join("clipboard")
+        } else {
+            std::env::temp_dir().join("mioclip-clip-cache")
+        };
+        match bridge.read_clipboard_image(&dest_dir) {
+            Some(info) => serde_json::to_string(&info).unwrap_or_else(|_| "null".to_owned()),
+            None => "null".to_owned(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_clip_read_image", clip_read_image_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let notify_fn = Function::new(ctx.clone(), |raw_title: String, raw_body: String| -> bool {
+        let title: String = raw_title
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(128)
+            .collect();
+        let body: String = raw_body
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\n')
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(512)
+            .collect();
+        if title.is_empty() && body.is_empty() {
+            return false;
+        }
+        let final_title = if title.is_empty() {
+            "MioClip"
+        } else {
+            title.as_str()
+        };
+        crate::host_bridge::current_host_action_bridge()
+            .is_some_and(|bridge| bridge.show_notification(final_title, &body))
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_notify", notify_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
     let clip_read_fn = Function::new(ctx.clone(), || -> String {
         mioclip_core::capture::clipboard::read_text().unwrap_or_default()
     })

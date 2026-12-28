@@ -93,6 +93,9 @@ pub fn App() -> impl IntoElement {
         Some("ui_menu") => {
             return crate::ui::test_scenes::ui_menu_showcase_window().into_element();
         }
+        Some("ui_v060_apis") => {
+            return crate::ui::test_scenes::v060_apis_showcase_window().into_element();
+        }
         _ => {}
     }
     ensure_app_initialized();

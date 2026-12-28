@@ -1,4 +1,4 @@
-# MioClip 声明式 UI 引擎架构设计文档（RFC v2.3 · Frozen）
+# MioClip 声明式 UI 引擎架构设计文档（RFC · Frozen）
 
 | 元信息 | 内容 |
 | :--- | :--- |

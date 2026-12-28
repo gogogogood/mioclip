@@ -198,6 +198,7 @@ fn node_visibility_and_patch_field_serde_contracts() {
         title: PatchField::Set("Hello".into()),
         source: PatchField::Absent,
         copy_text: PatchField::Clear,
+        timers: PatchField::Absent,
     })
     .unwrap();
     assert_eq!(op_json["op"], "setMeta");
@@ -1638,4 +1639,85 @@ fn in_place_fast_path_applies_streaming_ops_and_guards_text_budget() {
         &session.view_by_id(ViewId(1)).unwrap().model.nodes[&k],
         UiNode::Text { text, .. } if text == "hello world"
     ));
+}
+
+#[test]
+fn ui_doc_timers_sanitize_and_set_meta_updates_or_clears() {
+    let mut raw_timers = Vec::new();
+    raw_timers.push(json!({ "id": "  ", "intervalMs": 500 }));
+    raw_timers.push(json!({ "id": "fast", "intervalMs": 10, "action": "tick" }));
+    raw_timers.push(json!({ "id": "fast", "intervalMs": 5000, "action": "dup" }));
+    for i in 0..10 {
+        raw_timers.push(json!({ "id": format!("t{i}"), "intervalMs": 1000 }));
+    }
+    let doc: UiDoc = serde_json::from_value(json!({
+        "timers": raw_timers,
+        "blocks": [{ "type": "text", "id": "lbl", "text": "timer" }]
+    }))
+    .unwrap();
+    let mut session = UiSession::new(WindowId(1), doc).unwrap();
+    let timers = &session.view_by_id(ViewId(1)).unwrap().model.meta.timers;
+    assert_eq!(timers.len(), crate::ui::MAX_TIMERS_PER_VIEW);
+    assert_eq!(timers[0].id, "fast");
+    assert_eq!(timers[0].interval_ms, crate::ui::MIN_TIMER_INTERVAL_MS);
+    assert_eq!(timers[0].action.as_deref(), Some("tick"));
+    assert!(timers[0].enabled);
+
+    let (eid, _) = session.executions.begin_execution(ViewId(1), 1, None);
+    let set_op = UiUpdate::single_op(UiOp::SetMeta {
+        title: PatchField::Absent,
+        source: PatchField::Absent,
+        copy_text: PatchField::Absent,
+        timers: PatchField::Set(vec![crate::ui::UiTimerSpec {
+            id: "clock".into(),
+            interval_ms: 99_999_999,
+            action: None,
+            payload: Some(json!({ "zone": "UTC" })),
+            enabled: true,
+        }]),
+    });
+    assert!(matches!(
+        session.apply_envelope(UiEnvelope {
+            window_id: WindowId(1),
+            view_id: ViewId(1),
+            generation: 1,
+            execution_id: eid,
+            sequence: 1,
+            update: set_op,
+            single_entry_ignore_missing: false,
+        }),
+        EnvelopeOutcome::Applied { .. }
+    ));
+    let updated = &session.view_by_id(ViewId(1)).unwrap().model.meta.timers;
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].id, "clock");
+    assert_eq!(updated[0].interval_ms, crate::ui::MAX_TIMER_INTERVAL_MS);
+
+    let clear_op = UiUpdate::single_op(UiOp::SetMeta {
+        title: PatchField::Absent,
+        source: PatchField::Absent,
+        copy_text: PatchField::Absent,
+        timers: PatchField::Clear,
+    });
+    assert!(matches!(
+        session.apply_envelope(UiEnvelope {
+            window_id: WindowId(1),
+            view_id: ViewId(1),
+            generation: 1,
+            execution_id: eid,
+            sequence: 2,
+            update: clear_op,
+            single_entry_ignore_missing: false,
+        }),
+        EnvelopeOutcome::Applied { .. }
+    ));
+    assert!(
+        session
+            .view_by_id(ViewId(1))
+            .unwrap()
+            .model
+            .meta
+            .timers
+            .is_empty()
+    );
 }

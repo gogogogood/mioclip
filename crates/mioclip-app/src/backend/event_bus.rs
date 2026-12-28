@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use image::{DynamicImage, ImageEncoder as _, RgbaImage};
@@ -82,6 +82,63 @@ static CLIPBOARD_PRODUCER: LazyLock<Mutex<ClipboardProducerState>> = LazyLock::n
     })
 });
 
+fn decode_captured_image(
+    png_bytes: Option<Vec<u8>>,
+    rgba: Option<(Vec<u8>, u32, u32)>,
+) -> Option<(DynamicImage, Vec<u8>)> {
+    let (img, png): (DynamicImage, Vec<u8>) = if let Some(bytes) = png_bytes {
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+            return None;
+        }
+        let decoded = image::load_from_memory(&bytes).ok()?;
+        (decoded, bytes)
+    } else if let Some((raw, w, h)) = rgba {
+        let buf = RgbaImage::from_raw(w, h, raw)?;
+        let decoded = DynamicImage::ImageRgba8(buf);
+        let encoded = encode_png_rgba(&decoded)?;
+        if encoded.len() > MAX_IMAGE_BYTES {
+            return None;
+        }
+        (decoded, encoded)
+    } else {
+        return None;
+    };
+    let (w, h) = (img.width(), img.height());
+    if w == 0
+        || h == 0
+        || w > mioclip_core::clipboard_monitor::MAX_HISTORY_IMAGE_DIM
+        || h > mioclip_core::clipboard_monitor::MAX_HISTORY_IMAGE_DIM
+    {
+        return None;
+    }
+    Some((img, png))
+}
+
+/// Captures the current clipboard image (if any) as a deduplicated PNG file inside `dest_dir`.
+/// Returns `None` if the clipboard does not hold an image or exceeds size/dimension caps.
+pub(crate) fn save_clipboard_image_to_dir(
+    dest_dir: &Path,
+) -> Option<mioclip_exec::ClipboardImageInfo> {
+    let ClipboardCaptured::Image {
+        png_bytes, rgba, ..
+    } = mioclip_core::clipboard_monitor::read_clipboard_for_history(true)?
+    else {
+        return None;
+    };
+    let (img, png) = decode_captured_image(png_bytes, rgba)?;
+    let hash = hex_digest(b"I:", &png);
+    let img_path = dest_dir.join(format!("clip_{hash}.png"));
+    if !img_path.is_file() && !write_atomic(&img_path, &png) {
+        return None;
+    }
+    Some(mioclip_exec::ClipboardImageInfo {
+        path: img_path.to_string_lossy().into_owned(),
+        width: img.width(),
+        height: img.height(),
+        bytes: png.len() as u64,
+    })
+}
+
 fn dispatch_clipboard_capture() {
     let subs = CLIPBOARD_PRODUCER
         .lock()
@@ -120,34 +177,11 @@ fn dispatch_clipboard_capture() {
             rgba,
             source_app,
         } => {
-            let (img, png): (DynamicImage, Vec<u8>) = if let Some(bytes) = png_bytes {
-                if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-                    return;
-                }
-                let Ok(decoded) = image::load_from_memory(&bytes) else {
-                    return;
-                };
-                (decoded, bytes)
-            } else if let Some((raw, w, h)) = rgba {
-                let Some(buf) = RgbaImage::from_raw(w, h, raw) else {
-                    return;
-                };
-                let decoded = DynamicImage::ImageRgba8(buf);
-                let Some(encoded) = encode_png_rgba(&decoded) else {
-                    return;
-                };
-                if encoded.len() > MAX_IMAGE_BYTES {
-                    return;
-                }
-                (decoded, encoded)
-            } else {
+            let Some((img, png)) = decode_captured_image(png_bytes, rgba) else {
                 return;
             };
             let width = img.width();
             let height = img.height();
-            if width == 0 || height == 0 {
-                return;
-            }
             let hash = hex_digest(b"I:", &png);
             let thumb_png = encode_png_rgba(&img.thumbnail(THUMB_MAX_W, THUMB_MAX_H));
             for (ext_id, ext_data_dir) in subs {
@@ -200,34 +234,108 @@ fn ensure_clipboard_worker(state: &ClipboardProducerState) -> mpsc::SyncSender<(
         .clone()
 }
 
-fn update_producers(active: &HashSet<String>, by_event: &HashMap<String, Vec<EventExtSpec>>) {
-    let mut state = CLIPBOARD_PRODUCER.lock().unwrap_or_else(|e| e.into_inner());
-    let want_clip = active.contains("clipboard.change");
-    if want_clip {
-        state.subscribers = by_event
-            .get("clipboard.change")
-            .into_iter()
-            .flatten()
-            .filter_map(|s| {
-                let data_root = s.data_dir.as_ref()?;
-                let ext_dir = mioclip_exec::storage::extension_data_dir(data_root, &s.extension_id);
-                Some((s.extension_id.clone(), ext_dir))
-            })
-            .collect();
-        if state.monitor.is_none() {
-            let tx = ensure_clipboard_worker(&state);
-            match ClipboardMonitor::start(move || {
-                let _ = tx.try_send(());
-            }) {
-                Ok(mon) => state.monitor = Some(mon),
-                Err(e) => {
-                    tracing::warn!(error = %e, "failed to start clipboard event producer");
+struct TimerMinuteHandle {
+    stop: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Drop for TimerMinuteHandle {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.stop;
+        if let Ok(mut stopped) = lock.lock() {
+            *stopped = true;
+            cvar.notify_all();
+        }
+    }
+}
+
+static TIMER_MINUTE_PRODUCER: LazyLock<Mutex<Option<TimerMinuteHandle>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+fn start_timer_minute_producer() -> Option<TimerMinuteHandle> {
+    let stop = Arc::new((Mutex::new(false), Condvar::new()));
+    let stop_bg = Arc::clone(&stop);
+    std::thread::Builder::new()
+        .name("mioclip-ev-timer".into())
+        .spawn(move || {
+            let (lock, cvar) = &*stop_bg;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if *guard {
+                    break;
+                }
+                let now_secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let wait_secs = (60 - (now_secs % 60)).max(1);
+                let (next_guard, wait_res) = cvar
+                    .wait_timeout(guard, Duration::from_secs(wait_secs))
+                    .unwrap_or_else(|e| e.into_inner());
+                guard = next_guard;
+                if *guard {
+                    break;
+                }
+                if wait_res.timed_out() {
+                    let ts_ms = now_millis();
+                    let epoch_sec = ts_ms / 1000;
+                    EVENT_HOST.dispatch_event(ExtensionEvent {
+                        event_type: "timer.minute".to_owned(),
+                        payload: serde_json::json!({
+                            "timestamp": ts_ms,
+                            "epochSec": epoch_sec,
+                        }),
+                        target_extension_id: None,
+                    });
                 }
             }
+        })
+        .ok()?;
+    Some(TimerMinuteHandle { stop })
+}
+
+fn update_producers(active: &HashSet<String>, by_event: &HashMap<String, Vec<EventExtSpec>>) {
+    {
+        let mut state = CLIPBOARD_PRODUCER.lock().unwrap_or_else(|e| e.into_inner());
+        let want_clip = active.contains("clipboard.change");
+        if want_clip {
+            state.subscribers = by_event
+                .get("clipboard.change")
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    let data_root = s.data_dir.as_ref()?;
+                    let ext_dir =
+                        mioclip_exec::storage::extension_data_dir(data_root, &s.extension_id);
+                    Some((s.extension_id.clone(), ext_dir))
+                })
+                .collect();
+            if state.monitor.is_none() {
+                let tx = ensure_clipboard_worker(&state);
+                match ClipboardMonitor::start(move || {
+                    let _ = tx.try_send(());
+                }) {
+                    Ok(mon) => state.monitor = Some(mon),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "failed to start clipboard event producer");
+                    }
+                }
+            }
+        } else {
+            state.subscribers.clear();
+            state.monitor = None;
         }
-    } else {
-        state.subscribers.clear();
-        state.monitor = None;
+    }
+    {
+        let mut timer_state = TIMER_MINUTE_PRODUCER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if active.contains("timer.minute") {
+            if timer_state.is_none() {
+                *timer_state = start_timer_minute_producer();
+            }
+        } else {
+            *timer_state = None;
+        }
     }
 }
 

@@ -2429,6 +2429,17 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
         mioclip_core::capture::clipboard::write_image(rgba.as_raw(), w, h, Some(&bytes))
     }
 
+    fn read_clipboard_image(
+        &self,
+        dest_dir: &std::path::Path,
+    ) -> Option<mioclip_exec::ClipboardImageInfo> {
+        super::event_bus::save_clipboard_image_to_dir(dest_dir)
+    }
+
+    fn show_notification(&self, title: &str, body: &str) -> bool {
+        super::notify::show_system_notification(title, body)
+    }
+
     fn focus_and_paste(
         &self,
         target_hwnd: isize,
@@ -2673,6 +2684,14 @@ pub(super) fn trigger_tools_bar_with_source(
     mioclip_core::hook::MouseHook::set_bar_active(true);
     EVENT_WAITER.notify();
     true
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn ensure_live_host_bridge() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        mioclip_exec::host_bridge::register_host_action_bridge(Arc::new(LiveHostActionBridge));
+    });
 }
 
 fn ensure_host_bridge_and_events() {

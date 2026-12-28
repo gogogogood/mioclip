@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-test("english-notebook v2 settings, drag-reorder, DPAPI key, recall notebook, and offline export on real windows host", async () => {
+test("english-notebook settings, drag-reorder, DPAPI key, recall notebook, and offline export on real windows host", async () => {
   const app = await open("..", {
     width: 540,
     height: 700,

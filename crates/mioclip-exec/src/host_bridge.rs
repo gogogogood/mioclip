@@ -8,8 +8,23 @@ use std::sync::{Arc, OnceLock};
 use mioclip_core::manifest::PasteShortcut;
 use serde_json::Value;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardImageInfo {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
 pub trait HostActionBridge: Send + Sync + 'static {
     fn write_clipboard_image(&self, path: &Path) -> bool;
+    fn read_clipboard_image(&self, _dest_dir: &Path) -> Option<ClipboardImageInfo> {
+        None
+    }
+    fn show_notification(&self, _title: &str, _body: &str) -> bool {
+        false
+    }
     fn focus_and_paste(&self, target_hwnd: isize, shortcut: PasteShortcut) -> bool;
     fn trigger_actions(&self, text: String, target_hwnd: isize) -> bool;
     fn notify_ui(&self, extension_id: &str, payload: Value) -> bool;
