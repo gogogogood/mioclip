@@ -1,4 +1,4 @@
-https://github.com/user-attachments/assets/e6093967-b928-4fc1-a837-b2071c18d9e9
+https://github.com/user-attachments/assets/e33b53e9-c9cf-4ff4-93f8-a5a633836e90
 
 <div align="center">
   <p><img src="icon.png" width="96" alt="MioClip Logo" /></p>
