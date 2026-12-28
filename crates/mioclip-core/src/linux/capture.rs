@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::hook::gesture::{Trigger, TriggerKind};
 use crate::manifest::{CompiledRules, EditablePolicy};
 use crate::rules::AppCaptureMode;
-use crate::types::{CaptureMethod, Place, PosLevel, Selection};
+use crate::types::{CaptureMethod, Place, Point, PosLevel, Selection};
 use crate::win;
 
 pub struct Engine {
@@ -178,6 +178,12 @@ impl Engine {
         if !triggered_by_user && profile.mode == Some(AppCaptureMode::Disabled) {
             return None;
         }
+        if !profile.uia_skip
+            && crate::linux::atspi::recent_password_event(Duration::from_millis(600))
+        {
+            tracing::debug!(process = %process, "blocked password field via AT-SPI2");
+            return None;
+        }
 
         let prefer_place = match profile.prefer_place {
             crate::manifest::BarPlacePolicy::Below => Some(Place::Below),
@@ -210,6 +216,55 @@ impl Engine {
                 prefer_place,
                 ..Default::default()
             });
+        }
+
+        // Tier 0: AT-SPI2 zero-perturbation selection with real EDITABLE and geometry.
+        if !profile.uia_skip
+            && crate::linux::atspi::is_available()
+            && let Some(atspi_sel) = capture_via_atspi(triggered_by_user)
+        {
+            let cleaned = text::clean(&atspi_sel.text);
+            if text::is_meaningful(&cleaned) {
+                let sel_editable = match profile.editable {
+                    EditablePolicy::Never => false,
+                    EditablePolicy::Always => true,
+                    _ => atspi_sel.is_editable,
+                };
+                let (pos_level, start_top, start_bottom, end_top, end_bottom) =
+                    if let Some((st, sb, et, eb)) = crate::linux::atspi::selection_corners(
+                        atspi_sel.start_rect,
+                        atspi_sel.end_rect,
+                    ) {
+                        (PosLevel::SelFull, st, sb, et, eb)
+                    } else {
+                        (
+                            trigger.fallback_pos_level,
+                            Point::default(),
+                            Point::default(),
+                            Point::default(),
+                            Point::default(),
+                        )
+                    };
+                return Some(Selection {
+                    text: cleaned,
+                    html: None,
+                    deferred: false,
+                    method: CaptureMethod::UiAutomation,
+                    pos_level,
+                    start_top,
+                    start_bottom,
+                    end_top,
+                    end_bottom,
+                    mouse_start: trigger.mouse_start,
+                    mouse_end: trigger.mouse_end,
+                    process,
+                    hwnd: hwnd.0,
+                    trigger_kind: Some(trigger.kind),
+                    is_editable: sel_editable,
+                    prefer_place,
+                    ..Default::default()
+                });
+            }
         }
 
         // Tier 1: zero-perturbation PRIMARY selection.
@@ -276,6 +331,51 @@ impl Default for Engine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn capture_via_atspi(triggered_by_user: bool) -> Option<crate::linux::atspi::AtspiSelection> {
+    use crate::linux::atspi;
+    const MAX_AGE: Duration = Duration::from_secs(2);
+    const PASSWORD_WINDOW: Duration = Duration::from_millis(600);
+    const IDLE_TIMEOUT: Duration = Duration::from_millis(45);
+    const ACTIVE_TIMEOUT: Duration = Duration::from_millis(220);
+    const POST_RELEASE_GRACE: Duration = Duration::from_millis(25);
+
+    if triggered_by_user {
+        return atspi::latest_selection_if_fresh(None, MAX_AGE);
+    }
+
+    let (down_seq, _up_seq) = crate::linux::hook::gesture_atspi_seq_pair();
+    let down_sig = crate::linux::hook::gesture_atspi_signal_seq();
+    let now = Instant::now();
+    let idle_deadline = now + IDLE_TIMEOUT;
+    let active_deadline = now + ACTIVE_TIMEOUT;
+    let post_release_grace = now + POST_RELEASE_GRACE;
+    loop {
+        if atspi::recent_password_event(PASSWORD_WINDOW) {
+            return None;
+        }
+        let sig_seen = atspi::signal_sequence() != down_sig;
+        let pending = atspi::has_pending_signals();
+        let has_snapshot = atspi::sequence() != down_seq;
+        let current = Instant::now();
+        let deadline = if sig_seen || has_snapshot {
+            active_deadline
+        } else {
+            idle_deadline
+        };
+        if current >= deadline {
+            break;
+        }
+        if has_snapshot && !pending && current >= post_release_grace {
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    if atspi::recent_password_event(PASSWORD_WINDOW) {
+        return None;
+    }
+    atspi::latest_selection_if_fresh(Some(down_seq), MAX_AGE)
 }
 
 fn capture_via_primary(triggered_by_user: bool) -> Option<(String, Option<String>)> {

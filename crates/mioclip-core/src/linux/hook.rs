@@ -2,7 +2,7 @@
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -33,6 +33,10 @@ static LAST_MOVE_Y: AtomicI32 = AtomicI32::new(0);
 static LAST_MOVE_MS: AtomicU32 = AtomicU32::new(0);
 static DOWN_PRIMARY_SEQ: AtomicU32 = AtomicU32::new(0);
 static UP_PRIMARY_SEQ: AtomicU32 = AtomicU32::new(0);
+static DOWN_ATSPI_SEQ: AtomicU64 = AtomicU64::new(0);
+static UP_ATSPI_SEQ: AtomicU64 = AtomicU64::new(0);
+static DOWN_ATSPI_SIGNAL_SEQ: AtomicU64 = AtomicU64::new(0);
+static DOWN_CLIPBOARD_SEQ: AtomicU32 = AtomicU32::new(0);
 static DRAG_EXCEEDED: AtomicBool = AtomicBool::new(false);
 static DRAG_SAW_IBEAM: AtomicBool = AtomicBool::new(false);
 static LAST_CURSOR_SAMPLE_MS: AtomicU32 = AtomicU32::new(0);
@@ -48,6 +52,17 @@ pub(crate) fn gesture_primary_seq_pair() -> (u32, u32) {
         DOWN_PRIMARY_SEQ.load(Ordering::Acquire),
         UP_PRIMARY_SEQ.load(Ordering::Acquire),
     )
+}
+
+pub(crate) fn gesture_atspi_seq_pair() -> (u64, u64) {
+    (
+        DOWN_ATSPI_SEQ.load(Ordering::Acquire),
+        UP_ATSPI_SEQ.load(Ordering::Acquire),
+    )
+}
+
+pub(crate) fn gesture_atspi_signal_seq() -> u64 {
+    DOWN_ATSPI_SIGNAL_SEQ.load(Ordering::Acquire)
 }
 
 /// Returns whether pressing the given X11 keysym should dismiss the floating action bar.
@@ -136,6 +151,7 @@ impl WaylandWatcher {
 impl Drop for WaylandWatcher {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        crate::linux::atspi::set_wayland_notifier(None);
         if let Ok(mut guard) = self.child.lock()
             && let Some(mut child) = guard.take()
         {
@@ -161,8 +177,9 @@ impl MouseHook {
             *guard = Some(tx);
         }
 
-        // Start clipboard/PRIMARY XFixes watcher eagerly when X11 is reachable.
+        // Start clipboard/PRIMARY XFixes watcher and AT-SPI2 monitor eagerly.
         crate::capture::clipboard::ensure_selection_watcher();
+        crate::linux::atspi::ensure_started();
 
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let handle = std::thread::Builder::new()
@@ -248,58 +265,88 @@ impl Drop for MouseHook {
     }
 }
 
+enum WaylandSignal {
+    PrimaryChanged,
+    AtspiChanged { seq: u64, anchor: Option<Point> },
+}
+
 fn wayland_primary_watcher(stop: Arc<AtomicBool>, child_slot: Arc<Mutex<Option<Child>>>) {
-    let mut child = match Command::new("wl-paste")
+    let (sig_tx, sig_rx) = sync_channel::<WaylandSignal>(64);
+
+    let (atspi_tx, atspi_rx) = sync_channel::<(u64, Option<Point>)>(32);
+    crate::linux::atspi::set_wayland_notifier(Some(atspi_tx));
+    let atspi_sig_tx = sig_tx.clone();
+    let atspi_fwd_handle = std::thread::Builder::new()
+        .name("mioclip-wl-atspi-rx".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            while let Ok((seq, anchor)) = atspi_rx.recv() {
+                let _ = atspi_sig_tx.try_send(WaylandSignal::AtspiChanged { seq, anchor });
+            }
+        });
+
+    let wl_reader_handle = match Command::new("wl-paste")
         .args(["--primary", "--watch", "echo", "changed"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
     {
-        Ok(c) => c,
+        Ok(mut child) => {
+            let stdout = child.stdout.take();
+            if let Ok(mut guard) = child_slot.lock() {
+                *guard = Some(child);
+            }
+            if let Some(stdout) = stdout {
+                let stop_reader = Arc::clone(&stop);
+                let wl_sig_tx = sig_tx.clone();
+                std::thread::Builder::new()
+                    .name("mioclip-wl-primary-rx".into())
+                    .stack_size(128 * 1024)
+                    .spawn(move || {
+                        let reader = BufReader::new(stdout);
+                        for line in reader.lines() {
+                            if stop_reader.load(Ordering::Acquire) || line.is_err() {
+                                break;
+                            }
+                            if wl_sig_tx.try_send(WaylandSignal::PrimaryChanged).is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .ok()
+            } else {
+                None
+            }
+        }
         Err(_) => {
-            tracing::debug!("wl-paste unavailable for Wayland PRIMARY watcher; hotkey-only");
-            return;
+            tracing::debug!("wl-paste unavailable for Wayland PRIMARY watcher; using AT-SPI2 only");
+            None
         }
     };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return;
-    };
-    if let Ok(mut guard) = child_slot.lock() {
-        *guard = Some(child);
-    }
-
-    let (line_tx, line_rx) = std::sync::mpsc::channel::<()>();
-    let stop_reader = Arc::clone(&stop);
-    let reader_handle = std::thread::Builder::new()
-        .name("mioclip-wl-primary-rx".into())
-        .stack_size(128 * 1024)
-        .spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                if stop_reader.load(Ordering::Acquire) || line.is_err() {
-                    break;
-                }
-                if line_tx.send(()).is_err() {
-                    break;
-                }
-            }
-        });
+    drop(sig_tx);
 
     let debounce = Duration::from_millis(280);
     let mut pending = false;
+    let mut pending_atspi_seq: Option<u64> = None;
+    let mut pending_anchor: Option<Point> = None;
 
     while !stop.load(Ordering::Acquire) {
         let wait_res = if pending {
-            line_rx.recv_timeout(debounce)
+            sig_rx.recv_timeout(debounce)
         } else {
-            line_rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            sig_rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
         match wait_res {
-            Ok(()) => {
+            Ok(WaylandSignal::PrimaryChanged) => {
                 crate::capture::clipboard::bump_primary_seq();
+                pending = true;
+            }
+            Ok(WaylandSignal::AtspiChanged { seq, anchor }) => {
+                pending_atspi_seq = Some(seq);
+                if anchor.is_some() {
+                    pending_anchor = anchor;
+                }
                 pending = true;
             }
             Err(RecvTimeoutError::Timeout) if pending => {
@@ -307,7 +354,21 @@ fn wayland_primary_watcher(stop: Arc<AtomicBool>, child_slot: Arc<Mutex<Option<C
                 let seq = crate::capture::clipboard::primary_change_count();
                 DOWN_PRIMARY_SEQ.store(seq.wrapping_sub(1), Ordering::Release);
                 UP_PRIMARY_SEQ.store(seq, Ordering::Release);
-                let pt = crate::win::cursor_pos();
+                if let Some(aseq) = pending_atspi_seq.take() {
+                    DOWN_ATSPI_SEQ.store(aseq.saturating_sub(1), Ordering::Release);
+                    UP_ATSPI_SEQ.store(aseq, Ordering::Release);
+                    DOWN_ATSPI_SIGNAL_SEQ.store(
+                        crate::linux::atspi::signal_sequence().saturating_sub(1),
+                        Ordering::Release,
+                    );
+                } else {
+                    let cur_aseq = crate::linux::atspi::sequence();
+                    DOWN_ATSPI_SEQ.store(cur_aseq, Ordering::Release);
+                    UP_ATSPI_SEQ.store(cur_aseq, Ordering::Release);
+                    DOWN_ATSPI_SIGNAL_SEQ
+                        .store(crate::linux::atspi::signal_sequence(), Ordering::Release);
+                }
+                let pt = pending_anchor.take().unwrap_or_else(crate::win::cursor_pos);
                 let end = Point::new(pt.x + 12, pt.y);
                 let t0 = crate::win::tick_count();
                 let t1 = t0.wrapping_add(10);
@@ -356,13 +417,17 @@ fn wayland_primary_watcher(stop: Arc<AtomicBool>, child_slot: Arc<Mutex<Option<C
         }
     }
 
+    crate::linux::atspi::set_wayland_notifier(None);
     if let Ok(mut guard) = child_slot.lock()
         && let Some(mut c) = guard.take()
     {
         let _ = c.kill();
         let _ = c.wait();
     }
-    if let Ok(h) = reader_handle {
+    if let Some(h) = wl_reader_handle {
+        let _ = h.join();
+    }
+    if let Ok(h) = atspi_fwd_handle {
         let _ = h.join();
     }
 }
@@ -487,6 +552,11 @@ fn parse_xrecord_event(chunk: &[u8], keymap: Option<&KeymapCache>) -> Option<Raw
                         crate::capture::clipboard::primary_change_count(),
                         Ordering::Release,
                     );
+                    DOWN_ATSPI_SEQ.store(crate::linux::atspi::sequence(), Ordering::Release);
+                    DOWN_ATSPI_SIGNAL_SEQ
+                        .store(crate::linux::atspi::signal_sequence(), Ordering::Release);
+                    DOWN_CLIPBOARD_SEQ
+                        .store(crate::capture::clipboard::change_count(), Ordering::Release);
                     DRAG_EXCEEDED.store(false, Ordering::Relaxed);
                     DRAG_SAW_IBEAM.store(false, Ordering::Relaxed);
                     LAST_CURSOR_SAMPLE_MS.store(now_ms, Ordering::Relaxed);
@@ -516,6 +586,7 @@ fn parse_xrecord_event(chunk: &[u8], keymap: Option<&KeymapCache>) -> Option<Raw
                 crate::capture::clipboard::primary_change_count(),
                 Ordering::Release,
             );
+            UP_ATSPI_SEQ.store(crate::linux::atspi::sequence(), Ordering::Release);
             Some(build_mouse_event(
                 MouseEventKind::LeftUp,
                 point,
@@ -634,7 +705,7 @@ fn build_mouse_event(
         cursor,
         saw_ibeam,
         clipboard_sequence: if kind == MouseEventKind::LeftUp {
-            crate::capture::clipboard::change_count()
+            DOWN_CLIPBOARD_SEQ.load(Ordering::Acquire)
         } else {
             0
         },

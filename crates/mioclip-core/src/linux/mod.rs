@@ -1,3 +1,4 @@
+pub(crate) mod atspi;
 pub(crate) mod hook;
 pub(crate) mod x11;
 
