@@ -1731,6 +1731,7 @@ fn switching_language_de_to_auto_updates_all_settings_controls_immediately() -> 
     let mut app = start_app_with_size(state, driver, 4, 910.0, 620.0);
     app.wait_for("Allgemein")?;
     app.wait_for("Erscheinungsbild")?;
+    #[cfg(target_os = "windows")]
     app.wait_for("Fenstermaterial")?;
 
     // Open language select dropdown and switch back to System (auto).

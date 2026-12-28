@@ -1036,6 +1036,7 @@ fn toolbar_overflow_setting_and_dispatch() -> Result<(), String> {
         })))
         .expect("start overflow overlay fixture");
     overlay_app.wait_for("label:更多")?;
+    overlay_app.settle();
     overlay_app.hover("label:更多")?;
     overlay_app.wait_for("id:dropdown-panel-0")?;
     overlay_app.wait_for("id:menu-item-5")?;
