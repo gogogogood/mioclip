@@ -112,14 +112,10 @@ pub const BAR_AWAY_DISMISS_DISTANCE_DIP: f32 = 150.0;
 pub const BAR_AWAY_DISMISS_MS: u64 = 500;
 
 /// Returns the visible bounding box `[left, top, right, bottom]` in logical DIP
-/// covering the main pill and any expanded submenu panels (excluding shadow padding).
+/// covering the main pill and any expanded submenu panels (excluding shadow padding
+/// and any reserved transparent cascade headroom).
 pub fn overlay_visual_aabb(layout: &OverlayLayout) -> [f32; 4] {
-    [
-        layout.win_x + BAR_PAD_X,
-        layout.win_y + BAR_PAD_TOP,
-        layout.win_x + layout.win_w - BAR_PAD_X,
-        layout.win_y + layout.win_h - BAR_PAD_BOTTOM,
-    ]
+    layout.visual_aabb
 }
 
 /// Euclidean distance in logical DIP from `(cx, cy)` to `aabb` (`0.0` when inside).
@@ -426,6 +422,21 @@ pub struct OverlayLayout {
     pub pill_y: f32,
     pub pill_w: f32,
     pub panels: Vec<DropdownPanelRect>,
+    pub visual_aabb: [f32; 4],
+}
+
+const MAX_SUBMENU_DEPTH: usize = 4;
+
+fn max_submenu_depth(entries: &[MenuEntry], cap: usize) -> usize {
+    if entries.is_empty() || cap == 0 {
+        return 0;
+    }
+    let child_max = entries
+        .iter()
+        .map(|e| max_submenu_depth(&e.children, cap - 1))
+        .max()
+        .unwrap_or(0);
+    1 + child_max
 }
 
 fn level1_items(state: &ActionBarState, top_idx: usize) -> Vec<MenuEntry> {
@@ -477,6 +488,8 @@ pub fn compute_overlay_layout_scaled(
     let mut max_y = pill_bottom;
 
     let mut panels: Vec<DropdownPanelRect> = Vec::new();
+    let mut planned_depth = 0usize;
+    let mut stack_upward = false;
     if let Some(&top_idx) = open_path.first() {
         let mut chain: Vec<(usize, Vec<MenuEntry>)> = Vec::new();
         let lvl0 = level1_items(state, top_idx);
@@ -495,10 +508,12 @@ pub fn compute_overlay_layout_scaled(
         }
 
         if !chain.is_empty() {
-            // Choose a single coherent vertical direction for the entire cascade so a deeper
-            // level never flips back over its parent bar or the main toolbar.
-            let total_stack_h = chain.len() as f32 * (DROP_GAP + m.bar_h);
-            let stack_upward = match state.work_area {
+            // Choose a single coherent vertical direction for the entire active top-level submenu
+            // tree (using its max nested depth) so opening/closing deeper folders never flips
+            // parent bars across the main toolbar.
+            planned_depth = max_submenu_depth(&chain[0].1, MAX_SUBMENU_DEPTH).max(chain.len());
+            let total_stack_h = planned_depth as f32 * (DROP_GAP + m.bar_h);
+            stack_upward = match state.work_area {
                 Some([_wl, wt, _wr, wb]) => {
                     let space_below = (wb - SCREEN_MARGIN) - pill_bottom;
                     let space_above = pill_top - (wt + SCREEN_MARGIN);
@@ -598,10 +613,36 @@ pub fn compute_overlay_layout_scaled(
         }
     }
 
+    let vis_min_y = min_y;
+    let mut win_min_y = min_y;
+    if stack_upward
+        && !panels.is_empty()
+        && planned_depth > panels.len()
+        && let Some([_wl, wt, _wr, wb]) = state.work_area
+    {
+        // Reserve transparent headroom for the full upward cascade so win_y/win_h/pill_y
+        // stay identical when expanding or collapsing deeper folders (no SetWindowPos jump).
+        let mut reserved_top = panels.last().map_or(pill_top, |p| p.y);
+        for _ in panels.len()..planned_depth {
+            reserved_top = (reserved_top - DROP_GAP - m.bar_h)
+                .round()
+                .clamp(wt + SCREEN_MARGIN, (wb - SCREEN_MARGIN - m.bar_h).max(wt));
+        }
+        win_min_y = win_min_y.min(reserved_top);
+    }
+
     let win_x = (min_x - BAR_PAD_X).round();
-    let win_y = (min_y - BAR_PAD_TOP).round();
+    let win_y = (win_min_y - BAR_PAD_TOP).round();
     let win_w = (max_x - min_x + BAR_PAD_X * 2.0).ceil();
-    let win_h = (max_y - min_y + BAR_PAD_TOP + BAR_PAD_BOTTOM).ceil();
+    let win_h = (max_y - win_min_y + BAR_PAD_TOP + BAR_PAD_BOTTOM).ceil();
+    let vis_win_y = (vis_min_y - BAR_PAD_TOP).round();
+    let vis_win_h = (max_y - vis_min_y + BAR_PAD_TOP + BAR_PAD_BOTTOM).ceil();
+    let visual_aabb = [
+        win_x + BAR_PAD_X,
+        vis_win_y + BAR_PAD_TOP,
+        win_x + win_w - BAR_PAD_X,
+        vis_win_y + vis_win_h - BAR_PAD_BOTTOM,
+    ];
     OverlayLayout {
         win_x,
         win_y,
@@ -611,6 +652,7 @@ pub fn compute_overlay_layout_scaled(
         pill_y: pill_top - win_y,
         pill_w,
         panels,
+        visual_aabb,
     }
 }
 

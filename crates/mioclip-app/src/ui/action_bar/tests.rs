@@ -226,16 +226,46 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
     let clamped_right = compute_overlay_layout(&near_right, &[1]);
     assert!(clamped_right.panels[0].x + clamped_right.panels[0].w <= 1280.0 - SCREEN_MARGIN);
 
-    // When 1 level fits below but 2 levels do not, the entire cascade flips upward
-    // cleanly above the main pill without overlapping parent bars.
+    // When 1 level fits below but 2 levels do not, opening level 1 of a 2-level submenu
+    // must already flip upward and reserve full cascade headroom so expanding/collapsing
+    // level 2 keeps panel 0 and the overlay window bounds completely stationary.
     let mut mid_bottom = state.clone();
     mid_bottom.y = 610.0;
+    let one_flipped = compute_overlay_layout(&mid_bottom, &[1]);
     let two_flipped = compute_overlay_layout(&mid_bottom, &[1, 0]);
+    assert_eq!(one_flipped.panels.len(), 1);
+    assert!(one_flipped.panels[0].opens_upward);
     assert_eq!(two_flipped.panels.len(), 2);
     assert!(two_flipped.panels[0].opens_upward);
     assert!(two_flipped.panels[1].opens_upward);
+    assert_eq!(one_flipped.panels[0].y, two_flipped.panels[0].y);
+    assert_eq!(one_flipped.win_y, two_flipped.win_y);
+    assert_eq!(one_flipped.win_h, two_flipped.win_h);
+    assert_eq!(one_flipped.pill_y, two_flipped.pill_y);
     assert!(two_flipped.panels[0].y + BAR_HEIGHT <= mid_bottom.y as f32);
     assert!(two_flipped.panels[1].y + BAR_HEIGHT <= two_flipped.panels[0].y);
+    assert!(
+        overlay_visual_aabb(&two_flipped)[1] < overlay_visual_aabb(&one_flipped)[1],
+        "visual AABB should exclude reserved transparent headroom"
+    );
+
+    // A flat 1-level sibling submenu at the same position still opens downward.
+    let mut flat_sibling = mid_bottom.clone();
+    flat_sibling.labels.push(mk_offer(
+        "Flat",
+        vec![MenuEntry {
+            id: 5,
+            title: "Item".into(),
+            icon: None,
+            separator: false,
+            deferred_wait: false,
+            primary_action: false,
+            children: vec![],
+        }],
+    ));
+    let flat_open = compute_overlay_layout(&flat_sibling, &[2]);
+    assert_eq!(flat_open.panels.len(), 1);
+    assert!(!flat_open.panels[0].opens_upward);
 
     // Near the bottom edge, the dropdown flips upward above the pill.
     let mut near_bottom = state.clone();
