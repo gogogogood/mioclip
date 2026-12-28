@@ -509,6 +509,7 @@ fn translate_en(key: &str) -> Option<&'static str> {
         "在网页浏览" => "Open in browser",
         "网页版" => "Web",
         "作者精选" => "Editor's Picks",
+        "工具条" => "Tools",
         "翻译与词典" => "Translation",
         "搜索与 AI" => "Search & AI",
         "文本处理" => "Text Tools",

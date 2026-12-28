@@ -1263,6 +1263,7 @@ impl AppBackend for MockBackend {
                 featured_order: None,
                 r#type: "js".into(),
                 has_options: false,
+                has_commands: false,
                 download_url: "https://team.example.com/TeamHelper.mioclipextz".into(),
                 source_id: new_id.clone(),
                 source_name: name,

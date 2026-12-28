@@ -25,6 +25,7 @@ use crate::{
 const CATEGORIES: &[(&str, &str)] = &[
     ("all", "全部"),
     ("featured", "作者精选"),
+    ("tools", "快捷工具条"),
     ("translation", "翻译与词典"),
     ("search_ai", "搜索与 AI"),
     ("text_tools", "文本处理"),
@@ -334,6 +335,7 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                 let cat_ok = match cat.as_str() {
                     "all" => true,
                     "featured" => entry.item.featured,
+                    "tools" => entry.item.has_commands,
                     other => entry.item.category == other,
                 };
                 src_ok && cat_ok && (q.is_empty() || entry.haystack.contains(&q))
@@ -858,6 +860,33 @@ fn render_store_cell(
         },
     );
 
+    let tools_badge = when(
+        move || item.with(|opt| opt.as_ref().is_some_and(|i| i.has_commands)),
+        || {
+            view()
+                .test_id("store-item-tools-badge")
+                .flex_row()
+                .items_center()
+                .gap(px(3.0))
+                .px(px(6.0))
+                .py(px(1.5))
+                .rounded_full()
+                .bg(AdaptiveColor::new(
+                    rgb(0x0EA5E9).opacity(0.12),
+                    rgb(0x38BDF8).opacity(0.18),
+                ))
+                .child(icon(IconName::Wrench, 10.0, 2.0, || {
+                    AdaptiveColor::rgb(0x0369A1, 0x7DD3FC)
+                }))
+                .child(
+                    text(|| t_owned("工具条"))
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(|| AdaptiveColor::rgb(0x0369A1, 0x7DD3FC)),
+                )
+        },
+    );
+
     let author_badge = when(
         move || {
             item.with(|opt| {
@@ -992,6 +1021,7 @@ fn render_store_cell(
         )
         .child(version_badge)
         .child(featured_badge)
+        .child(tools_badge)
         .child(source_badge)
         .child(author_badge);
 

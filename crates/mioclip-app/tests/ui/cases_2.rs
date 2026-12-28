@@ -573,6 +573,7 @@ pub(crate) fn sample_store_catalog() -> Vec<StoreExtensionItem> {
             featured_order: Some(0),
             r#type: "js".into(),
             has_options: false,
+            has_commands: false,
             download_url: "https://mioclip.github.io/downloads/extensions/NewTool.mioclipextz"
                 .into(),
             source_id: "official".into(),
@@ -596,6 +597,7 @@ pub(crate) fn sample_store_catalog() -> Vec<StoreExtensionItem> {
             featured_order: None,
             r#type: "url".into(),
             has_options: false,
+            has_commands: false,
             download_url: "https://mioclip.github.io/downloads/extensions/Already.mioclipextz"
                 .into(),
             source_id: "official".into(),
@@ -619,6 +621,7 @@ pub(crate) fn sample_store_catalog() -> Vec<StoreExtensionItem> {
             featured_order: None,
             r#type: "js".into(),
             has_options: false,
+            has_commands: false,
             download_url: "https://mioclip.github.io/downloads/extensions/Upgradable.mioclipextz"
                 .into(),
             source_id: "official".into(),
@@ -642,6 +645,7 @@ pub(crate) fn sample_store_catalog() -> Vec<StoreExtensionItem> {
             featured_order: None,
             r#type: "js".into(),
             has_options: false,
+            has_commands: false,
             download_url: "https://mioclip.github.io/downloads/extensions/Future.mioclipextz"
                 .into(),
             source_id: "official".into(),
@@ -861,6 +865,7 @@ fn load_real_or_synthetic_153_items() -> Vec<StoreExtensionItem> {
             featured_order: (i < 11).then_some(i),
             r#type: "js".into(),
             has_options: false,
+            has_commands: false,
             download_url: format!(
                 "https://mioclip.github.io/downloads/extensions/Item{i}.mioclipextz"
             ),

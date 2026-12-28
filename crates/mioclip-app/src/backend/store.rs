@@ -999,6 +999,7 @@ mod tests {
             featured_order: None,
             r#type: "js".into(),
             has_options: false,
+            has_commands: false,
             download_url: format!("{OFFICIAL_DOWNLOAD_PREFIX}Demo.mioclipextz"),
             source_id: OFFICIAL_SOURCE_ID.into(),
             source_name: OFFICIAL_SOURCE_NAME.into(),
@@ -1375,5 +1376,26 @@ mod tests {
             },
         ];
         assert_eq!(count_available_updates(&catalog, &installed, "0.4.0"), 2);
+    }
+
+    #[test]
+    fn raw_store_index_deserializes_has_commands_with_default_false() {
+        let json = r#"{
+            "extensions": [
+                {
+                    "id": "com.demo.tools",
+                    "hasCommands": true,
+                    "downloadUrl": "https://example.com/Tools.mioclipextz"
+                },
+                {
+                    "id": "com.demo.plain",
+                    "downloadUrl": "https://example.com/Plain.mioclipextz"
+                }
+            ]
+        }"#;
+        let parsed: RawStoreIndex = serde_json::from_str(json).expect("valid index json");
+        assert_eq!(parsed.extensions.len(), 2);
+        assert!(parsed.extensions[0].has_commands);
+        assert!(!parsed.extensions[1].has_commands);
     }
 }

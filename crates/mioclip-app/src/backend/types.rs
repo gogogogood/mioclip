@@ -819,6 +819,8 @@ pub struct StoreExtensionItem {
     pub r#type: String,
     #[serde(default)]
     pub has_options: bool,
+    #[serde(default)]
+    pub has_commands: bool,
     pub download_url: String,
     #[serde(default)]
     pub source_id: String,
