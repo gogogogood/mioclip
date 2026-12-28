@@ -80,42 +80,6 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
 
-  lint-and-test-macos:
-    name: Lint & Test (macOS)
-    runs-on: macos-latest
-    # GitHub's free macOS runners periodically hit 15m queue timeouts before starting;
-    # keep Windows/Linux green and surface macOS results as non-blocking until macOS ships.
-    continue-on-error: true
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache Cargo build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: .
-          shared-key: "mioclip-macos"
-          cache-all-crates: true
-
-      - name: Check code format
-        run: cargo fmt --check
-
-      - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Run workspace tests
-        # Apple ld warns when debug test binaries exceed the 16MB compact-unwind __eh_frame limit;
-        # CI denies build warnings, so silence linker-messages only for macOS debug tests.
-        env:
-          RUSTFLAGS: "-A linker-messages"
-        run: cargo test --workspace
-
   lint-and-test-linux:
     name: Lint & Test (Linux)
     runs-on: ubuntu-latest
