@@ -553,6 +553,8 @@
     "Sync all": "すべて同期",
     "Sync extension secrets (API keys)": "拡張機能のシークレット（API Key）を同期",
     "Sync failed: ": "同期に失敗しました: ",
+    "Switch to Cloud": "クラウドに移行",
+    "Switched to Cloud": "クラウドに移行しました",
     "Sync now": "今すぐ同期",
     "Syncing…": "同期中…",
     "System": "システム",

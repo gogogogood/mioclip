@@ -64,12 +64,21 @@ fn compare(old: Option<&str>, new: Option<&str>) -> Result<()> {
 fn is_local_install_kind(kind: &str) -> bool {
     matches!(kind, "file" | "drop" | "bytes" | "snippet")
 }
-fn validate_version_for_kind(kind: &str, old: Option<&str>, new: Option<&str>) -> Result<()> {
-    if is_local_install_kind(kind) {
+fn validate_version_for_install(
+    kind: &str,
+    was_online: bool,
+    old: Option<&str>,
+    new: Option<&str>,
+) -> Result<()> {
+    if is_local_install_kind(kind) || (kind == "url" && !was_online) {
         Ok(())
     } else {
         compare(old, new)
     }
+}
+#[cfg(test)]
+fn validate_version_for_kind(kind: &str, old: Option<&str>, new: Option<&str>) -> Result<()> {
+    validate_version_for_install(kind, true, old, new)
 }
 fn current_update_priority() -> String {
     MODEL
@@ -225,8 +234,14 @@ pub fn prepare(kind: &str, value: String) -> Result<String> {
         "不能覆盖内置动作 / Reserved ID"
     );
     let old = existing.map(|e| e.extension.as_ref().and_then(|x| x.version.clone()));
+    let was_online = model.prefs.extension_sources.contains_key(&id);
     let version = entry.extension.as_ref().and_then(|e| e.version.as_deref());
-    validate_version_for_kind(kind, old.as_ref().and_then(|v| v.as_deref()), version)?;
+    validate_version_for_install(
+        kind,
+        was_online,
+        old.as_ref().and_then(|v| v.as_deref()),
+        version,
+    )?;
     let target = existing.map(|e| e.path.clone()).unwrap_or_else(|| {
         let slug: String = id
             .chars()
@@ -358,12 +373,15 @@ pub fn install_from_store(
         "不能覆盖内置动作 / Reserved ID"
     );
     let updated = existing.is_some();
+    let was_online = model.prefs.extension_sources.contains_key(&id);
     let old = existing.map(|e| e.extension.as_ref().and_then(|x| x.version.clone()));
     let new_version = entry.extension.as_ref().and_then(|e| e.version.clone());
-    compare(
-        old.as_ref().and_then(|v| v.as_deref()),
-        new_version.as_deref(),
-    )?;
+    if was_online {
+        compare(
+            old.as_ref().and_then(|v| v.as_deref()),
+            new_version.as_deref(),
+        )?;
+    }
     let target = existing.map(|e| e.path.clone()).unwrap_or_else(|| {
         let slug: String = id
             .chars()
@@ -777,6 +795,12 @@ mod tests {
             assert!(validate_version_for_kind(kind, Some("1.0.0"), Some("1.0.0")).is_err());
             assert!(validate_version_for_kind(kind, Some("2.0.0"), Some("1.0.0")).is_err());
         }
+        assert!(validate_version_for_install("url", false, Some("1.0.0"), Some("1.0.0")).is_ok());
+        assert!(validate_version_for_install("url", false, Some("2.0.0"), Some("1.0.0")).is_ok());
+        assert!(validate_version_for_install("url", true, Some("1.0.0"), Some("1.0.0")).is_err());
+        assert!(
+            validate_version_for_install("update", false, Some("1.0.0"), Some("1.0.0")).is_err()
+        );
     }
     #[test]
     fn invalid_package_and_insecure_links_fail_before_install() {

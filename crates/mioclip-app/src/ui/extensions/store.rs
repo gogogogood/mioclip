@@ -102,6 +102,13 @@ pub struct StoreViewState {
     installing_id: Signal<Option<String>>,
 }
 
+#[derive(Clone, Copy)]
+enum StoreInstallMode {
+    Install,
+    Update,
+    ConvertToCloud,
+}
+
 impl StoreViewState {
     pub fn new() -> Self {
         Self {
@@ -209,7 +216,7 @@ impl StoreViewState {
         installer: InstallerController,
         on_refresh: Rc<dyn Fn()>,
         item: Rc<StoreExtensionItem>,
-        is_update: bool,
+        mode: StoreInstallMode,
     ) {
         if self.installing_id.get_untracked().is_some() {
             return;
@@ -225,10 +232,11 @@ impl StoreViewState {
                 let _ = self.installing_id.try_set(None);
                 match res {
                     Ok(done) => {
-                        let verb = if is_update || done.updated {
-                            t("Updated")
-                        } else {
-                            t("Installed")
+                        let verb = match mode {
+                            StoreInstallMode::ConvertToCloud => t("Switched to Cloud"),
+                            StoreInstallMode::Update => t("Updated"),
+                            StoreInstallMode::Install if done.updated => t("Updated"),
+                            StoreInstallMode::Install => t("Installed"),
                         };
                         let label = if display_name.is_empty() {
                             done.name
@@ -767,12 +775,24 @@ fn render_store_cell(
             let Some(cur) = opt.as_ref() else {
                 return StoreItemStatus::NotInstalled;
             };
-            let installed_ver = ext_by_id.with(|map| {
-                map.get(&cur.id)
-                    .map(|ext| ext.version.as_deref().map(str::to_owned))
+            let installed = ext_by_id.with(|map| {
+                map.get(&cur.id).map(|ext| {
+                    (
+                        ext.version.as_deref().map(str::to_owned),
+                        ext.online || ext.builtin,
+                    )
+                })
             });
-            let ver_ref = installed_ver.as_ref().map(|opt_v| opt_v.as_deref());
-            classify_store_item(cur, ver_ref, mioclip_core::manifest::CURRENT_APP_VERSION)
+            let (ver_ref, is_online) = match installed.as_ref() {
+                Some((v, online)) => (Some(v.as_deref()), *online),
+                None => (None, false),
+            };
+            classify_store_item(
+                cur,
+                ver_ref,
+                is_online,
+                mioclip_core::manifest::CURRENT_APP_VERSION,
+            )
         })
     });
 
@@ -1034,9 +1054,9 @@ fn render_store_cell(
                 return theme().primary.opacity(0.35);
             }
             status.with(|st| match st {
-                StoreItemStatus::NotInstalled | StoreItemStatus::UpdateAvailable { .. } => {
-                    theme().primary.opacity(0.0)
-                }
+                StoreItemStatus::NotInstalled
+                | StoreItemStatus::ConvertToCloud
+                | StoreItemStatus::UpdateAvailable { .. } => theme().primary.opacity(0.0),
                 StoreItemStatus::Installed => theme().border,
                 StoreItemStatus::Incompatible { .. } => theme().border.opacity(0.6),
             })
@@ -1046,9 +1066,9 @@ fn render_store_cell(
                 return theme().primary.opacity(0.75);
             }
             status.with(|st| match st {
-                StoreItemStatus::NotInstalled | StoreItemStatus::UpdateAvailable { .. } => {
-                    theme().primary
-                }
+                StoreItemStatus::NotInstalled
+                | StoreItemStatus::ConvertToCloud
+                | StoreItemStatus::UpdateAvailable { .. } => theme().primary,
                 StoreItemStatus::Installed => theme().card,
                 StoreItemStatus::Incompatible { .. } => theme().muted.opacity(0.5),
             })
@@ -1059,9 +1079,9 @@ fn render_store_cell(
                     return theme().primary.opacity(0.75);
                 }
                 status.with(|st| match st {
-                    StoreItemStatus::NotInstalled | StoreItemStatus::UpdateAvailable { .. } => {
-                        theme().primary.opacity(0.88)
-                    }
+                    StoreItemStatus::NotInstalled
+                    | StoreItemStatus::ConvertToCloud
+                    | StoreItemStatus::UpdateAvailable { .. } => theme().primary.opacity(0.88),
                     StoreItemStatus::Installed => theme().muted,
                     StoreItemStatus::Incompatible { .. } => theme().muted.opacity(0.5),
                 })
@@ -1071,9 +1091,9 @@ fn render_store_cell(
         .disabled(move || {
             status.with(|st| match st {
                 StoreItemStatus::Incompatible { .. } => true,
-                StoreItemStatus::NotInstalled | StoreItemStatus::UpdateAvailable { .. } => {
-                    is_busy_any()
-                }
+                StoreItemStatus::NotInstalled
+                | StoreItemStatus::ConvertToCloud
+                | StoreItemStatus::UpdateAvailable { .. } => is_busy_any(),
                 StoreItemStatus::Installed => false,
             })
         })
@@ -1086,6 +1106,7 @@ fn render_store_cell(
             } else {
                 status.with(|st| match st {
                     StoreItemStatus::NotInstalled => t("Install"),
+                    StoreItemStatus::ConvertToCloud => t("Switch to Cloud"),
                     StoreItemStatus::UpdateAvailable { latest, .. } => {
                         tf("Update v%{version}", &[("version", latest)])
                     }
@@ -1114,7 +1135,20 @@ fn render_store_cell(
                             installer.clone(),
                             on_refresh.clone(),
                             cur,
-                            false,
+                            StoreInstallMode::Install,
+                        );
+                    } else {
+                        installer.prepare_url(cur.download_url.clone());
+                    }
+                }
+                StoreItemStatus::ConvertToCloud => {
+                    if cur.source_id.is_empty() || cur.source_id == OFFICIAL_SOURCE_ID {
+                        state.install_direct(
+                            backend.clone(),
+                            installer.clone(),
+                            on_refresh.clone(),
+                            cur,
+                            StoreInstallMode::ConvertToCloud,
                         );
                     } else {
                         installer.prepare_url(cur.download_url.clone());
@@ -1127,7 +1161,7 @@ fn render_store_cell(
                             installer.clone(),
                             on_refresh.clone(),
                             cur,
-                            true,
+                            StoreInstallMode::Update,
                         );
                     } else {
                         installer.prepare_url(cur.download_url.clone());
@@ -1146,6 +1180,7 @@ fn render_store_cell(
                 }
                 status.with(|st| match st {
                     StoreItemStatus::NotInstalled => t_owned("Install"),
+                    StoreItemStatus::ConvertToCloud => t_owned("Switch to Cloud"),
                     StoreItemStatus::UpdateAvailable { latest, .. } => {
                         SharedString::from(tf("Update v%{version}", &[("version", latest)]))
                     }
@@ -1162,9 +1197,9 @@ fn render_store_cell(
                     return theme().primary_foreground;
                 }
                 status.with(|st| match st {
-                    StoreItemStatus::NotInstalled | StoreItemStatus::UpdateAvailable { .. } => {
-                        theme().primary_foreground
-                    }
+                    StoreItemStatus::NotInstalled
+                    | StoreItemStatus::ConvertToCloud
+                    | StoreItemStatus::UpdateAvailable { .. } => theme().primary_foreground,
                     StoreItemStatus::Installed => theme().foreground,
                     StoreItemStatus::Incompatible { .. } => theme().muted_foreground,
                 })

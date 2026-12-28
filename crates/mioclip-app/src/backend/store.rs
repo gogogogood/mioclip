@@ -45,6 +45,7 @@ static MEMORY_CACHE: Mutex<Option<MemoryCacheEntry>> = Mutex::new(None);
 pub enum StoreItemStatus {
     NotInstalled,
     Installed,
+    ConvertToCloud,
     UpdateAvailable {
         current: Option<String>,
         latest: String,
@@ -847,10 +848,12 @@ pub fn fetch_catalog(
     )
 }
 
-/// Classifies a store item against the local installed version and running MioClip version.
+/// Classifies a store item against the local installed version, online source status,
+/// and running MioClip version.
 pub fn classify_store_item(
     item: &StoreExtensionItem,
     installed_version: Option<Option<&str>>,
+    installed_online: bool,
     current_app_version: &str,
 ) -> StoreItemStatus {
     if let (Some(req_raw), Some(cur_app)) = (
@@ -893,7 +896,11 @@ pub fn classify_store_item(
         }
     }
 
-    StoreItemStatus::Installed
+    if installed_online {
+        StoreItemStatus::Installed
+    } else {
+        StoreItemStatus::ConvertToCloud
+    }
 }
 
 /// Lightweight version snapshot extracted from the store catalog for startup update checks.
@@ -1269,35 +1276,56 @@ mod tests {
     fn classify_covers_all_states() {
         let basic = sample_item(Some("1.2.0"), Some("0.4.0"));
         assert_eq!(
-            classify_store_item(&basic, None, "0.4.0"),
+            classify_store_item(&basic, None, false, "0.4.0"),
             StoreItemStatus::NotInstalled
         );
         assert_eq!(
-            classify_store_item(&basic, Some(Some("1.2.0")), "0.4.0"),
+            classify_store_item(&basic, Some(Some("1.2.0")), true, "0.4.0"),
             StoreItemStatus::Installed
         );
         assert_eq!(
-            classify_store_item(&basic, Some(Some("1.1.0")), "0.4.0"),
+            classify_store_item(&basic, Some(Some("1.2.0")), false, "0.4.0"),
+            StoreItemStatus::ConvertToCloud
+        );
+        assert_eq!(
+            classify_store_item(&basic, Some(Some("1.1.0")), true, "0.4.0"),
             StoreItemStatus::UpdateAvailable {
                 current: Some("1.1.0".into()),
                 latest: "1.2.0".into(),
             }
         );
         assert_eq!(
-            classify_store_item(&basic, Some(None), "0.4.0"),
+            classify_store_item(&basic, Some(Some("1.1.0")), false, "0.4.0"),
+            StoreItemStatus::UpdateAvailable {
+                current: Some("1.1.0".into()),
+                latest: "1.2.0".into(),
+            }
+        );
+        assert_eq!(
+            classify_store_item(&basic, Some(None), true, "0.4.0"),
             StoreItemStatus::UpdateAvailable {
                 current: None,
                 latest: "1.2.0".into(),
             }
         );
         assert_eq!(
-            classify_store_item(&basic, Some(Some("2.0.0")), "0.4.0"),
+            classify_store_item(&basic, Some(Some("2.0.0")), true, "0.4.0"),
             StoreItemStatus::Installed
+        );
+        assert_eq!(
+            classify_store_item(&basic, Some(Some("2.0.0")), false, "0.4.0"),
+            StoreItemStatus::ConvertToCloud
         );
 
         let future = sample_item(Some("2.0.0"), Some("0.5.0"));
         assert_eq!(
-            classify_store_item(&future, None, "0.4.0"),
+            classify_store_item(&future, None, false, "0.4.0"),
+            StoreItemStatus::Incompatible {
+                required: "0.5.0".into(),
+            }
+        );
+        assert_eq!(
+            classify_store_item(&future, Some(Some("1.0.0")), false, "0.4.0"),
             StoreItemStatus::Incompatible {
                 required: "0.5.0".into(),
             }

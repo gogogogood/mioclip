@@ -804,6 +804,62 @@ fn extension_store_light_mode_hover_contrast() -> Result<(), String> {
 }
 
 #[test]
+fn extension_store_converts_local_extension_to_cloud() -> Result<(), String> {
+    let state = MockBackend::with_sample_data();
+    state.lock().unwrap().store_catalog = sample_store_catalog();
+    push_installed_ext(&state, "com.mioclip.extension.already", "已装扩展", "1.0.0");
+    if let Some(ext) = state
+        .lock()
+        .unwrap()
+        .snapshot
+        .extensions
+        .iter_mut()
+        .find(|e| e.id == "com.mioclip.extension.already")
+    {
+        ext.online = false;
+    }
+    let driver = Arc::new(MockUpdateDriver {
+        available: Mutex::new(None),
+        installed: AtomicBool::new(false),
+    });
+
+    let mut app = start_app_with(state.clone(), driver, 1);
+    app.wait_for("id:ext-open-store-btn")?;
+    app.press("id:ext-open-store-btn")?;
+    app.wait_for("id:extension-store")?;
+
+    app.wait_for("转为云端 已装扩展")?;
+    let btn_id = app
+        .screen()
+        .press_target("转为云端 已装扩展")?
+        .expect("switch-to-cloud button press target");
+    let st = app
+        .screen()
+        .view_style(&format!("view:{btn_id}"))?
+        .expect("switch-to-cloud view style");
+    let raw = st.background_color.expect("switch-to-cloud background");
+    let c = nsh_core::Rgba::from(nsh_core::Color(raw));
+    assert!(
+        c.b > 0.85 && c.r < 0.25,
+        "Switch to Cloud button should use primary blue style, got {c:?}"
+    );
+
+    app.press("转为云端 已装扩展")?;
+    app.wait_for("text:/已转为云端/")?;
+    app.wait_for("已安装 已装扩展")?;
+    assert_eq!(
+        state.lock().unwrap().store_installed.len(),
+        1,
+        "expected one store install call to convert local extension to cloud"
+    );
+    assert_eq!(
+        state.lock().unwrap().store_installed[0].1,
+        "com.mioclip.extension.already"
+    );
+    Ok(())
+}
+
+#[test]
 fn extension_store_auto_refreshes_stale_cache() -> Result<(), String> {
     let state = MockBackend::with_sample_data();
     {
