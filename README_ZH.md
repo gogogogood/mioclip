@@ -97,7 +97,7 @@ https://github.com/user-attachments/assets/214e61ce-216a-46f3-bc83-5e834202355a
 - **声明式 UI 引擎与自定义设置页**：提供 **19 个正交原生原语**（含带快捷键提示的 `menu`、`progress`、`tabs`、`group`、支持虚拟化/`filterBy`/`keyboardNav` 的 `scroll`、支持 `press`/`hoverBg` 的 `row`、`col.reorderable`），支持 `UiDoc.help`、三态 `hidden`、原子批量 `patchUI(ops[])`、`ViewStack`（`pushUI`/`popUI`/`closeUI`）、可缩放无边框窗口（`resizable`/`positionMode`）、`settings ui: true` 自定义设置页，以及常驻后台事件 VM（`onStart`/`onEvent`/`onStop` + `notifyUI`）。
 - **异步 QuickJS、文件对话框、多级存储与原生图标**：内置 `async/await` 事件循环，支持流式 `fetch`、`download`/`downloadAll`、`sleep` 及跨平台 `mioclip.dialog.{openFile, openFolder, saveFile}`；新增三套 KV 存储（本地 `storage`、云同步 `storage.sync`、系统加密 `storage.secret`）、`mioclip.fs`（上限 `4 MiB`、支持 `remove`）、`mioclip.clipboard.writeImage`、跨平台 `appicon:<path>` 应用图标提取与 `labeled:<icon>` 图标+文字显示。
 - **应用内扩展商店（「发现扩展」）与启动更新检测**：虚拟化列表浏览、自定义第三方 HTTPS / 回环商店源、按源 6 小时磁盘缓存与镜像回退；启动时单次检测扩展更新，弹窗支持勾选批量更新。
-- **131 款官方扩展**：兼容 `.mioclipextz` / `.popclipextz` 扩展包（YAML / JSON）、URL 模板、模拟组合键、Shell / PowerShell 脚本、JS Module（`module: main.js`）及 `mioclip.showImage` 原生 SVG/WebP/GIF 预览气泡与协作取消。
+- **135 款官方扩展**：兼容 `.mioclipextz` / `.popclipextz` 扩展包（YAML / JSON）、URL 模板、模拟组合键、Shell / PowerShell 脚本、JS Module（`module: main.js`）及 `mioclip.showImage` 原生 SVG/WebP/GIF 预览气泡与协作取消。
 - **独立「处理剪贴板」快捷键与首次引导**：无需划词即可直接对剪贴板内容弹出动作条；内置 4–5 步交互式首次使用引导（含虚拟沙盒演练与 macOS 辅助功能引导）。
 - **单扩展应用过滤、源码查看器与诊断日志**：可视化配置单个扩展的应用黑白名单；升级版源码查看器（支持复制为 Snippet）；上限 `5 MiB` 的有界诊断日志查看器（支持 `ext:<id>` 筛选、防抖搜索与本机详细日志开关）。
 - **Iconify 在线图标、DPAPI/Keychain 加密与界面缩放**：支持 `iconify:<prefix>:<name>` 在线图标搜索与本地缓存多镜像回退；`local/secrets.json` 与 `local/secret_storage/` 系统加密落盘；支持 100%–150% 分设备界面缩放。
