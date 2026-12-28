@@ -128,7 +128,10 @@ pub fn system_language() -> String {
 
 #[cfg(target_os = "macos")]
 pub fn system_language() -> String {
-    macos::ffi::preferred_language().unwrap_or_else(|| "en".to_owned())
+    macos::ffi::preferred_language()
+        .as_deref()
+        .and_then(normalize_locale_tag)
+        .unwrap_or_else(|| "en".to_owned())
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
