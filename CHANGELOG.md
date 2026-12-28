@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Native App Icons & Labeled Bar Display**: Cross-platform `appicon:<path>` extraction (Windows `.lnk`/`.exe` without shortcut arrow, macOS `.app`, Linux `.desktop`) with LRU cache & reactive pump, plus `labeled:<icon>` prefix for side-by-side Icon + Title bar display.
 - **Game-Safe Middle-Hold Tools Trigger & Clipboard Shortcut**: Middle-button hold (`300ms`, 80ms wheel grace, Strict `6` / Normal `10` / Relaxed `16 DIP` sensitivity) with 4-layer Windows fullscreen suppression & macOS `AXFullScreen` suppression, per-app `tools_rules`, and standalone `clipboard_hotkey`.
 - **Interactive Onboarding & macOS Packaging**: First-run interactive onboarding wizard with macOS Accessibility setup, 3-step virtual sandbox exercises (selection, hold/double-click paste, and middle-hold/preview tools bar), replay entry in **General** and **About**, macOS Apple Silicon (`arm64`) DMG workflow, `.mioclipextz`/`.miocliprules` file associations on Windows & macOS, and local extension overwrite.
+- **Multi-Language Support & External Language Packs**: Lazy single-slot JSON localization engine with **5 built-in languages** (`zh-CN`, `zh-TW`, `en`, `de`, `ja`), cross-platform OS locale auto-detection (Windows / macOS / Linux), external pack overrides/additions under `<config_dir>/languages/*.json`, and quick **Export language template** / **Open languages folder** actions (supporting third-party file managers) (#14).
+- **Shortcut Toggle Switches**: Independent enable/disable toggles for **Process clipboard** and **Tools bar** shortcuts, preserving saved key combos when switched off.
 
 ### Changed
 - Upgraded to NSH `0.11.1` and `resvg` `0.51.0`; added `populate`/`populateCommand` LRU VM caches (24 entries), periodic event VM GC (every 16 events), macOS idle malloc reclaim & clipboard polling backoff, pooled HTTP agents, debounced `window_positions` disk writes, and streaming UI in-place fast-path.
@@ -27,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed macOS `.app` launching in `mioclip.spawn` (`open -a <app>`), UTF-8 slicing panic in `strip_exe_suffix`, and `window_positions` debounce flush edge cases.
 - Preserved `showTitle` in `populateCommand` item sanitization and prevented duplicate icon selection highlights in dynamic icon controls.
 - Fixed Tools Bar and auto-dismiss panels losing stability when opened over the main MioClip window.
+- Upgraded segmented tab controls to per-segment content-adaptive widths, preventing text overlap and narrow `760×500` clipping in German, English, and Japanese (#14).
+- Fixed dynamic JavaScript action title fallback (`resolveTitle`) to prefer English before Chinese on non-Chinese locales.
+- Fixed usage statistics to also record Tools Bar popups and global extension command shortcuts, and flush pending stats synchronously on app exit.
 
 ## [0.5.1] - 2026-12-24
 
