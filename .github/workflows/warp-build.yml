@@ -1,0 +1,91 @@
+name: Build WARP MioClip
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['warp-v*']
+
+permissions:
+  contents: write
+
+env:
+  RUST_MIN_STACK: "268435456"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: "symbols"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Exclude build dirs from Windows Defender
+        run: |
+          foreach ($p in @($env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", $env:RUNNER_TEMP)) {
+            Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue
+          }
+
+      - name: Setup Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Configure lld-link
+        run: |
+          $lld = (Get-Command lld-link -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $lld -and (Test-Path 'C:\Program Files\LLVM\bin\lld-link.exe')) {
+            $lld = 'C:\Program Files\LLVM\bin\lld-link.exe'
+          }
+          if ($lld) {
+            Write-Host "Using lld-link: $lld"
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lld" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            Write-Host "lld-link not found; falling back to MSVC link.exe"
+          }
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: "mioclip-warp"
+          cache-all-crates: true
+
+      - name: Ensure Inno Setup
+        run: |
+          $hasIscc = (Get-Command iscc -ErrorAction SilentlyContinue) -or
+            (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe') -or
+            (Test-Path 'C:\Program Files\Inno Setup 6\ISCC.exe')
+          if (-not $hasIscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { throw 'Failed to install Inno Setup' }
+          }
+
+      - name: Build release exe + zip + setup.exe
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+
+      - name: Verify vendored WARP crate was compiled
+        run: |
+          cargo tree -p mioclip-app -i nsh-platform-windows
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mioclip-warp-windows
+          path: |
+            release/*.zip
+            release/*.exe
+
+      - name: Publish GitHub Release (on tag warp-v*)
+        if: startsWith(github.ref, 'refs/tags/warp-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MioClip WARP ${{ github.ref_name }}
+          generate_release_notes: false
+          body: |
+            个人自编译版：强制 NSH 使用 WARP（CPU 软件光栅）渲染，应用进程专用/共享显存为 0。
+            - 解压便携版 zip 后请保持 `MioClip.exe` 与同级 `nsh/` 目录完整。
+            - 已禁用官方更新地址，不会被官方热更新覆盖。
+          files: |
+            release/*.zip
+            release/*.exe
