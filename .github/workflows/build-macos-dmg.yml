@@ -1,0 +1,63 @@
+name: Build macOS DMG (Test)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: macOS target architecture
+        type: choice
+        default: aarch64-apple-darwin
+        options:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_MIN_STACK: "268435456"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: "symbols"
+
+jobs:
+  build-macos-dmg:
+    name: macOS DMG (${{ inputs.target || 'aarch64-apple-darwin' }})
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: ${{ inputs.target || 'aarch64-apple-darwin' }}
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: "mioclip-release-macos-${{ inputs.target || 'aarch64-apple-darwin' }}"
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Build and package macOS DMG
+        shell: bash
+        env:
+          BUILD_TARGET: ${{ inputs.target || 'aarch64-apple-darwin' }}
+        run: |
+          set -euo pipefail
+          VERSION="$(jq -r .version nsh.json)"
+          bash scripts/package-macos.sh --version "$VERSION" --target "$BUILD_TARGET"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mioclip-macos-${{ inputs.target || 'aarch64-apple-darwin' }}-dmg
+          path: release/MioClip-*-macos-*.dmg
+          if-no-files-found: error
+          retention-days: 7
