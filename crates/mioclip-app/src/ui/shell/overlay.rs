@@ -124,7 +124,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                     }
                     ToolbarEvent::Show(mut next_st) => {
                         for label in &mut next_st.labels {
-                            label.title = t(&label.title).to_owned();
+                            label.title = t(&label.title);
                             localize_menu_entries(&mut label.submenu);
                         }
                         let _ = exiting_confirm_rev.try_with(|r| *r = None);
@@ -734,14 +734,13 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                             b_cancel.cancel_running();
                                             stop_cancel();
                                             ctrl_cancel.clear_pending();
-                                            let msg =
-                                                if english() { "Cancelled" } else { "已取消" };
+                                            let msg = crate::i18n::tr("已取消", "Cancelled");
                                             let close_done = close_cancel.clone();
                                             ctrl_cancel.play_exit(ExitRequest {
                                                 delay_ms: None,
                                                 variant: ExitVariant::Confirm,
                                                 place: cur.place,
-                                                confirm_text: Some(msg.to_owned()),
+                                                confirm_text: Some(msg),
                                                 on_done: Box::new(move || close_done()),
                                             });
                                         },
@@ -780,14 +779,13 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                                 .try_with(|r| *r = Some(rev_now));
                                             stop_res_copy();
                                             let _ = result_state.try_set(None);
-                                            let msg =
-                                                if english() { "Copied" } else { "已复制" };
+                                            let msg = crate::i18n::tr("已复制", "Copied");
                                             let close_done = close_res_copy.clone();
                                             ctrl_res_copy.play_exit(ExitRequest {
                                                 delay_ms: None,
                                                 variant: ExitVariant::Confirm,
                                                 place: place_now,
-                                                confirm_text: Some(msg.to_owned()),
+                                                confirm_text: Some(msg),
                                                 on_done: Box::new(move || close_done()),
                                             });
                                         },
@@ -806,14 +804,13 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                                 .try_with(|r| *r = Some(rev_now));
                                             stop_res_paste();
                                             let _ = result_state.try_set(None);
-                                            let msg =
-                                                if english() { "Pasted" } else { "已粘贴" };
+                                            let msg = crate::i18n::tr("已粘贴", "Pasted");
                                             let close_done = close_res_paste.clone();
                                             ctrl_res_paste.play_exit(ExitRequest {
                                                 delay_ms: None,
                                                 variant: ExitVariant::Confirm,
                                                 place: place_now,
-                                                confirm_text: Some(msg.to_owned()),
+                                                confirm_text: Some(msg),
                                                 on_done: Box::new(move || close_done()),
                                             });
                                         },

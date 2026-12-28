@@ -11,7 +11,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, RuleSubscriptionView, SubProbePreview},
-    i18n::{t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::choice,
         icons::{IconName, icon},
@@ -151,7 +151,7 @@ impl RuleSubscriptionController {
             if file.status != PickedStatus::Read || file.data.len() > MAX_RULE_FILE_BYTES {
                 let _ = me.message.try_set(Some((
                     true,
-                    tr("规则文件过大", "Rule file is too large").to_owned(),
+                    tr("规则文件过大", "Rule file is too large"),
                 )));
                 return;
             }
@@ -160,7 +160,7 @@ impl RuleSubscriptionController {
                 Err(_) => {
                     let _ = me.message.try_set(Some((
                         true,
-                        tr("规则文件必须为 UTF-8 文本", "Rule file must be UTF-8 text").to_owned(),
+                        tr("规则文件必须为 UTF-8 文本", "Rule file must be UTF-8 text"),
                     )));
                 }
             }
@@ -173,9 +173,8 @@ impl RuleSubscriptionController {
         }
         let url = self.add_url.get_untracked().trim().to_owned();
         if url.is_empty() {
-            self.add_error.set(Some(
-                tr("请输入订阅链接", "Enter a subscription URL").to_owned(),
-            ));
+            self.add_error
+                .set(Some(tr("请输入订阅链接", "Enter a subscription URL")));
             return;
         }
         let me = self.clone();
@@ -206,9 +205,8 @@ impl RuleSubscriptionController {
         }
         let next_url = raw_url.trim().to_owned();
         if next_url.is_empty() {
-            self.edit_error.set(Some(
-                tr("请输入订阅链接", "Enter a subscription URL").to_owned(),
-            ));
+            self.edit_error
+                .set(Some(tr("请输入订阅链接", "Enter a subscription URL")));
             return;
         }
         let me = self.clone();
@@ -276,11 +274,11 @@ impl RuleSubscriptionController {
         } else if accept {
             self.message.set(Some((
                 false,
-                tr(
-                    format!("已订阅 {}", prev.subscription.name).as_str(),
-                    format!("Subscribed to {}", prev.subscription.name).as_str(),
-                )
-                .to_owned(),
+                tf(
+                    "已订阅 %{name}",
+                    "Subscribed to %{name}",
+                    &[("name", &prev.subscription.name)],
+                ),
             )));
             (self.on_refresh)();
         }
@@ -347,8 +345,7 @@ impl RuleSubscriptionController {
                 tr(
                     "请一次拖入一个规则文件或订阅链接。",
                     "Drop one ruleset file or URL at a time.",
-                )
-                .to_owned(),
+                ),
             )));
             return;
         }
@@ -362,8 +359,7 @@ impl RuleSubscriptionController {
                     tr(
                         "请拖入 .json 或 .miocliprules 规则文件",
                         "Drop a .json or .miocliprules rule file",
-                    )
-                    .to_owned(),
+                    ),
                 )));
             }
             return;

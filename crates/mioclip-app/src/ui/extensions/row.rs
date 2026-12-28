@@ -14,7 +14,7 @@ use nsh_core::{
 
 use crate::{
     backend::ExtensionItem,
-    i18n::{t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::{apple_switch, button_tooltip, icon_button, wrapping_tooltip},
         icon_picker::{IconPickerState, IconPickerTarget},
@@ -655,18 +655,19 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
                                     };
                                     let n = f.apps.len();
                                     SharedString::from(if f.mode == "exclude" {
-                                        if crate::i18n::english() {
-                                            format!(
-                                                "Excludes {n} app{}",
-                                                if n == 1 { "" } else { "s" }
-                                            )
+                                        if n == 1 {
+                                            tf("排除 %{n} 个应用", "Excludes %{n} app", &[("n", &n)])
                                         } else {
-                                            format!("排除 {n} 个应用")
+                                            tf(
+                                                "排除 %{n} 个应用",
+                                                "Excludes %{n} apps",
+                                                &[("n", &n)],
+                                            )
                                         }
-                                    } else if crate::i18n::english() {
-                                        format!("Only {n} app{}", if n == 1 { "" } else { "s" })
+                                    } else if n == 1 {
+                                        tf("仅 %{n} 个应用", "Only %{n} app", &[("n", &n)])
                                     } else {
-                                        format!("仅 {n} 个应用")
+                                        tf("仅 %{n} 个应用", "Only %{n} apps", &[("n", &n)])
                                     })
                                 })
                             })

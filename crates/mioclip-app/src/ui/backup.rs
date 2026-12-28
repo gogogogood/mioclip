@@ -13,9 +13,9 @@ use crate::{
         AppBackend, BackupPreview, CloudSyncPublicConfig, SaveCloudSyncInput,
         backup::archive::{default_backup_filename, format_utc_timestamps},
     },
-    i18n::{t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
-        controls::{SegmentedOption, apple_segmented, apple_switch, modal_dialog},
+        controls::{SegmentedOption, apple_segmented_auto, apple_switch, modal_dialog},
         icons::IconName,
         surface::{apple_card_spaced, style_input_surface, text_muted, text_primary},
     },
@@ -168,17 +168,19 @@ pub fn backup_sync_section(
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_default();
                         let msg = if saved_name.is_empty() {
-                            format!(
-                                "{} · {}",
-                                tr("备份已导出", "Backup exported"),
-                                format_bytes(summary.bytes),
+                            tf(
+                                "备份已导出 · %{size}",
+                                "Backup exported · %{size}",
+                                &[("size", &format_bytes(summary.bytes))],
                             )
                         } else {
-                            format!(
-                                "{} · {} ({})",
-                                tr("备份已导出", "Backup exported"),
-                                saved_name,
-                                format_bytes(summary.bytes),
+                            tf(
+                                "备份已导出 · %{name} (%{size})",
+                                "Backup exported · %{name} (%{size})",
+                                &[
+                                    ("name", &saved_name),
+                                    ("size", &format_bytes(summary.bytes)),
+                                ],
                             )
                         };
                         let _ = local_status.try_set(Some(StatusBanner {
@@ -370,14 +372,14 @@ pub fn backup_sync_section(
                             let _ = wd_last_sync.try_set(rep.synced_at_ms);
                             let _ = wd_last_bytes.try_set(Some(rep.summary.bytes));
                         }
-                        let msg = format!(
-                            "{} · {} ({} {}, {} {})",
-                            tr("已上传至云端", "Uploaded to cloud"),
-                            format_bytes(rep.summary.bytes),
-                            rep.summary.extension_count,
-                            tr("扩展", "extensions"),
-                            rep.summary.rule_count,
-                            tr("规则", "rules"),
+                        let msg = tf(
+                            "已上传至云端 · %{size} (%{ext_count} 扩展, %{rule_count} 规则)",
+                            "Uploaded to cloud · %{size} (%{ext_count} extensions, %{rule_count} rules)",
+                            &[
+                                ("size", &format_bytes(rep.summary.bytes)),
+                                ("ext_count", &rep.summary.extension_count),
+                                ("rule_count", &rep.summary.rule_count),
+                            ],
                         );
                         let _ = cloud_status.try_set(Some(StatusBanner {
                             is_error: false,
@@ -475,15 +477,14 @@ pub fn backup_sync_section(
                         });
                         let banner = StatusBanner {
                             is_error: false,
-                            message: format!(
-                                "{} ({} {}, {} {}, {} {})",
-                                tr("恢复成功，配置已实时生效", "Restored and applied"),
-                                rep.extension_count,
-                                tr("扩展", "extensions"),
-                                rep.rule_count,
-                                tr("规则", "rules"),
-                                rep.subscription_count,
-                                tr("订阅", "subscriptions"),
+                            message: tf(
+                                "恢复成功，配置已实时生效 (%{ext_count} 扩展, %{rule_count} 规则, %{sub_count} 订阅)",
+                                "Restored and applied (%{ext_count} extensions, %{rule_count} rules, %{sub_count} subscriptions)",
+                                &[
+                                    ("ext_count", &rep.extension_count),
+                                    ("rule_count", &rep.rule_count),
+                                    ("sub_count", &rep.subscription_count),
+                                ],
                             ),
                         };
                         if pending.preview.source == "local" {
@@ -544,7 +545,7 @@ pub fn backup_sync_section(
                         }
                         let _ = cloud_status.try_set(Some(StatusBanner {
                             is_error: false,
-                            message: tr("云端备份已清空", "Remote backup cleared").to_owned(),
+                            message: tr("云端备份已清空", "Remote backup cleared"),
                         }));
                     }
                     Err(e) => {
@@ -565,9 +566,8 @@ pub fn backup_sync_section(
         let _ = crate::i18n::language();
         let ch_prov = ch_provider_seg.clone();
         untracked(move || {
-            apple_segmented(
+            apple_segmented_auto(
                 true,
-                Some(164.0),
                 vec![
                     SegmentedOption::new("webdav", "WebDAV"),
                     SegmentedOption::new("s3", "S3"),
@@ -987,7 +987,7 @@ pub fn backup_sync_section(
                             let source_label = match info.source.as_str() {
                                 "s3" => "S3".to_owned(),
                                 "webdav" => "WebDAV".to_owned(),
-                                _ => tr("本地文件", "Local file").to_owned(),
+                                _ => tr("本地文件", "Local file"),
                             };
                             let exported = info.created_at.replace('T', " ").trim_end_matches('Z').to_owned();
                             let secrets_lbl = if info.includes_secrets {

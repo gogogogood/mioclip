@@ -546,20 +546,24 @@ pub fn ax_copy_rect(el: AXUIElementRef) -> Option<CGRect> {
     (ok_pos && ok_size).then_some(CGRect { origin, size })
 }
 
-pub fn preferred_language_is_chinese() -> bool {
+pub fn preferred_language() -> Option<String> {
     autoreleasepool(|_| {
-        let Some(cls) = AnyClass::get(c"NSLocale") else {
-            return false;
-        };
+        let cls = AnyClass::get(c"NSLocale")?;
         let langs: *mut AnyObject = unsafe { msg_send![cls, preferredLanguages] };
         if langs.is_null() {
-            return false;
+            return None;
         }
         let first: *mut AnyObject = unsafe { msg_send![langs, firstObject] };
-        ns_to_string(first)
-            .map(|s| s.to_ascii_lowercase().starts_with("zh"))
-            .unwrap_or(false)
+        let raw = ns_to_string(first)?;
+        let normalized = raw.trim().replace('_', "-").to_ascii_lowercase();
+        (!normalized.is_empty()).then_some(normalized)
     })
+}
+
+pub fn preferred_language_is_chinese() -> bool {
+    preferred_language()
+        .map(|s| s.starts_with("zh"))
+        .unwrap_or(false)
 }
 
 pub fn apple_interface_is_dark() -> bool {

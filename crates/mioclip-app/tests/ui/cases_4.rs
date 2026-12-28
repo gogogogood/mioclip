@@ -830,13 +830,28 @@ fn audit_screen_layout(app: &Headless, vp_w: f32, vp_h: f32, label: &str) -> Vec
 fn bilingual_ui_layout_has_no_overflow_or_overlap() -> Result<(), String> {
     let mut all_issues = Vec::new();
 
-    for (lang, lang_name) in [(2_u8, "EN"), (1_u8, "ZH")] {
+    for (lang, lang_name) in [
+        (2_u8, "EN"),
+        (1_u8, "ZH"),
+        (4_u8, "ZH-TW"),
+        (5_u8, "JA"),
+        (3_u8, "DE"),
+    ] {
         for (w, h) in [(910.0_f32, 620.0_f32), (760.0_f32, 500.0_f32)] {
             let tag = |page: &str| format!("{lang_name} {w:.0}x{h:.0} {page}");
             let state = MockBackend::with_sample_data();
             {
                 let mut st = state.lock().unwrap();
-                st.snapshot.language = lang;
+                st.snapshot.language = match lang {
+                    1 | 2 => lang,
+                    _ => 0,
+                };
+                st.snapshot.language_code = match lang {
+                    3 => Some("de".to_owned()),
+                    4 => Some("zh-TW".to_owned()),
+                    5 => Some("ja".to_owned()),
+                    _ => None,
+                };
                 st.snapshot.appearance = 2; // Light mode
                 st.snapshot.store_sources = vec![mioclip_runtime::settings::StoreSourceConfig {
                     id: "team".into(),
@@ -912,10 +927,12 @@ fn bilingual_ui_layout_has_no_overflow_or_overlap() -> Result<(), String> {
             // 2d. Icon Picker Modal
             if app.screen().layout("id:modal-icon-btn")?.is_some() {
                 app.press("id:modal-icon-btn")?;
-                let ip_lbl = if lang == 2 {
-                    "Custom icon"
-                } else {
-                    "自定义图标"
+                let ip_lbl = match lang {
+                    2 => "Custom icon",
+                    3 => "Eigenes Symbol",
+                    4 => "自訂圖示",
+                    5 => "カスタムアイコン",
+                    _ => "自定义图标",
                 };
                 app.wait_for(&format!("text:{ip_lbl}"))?;
                 app.settle();
@@ -925,10 +942,21 @@ fn bilingual_ui_layout_has_no_overflow_or_overlap() -> Result<(), String> {
             // 2e. Extensions - Discover Store + Sources Modal
             let mut app = start_app_with_size(state.clone(), driver.clone(), 1, w, h);
             app.wait_for("id:expand-cloud.translate")?;
-            let discover_lbl = if lang == 2 {
-                "Discover"
-            } else {
-                "发现扩展"
+            let tools_tab_lbl = match lang {
+                2 | 3 => "Tools",
+                4 => "工具列",
+                5 => "ツール",
+                _ => "工具命令",
+            };
+            app.press(&format!("label:{tools_tab_lbl}"))?;
+            app.settle();
+            all_issues.extend(audit_screen_layout(&app, w, h, &tag("ext-tools")));
+            let discover_lbl = match lang {
+                2 => "Discover",
+                3 => "Entdecken",
+                4 => "探索",
+                5 => "ストア",
+                _ => "发现扩展",
             };
             app.press(&format!("text:{discover_lbl}"))?;
             app.wait_for("id:store-manage-sources")?;
@@ -939,22 +967,38 @@ fn bilingual_ui_layout_has_no_overflow_or_overlap() -> Result<(), String> {
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("store-sources-modal")));
 
-            // 3. Rules (Subs, Apps, Sites)
+            // 3. Rules (Subs, Apps, Sites, Tools)
             let mut app = start_app_with_size(state.clone(), driver.clone(), 2, w, h);
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("rules-subs")));
-            let apps_lbl = if lang == 2 { "Apps" } else { "应用规则" };
+            let apps_lbl = match lang {
+                2 | 3 => "Apps",
+                4 => "應用規則",
+                5 => "アプリ",
+                _ => "应用规则",
+            };
             app.press(&format!("label:{apps_lbl}"))?;
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("rules-apps")));
-            let sites_lbl = if lang == 2 {
-                "Websites"
-            } else {
-                "网址规则"
+            let sites_lbl = match lang {
+                2 | 3 => "Websites",
+                4 => "網站規則",
+                5 => "サイト",
+                _ => "网址规则",
             };
             app.press(&format!("label:{sites_lbl}"))?;
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("rules-sites")));
+            let rules_tools_lbl = match lang {
+                2 => "Tools Bar",
+                3 => "Tool-Leiste",
+                4 => "工具列規則",
+                5 => "ツールバー",
+                _ => "工具条规则",
+            };
+            app.press(&format!("label:{rules_tools_lbl}"))?;
+            app.settle();
+            all_issues.extend(audit_screen_layout(&app, w, h, &tag("rules-tools")));
 
             // 4. Statistics
             let mut app = start_app_with_size(state.clone(), driver.clone(), 3, w, h);
@@ -965,10 +1009,12 @@ fn bilingual_ui_layout_has_no_overflow_or_overlap() -> Result<(), String> {
             let mut app = start_app_with_size(state.clone(), driver.clone(), 4, w, h);
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("prefs-general")));
-            let trig_lbl = if lang == 2 {
-                "Trigger & Bar"
-            } else {
-                "触发与位置"
+            let trig_lbl = match lang {
+                2 => "Trigger & Bar",
+                3 => "Auslöser & Leiste",
+                4 => "觸發與位置",
+                5 => "トリガー・バー",
+                _ => "触发与位置",
             };
             if app.screen().layout(&format!("label:{trig_lbl}"))?.is_some() {
                 app.press(&format!("label:{trig_lbl}"))?;
@@ -977,21 +1023,34 @@ fn bilingual_ui_layout_has_no_overflow_or_overlap() -> Result<(), String> {
             }
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("prefs-trigger")));
-            let backup_lbl = if lang == 2 {
-                "Backup & Sync"
-            } else {
-                "备份与同步"
+            let backup_lbl = match lang {
+                2 | 3 => "Backup & Sync",
+                4 => "備份與同步",
+                5 => "バックアップ・同期",
+                _ => "备份与同步",
             };
             app.press(&format!("label:{backup_lbl}"))?;
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("prefs-backup")));
-            let about_lbl = if lang == 2 { "About" } else { "关于" };
+            let about_lbl = match lang {
+                2 => "About",
+                3 => "Über",
+                4 => "關於",
+                5 => "情報",
+                _ => "关于",
+            };
             app.press(&format!("label:{about_lbl}"))?;
             app.settle();
             all_issues.extend(audit_screen_layout(&app, w, h, &tag("prefs-about")));
 
             // Diagnostic Log Modal + Source Popover
-            let gen_lbl = if lang == 2 { "General" } else { "常规" };
+            let gen_lbl = match lang {
+                2 => "General",
+                3 => "Allgemein",
+                4 => "一般",
+                5 => "一般",
+                _ => "常规",
+            };
             app.press(&format!("label:{gen_lbl}"))?;
             app.wait_for("id:prefs-view-diag-log")?;
             app.press("id:prefs-view-diag-log")?;
@@ -1511,7 +1570,7 @@ fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> 
     let ff_ui = Arc::clone(&folded_flag);
 
     let fid = register_test_fixture(move || {
-        apply_appearance(0, 1, "window", "blue");
+        apply_appearance(0, None, 1, "window", "blue");
         let doc_sig = signal(doc.clone());
         let state = ResultBubbleState {
             x: 60.0,
@@ -1655,6 +1714,47 @@ fn stranslate_multi_engine_card_layout_and_interactions() -> Result<(), String> 
     // 5. Programmatic patchUI value: "en" syncs Select label from 中文（简体） to English.
     app.press("id:trigger-select-patch")?;
     app.wait_for("English")?;
+
+    Ok(())
+}
+
+#[test]
+fn switching_language_de_to_auto_updates_all_settings_controls_immediately() -> Result<(), String> {
+    let state = MockBackend::with_sample_data();
+    {
+        let mut st = state.lock().unwrap();
+        st.snapshot.language = 0;
+        st.snapshot.language_code = Some("de".to_owned());
+    }
+    let driver = MockUpdateDriver::with_update("0.5.0");
+    let state_check = state.clone();
+    let mut app = start_app_with_size(state, driver, 4, 910.0, 620.0);
+    app.wait_for("Allgemein")?;
+    app.wait_for("Erscheinungsbild")?;
+    app.wait_for("Fenstermaterial")?;
+
+    // Open language select dropdown and switch back to System (auto).
+    app.press("id:prefs-language-select")?;
+    app.wait_for("System")?;
+    app.press("label:System >> nth=1")?;
+    app.settle();
+    {
+        let st = state_check.lock().unwrap();
+        assert_eq!(st.snapshot.language, 0);
+        assert!(
+            st.snapshot.language_code.is_none(),
+            "expected language_code cleared after picking auto, got {:?}",
+            st.snapshot.language_code
+        );
+    }
+
+    // No stale German strings may remain in dynamic tabs or segmented rows.
+    for stale in ["Allgemein", "Auslöser & Leiste", "Erscheinungsbild", "Fenstermaterial"] {
+        assert!(
+            !app.shows(stale),
+            "stale German label `{stale}` remained after switching back to auto"
+        );
+    }
 
     Ok(())
 }

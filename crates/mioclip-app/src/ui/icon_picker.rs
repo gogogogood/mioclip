@@ -12,7 +12,7 @@ use crate::{
         icon_cache_revision, parse_iconify_id, prefetch_iconify_icon, resolve_cached_svg,
         search_icons, store_cached_svg,
     },
-    i18n::{english, t_owned},
+    i18n::{t_owned, tf, tr},
     ui::{
         action_bar::{custom_text_caption, format_labeled_icon, split_labeled_icon},
         controls::{
@@ -778,7 +778,7 @@ fn render_icon_mode(state: IconPickerState) -> View {
         )
         .child(scroll().h(px(236.0)).child(dynamic(move || {
             let q = state.icon_query.get().trim().to_ascii_lowercase();
-            let en = english();
+            let _ = crate::i18n::language();
             untracked(|| {
                 let mut total_matches = 0_usize;
                 let mut cats_col = view().gap_3().pr_1();
@@ -801,7 +801,7 @@ fn render_icon_mode(state: IconPickerState) -> View {
                         continue;
                     }
                     total_matches += matching.len();
-                    let cat_title: SharedString = if en { cat.en } else { cat.zh }.into();
+                    let cat_title = SharedString::from(tr(cat.zh, cat.en));
                     let mut grid = view().flex_row().flex_wrap().gap(px(6.0));
                     for name in matching {
                         let is_sel = move || state.selected_icon.get() == Some(name);
@@ -989,13 +989,7 @@ fn render_online_mode(state: IconPickerState) -> View {
                 let en_s = *en_lbl;
                 row = row.child(choice(
                     None,
-                    move || {
-                        if english() {
-                            SharedString::from(en_s)
-                        } else {
-                            SharedString::from(zh)
-                        }
-                    },
+                    move || SharedString::from(tr(zh, en_s)),
                     move || state.online_prefix.get() == pref_sel,
                     false,
                     move || {
@@ -1014,7 +1008,6 @@ fn render_online_mode(state: IconPickerState) -> View {
             let err = state.online_error.get();
             let q = state.online_query.get();
             let items = state.online_results.get();
-            let en = english();
             untracked(|| {
                 if loading {
                     return view()
@@ -1097,7 +1090,6 @@ fn render_online_mode(state: IconPickerState) -> View {
                         .into_element();
                 }
 
-                let _ = en;
                 let mut grid = view().flex_row().flex_wrap().gap(px(6.0)).pr_1();
                 for item in items {
                     let id_match = item.id.clone();
@@ -1168,19 +1160,17 @@ fn render_online_mode(state: IconPickerState) -> View {
                 .child(
                     text(move || {
                         if let Some(sel) = state.online_selected.get() {
-                            if english() {
-                                SharedString::from(format!("Selected: {}", sel.id))
-                            } else {
-                                SharedString::from(format!("已选：{}", sel.id))
-                            }
+                            SharedString::from(tf("已选：%{id}", "Selected: %{id}", &[("id", &sel.id)]))
                         } else {
                             let count = state.online_results.get().len();
                             if count == 0 {
                                 SharedString::from("Iconify · 200k+ SVG")
-                            } else if english() {
-                                SharedString::from(format!("{count} results · Iconify"))
                             } else {
-                                SharedString::from(format!("共 {count} 个结果 · Iconify"))
+                                SharedString::from(tf(
+                                    "共 %{count} 个结果 · Iconify",
+                                    "%{count} results · Iconify",
+                                    &[("count", &count)],
+                                ))
                             }
                         }
                     })

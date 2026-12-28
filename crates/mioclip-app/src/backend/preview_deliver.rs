@@ -351,11 +351,11 @@ pub(super) fn deliver(event: Message) {
     if !s.deferred
         && let Some(snip) = mioclip_ext::snippet::parse_snippet(&s.text)
     {
-        let label = if m.is_english() {
-            format!("Install: {}", snip.name)
-        } else {
-            format!("安装: {}", snip.name)
-        };
+        let label = crate::i18n::tf(
+            "安装: %{name}",
+            "Install: %{name}",
+            &[("name", &snip.name)],
+        );
         top_buttons.push(LiveButton {
             target: mioclip_runtime::types::LiveAction::InstallSnippet {
                 raw: s.text.clone(),

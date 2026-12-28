@@ -28,7 +28,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, AppSnapshot, BarPayload, ResultPayload},
-    i18n::{english, t, t_owned},
+    i18n::{t, t_owned},
     ui::{
         action_bar::{
             ActionBarState, BAR_AWAY_DISMISS_DISTANCE_DIP, BAR_AWAY_DISMISS_MS, BAR_PAD_BOTTOM,
@@ -341,11 +341,11 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             let display_hotkey = hotkey.clone();
             format!("{} {}", t("划词即刻弹出，或按"), display_hotkey)
         } else if auto_on {
-            t("选中文本即刻弹出工具条").to_owned()
+            t("选中文本即刻弹出工具条")
         } else if hold_on {
-            t("长按输入区即可弹出粘贴").to_owned()
+            t("长按输入区即可弹出粘贴")
         } else {
-            t("点击托盘图标打开主界面").to_owned()
+            t("点击托盘图标打开主界面")
         };
         hud.show(SharedString::from(sub_text));
     });
@@ -550,7 +550,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                             && (trimmed.is_empty()
                                 || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err())
                         {
-                            error.set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                            error.set(Some(t("快捷键已被占用或格式无效")));
                             if let Some(cb) = on_done {
                                 cb(false);
                             }
@@ -585,8 +585,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 if trimmed.is_empty()
                                     || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
                                 {
-                                    let _ = error
-                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                                    let _ = error.try_set(Some(t("快捷键已被占用或格式无效")));
                                     let _ = pending.try_set(false);
                                     if let Some(cb) = on_done {
                                         cb(false);
@@ -601,8 +600,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                     })
                                 });
                                 if !ans.await {
-                                    let _ = error
-                                        .try_set(Some(t("快捷键已被占用或格式无效").to_owned()));
+                                    let _ = error.try_set(Some(t("快捷键已被占用或格式无效")));
                                     let _ = pending.try_set(false);
                                     if let Some(cb) = on_done {
                                         cb(false);
@@ -679,7 +677,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         refresh_snapshot.clone(),
         Rc::new(move |b| {
             if !b.trigger() {
-                let _ = global_err.try_set(Some(t("快捷键尚未启用").to_owned()));
+                let _ = global_err.try_set(Some(t("快捷键尚未启用")));
             }
         }),
     );

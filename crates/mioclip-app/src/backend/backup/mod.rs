@@ -481,11 +481,17 @@ fn open_dir_in_default_manager_blocking(path: &Path) {
     }
 }
 
+/// Opens `dir` in the user's default file manager on a detached COM STA worker
+/// thread so third-party file managers work and the UI never blocks.
+pub(crate) fn open_dir_in_default_manager(dir: std::path::PathBuf) -> Result<(), String> {
+    spawn_file_manager_worker(move || open_dir_in_default_manager_blocking(&dir))
+}
+
 /// Opens the MioClip data directory in the user's default file manager on a detached
 /// COM STA worker thread so third-party file managers work and the UI never blocks.
 pub fn open_data_dir() -> Result<(), String> {
     let dir = require_config_dir()?;
-    spawn_file_manager_worker(move || open_dir_in_default_manager_blocking(&dir))
+    open_dir_in_default_manager(dir)
 }
 
 #[cfg(all(test, target_os = "windows"))]

@@ -427,6 +427,9 @@ pub struct Settings {
     pub theme: u8,
     /// UI Language: 0 = System, 1 = Zh, 2 = En.
     pub language: u8,
+    /// Optional explicit BCP-47 / external language pack code (e.g. `"de"`, `"fr"`).
+    /// When `None`, falls back to legacy integer `language`.
+    pub language_code: Option<String>,
     /// Toolbar click feedback mode: 0 = Off, 1 = Confirmation Capsule (default).
     pub click_feedback: ClickFeedback,
     /// Toolbar button tooltip delay speed: 0 = Off, 1 = Fast (300ms), 2 = Normal (600ms), 3 = Slow (1200ms, default).
@@ -519,6 +522,7 @@ impl Default for Settings {
             excluded_urls: Vec::new(),
             theme: 0,
             language: 0,
+            language_code: None,
             click_feedback: ClickFeedback::default(),
             tooltip_speed: TooltipSpeed::default(),
             bar_size: BarSize::default(),
@@ -569,6 +573,7 @@ const KNOWN: &[&str] = &[
     "excluded urls",
     "theme",
     "language",
+    "language code",
     "click feedback",
     "tooltip speed",
     "bar size",
@@ -685,6 +690,19 @@ impl Settings {
     pub fn is_command_disabled(&self, ext_id: &str, cmd_id: &str) -> bool {
         let key = command_hotkey_key(ext_id, cmd_id);
         self.disabled_commands.iter().any(|k| k == &key)
+    }
+
+    /// Returns the effective UI language code (`"auto"`, `"zh-CN"`, `"en"`, or an explicit pack code).
+    pub fn effective_language(&self) -> &str {
+        self.language_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(match self.language {
+                1 => "zh-CN",
+                2 => "en",
+                _ => "auto",
+            })
     }
 
     /// Returns syncable extension options overlaid with secret and machine-local (`Path`) options.
@@ -1205,6 +1223,26 @@ impl Settings {
             )),
         }
 
+        match map.get("language code") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    settings.language_code = None;
+                } else if let Some(valid) = validate_language_code(trimmed) {
+                    settings.language_code = Some(valid);
+                } else {
+                    warnings.push(format!(
+                        "\"language code\" is invalid ({s:?}); ignoring"
+                    ));
+                    settings.language_code = None;
+                }
+            }
+            Some(other) => warnings.push(format!(
+                "\"language code\" should be a string, found {other}; ignoring"
+            )),
+        }
+
         match map.get("click feedback") {
             None => {}
             Some(Value::Number(n)) => match n
@@ -1467,6 +1505,15 @@ impl Settings {
             map.insert("extension app filters".into(), Value::Object(filters_by_os));
         }
 
+        if let Some(code) = self
+            .language_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            map.insert("language code".into(), Value::String(code.to_owned()));
+        }
+
         if !self.store_sources.is_empty() {
             map.insert(
                 "store sources".into(),
@@ -1509,6 +1556,7 @@ impl Settings {
                 | "extension app filters"
                 | "excluded urls"
                 | "language"
+                | "language code"
                 | "click feedback"
                 | "tooltip speed"
         )
@@ -1940,6 +1988,29 @@ pub fn extension_data_dir() -> Option<PathBuf> {
 /// Safe to clear from the extension settings menu without touching user data in `dataDir`.
 pub fn extension_cache_dir() -> Option<PathBuf> {
     local_dir().map(|dir| dir.join("cache"))
+}
+
+/// Validates a persisted or external language pack code (`1..=64` ASCII chars,
+/// only alphanumeric or `'-' | '_' | '.'`, no path separators or `..`).
+pub fn validate_language_code(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Directory for user-supplied external translation packs (`*.json`).
+pub fn languages_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("languages"))
 }
 
 /// Where extensions are looked for.

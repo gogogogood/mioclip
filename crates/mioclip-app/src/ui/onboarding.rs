@@ -13,7 +13,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, TutorialProgress, TutorialStage},
-    i18n::{english, t_owned},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::style_toolbar_button,
         icons::{IconName, icon},
@@ -572,14 +572,10 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
     let has_mouse = signal(true);
     let paste_input_val = signal(String::new());
     let last_rev = stored(0_u64);
-    let select_sample = stored(
-        if english() {
-            "Hello MioClip! Select this text to try"
-        } else {
-            "Hello MioClip! 拖动选中这段文字试试"
-        }
-        .to_owned(),
-    );
+    let select_sample = stored(tr(
+        "Hello MioClip! 拖动选中这段文字试试",
+        "Hello MioClip! Select this text to try",
+    ));
 
     // Detect external middle-button mouse off the UI thread once when onboarding initializes.
     {
@@ -684,10 +680,15 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                 let idx = step_idx.get().min(total_steps.saturating_sub(1));
                 if idx == 0 {
                     SharedString::from("MioClip")
-                } else if english() {
-                    SharedString::from(format!("Step {} of {}", idx, total_steps.saturating_sub(1)))
                 } else {
-                    SharedString::from(format!("步骤 {} / {}", idx, total_steps.saturating_sub(1)))
+                    SharedString::from(tf(
+                        "步骤 %{current} / %{total}",
+                        "Step %{current} of %{total}",
+                        &[
+                            ("current", &idx),
+                            ("total", &total_steps.saturating_sub(1)),
+                        ],
+                    ))
                 }
             })
             .text_size(px(12.0))

@@ -10,7 +10,7 @@ use nsh_core::{element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, ExtensionItem},
-    i18n::{english, t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::{apple_switch, button_tooltip, choice, icon_button, modal_dialog},
         icons::{IconName, icon},
@@ -548,19 +548,15 @@ where
                                     let p = &s.0;
                                     let loaded = format_bytes(p.loaded_bytes);
                                     let total = format_bytes(p.total_bytes);
-                                    if english() {
-                                        SharedString::from(format!(
-                                            "{} lines · {} / {}",
-                                            p.lines.len(),
-                                            loaded,
-                                            total
-                                        ))
-                                    } else {
-                                        SharedString::from(format!(
-                                            "共 {} 行 · 已加载 {loaded} / {total}",
-                                            p.lines.len()
-                                        ))
-                                    }
+                                    SharedString::from(tf(
+                                        "共 %{count} 行 · 已加载 %{loaded} / %{total}",
+                                        "%{count} lines · %{loaded} / %{total}",
+                                        &[
+                                            ("count", &p.lines.len()),
+                                            ("loaded", &loaded),
+                                            ("total", &total),
+                                        ],
+                                    ))
                                 })
                             })
                             .test_id("diag-log-stats")

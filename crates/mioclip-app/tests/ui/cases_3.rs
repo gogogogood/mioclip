@@ -350,7 +350,7 @@ fn audit_result_bubble_layout_overflow_and_light_dark_contrast() -> Result<(), S
     for (mode_name, appearance) in [("light", 2u8), ("dark", 1u8)] {
         let doc_mode = doc.clone();
         let fixture_id = register_test_fixture(move || {
-            apply_appearance(0, appearance, "window", "blue");
+            apply_appearance(0, None, appearance, "window", "blue");
             let doc_sig = signal(doc_mode.clone());
             let state = ResultBubbleState {
                 x: 100.0,

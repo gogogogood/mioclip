@@ -11,7 +11,7 @@ use crate::{
         AppBackend, StoreSourceStatus,
         store::{OFFICIAL_SOURCE_ID, OFFICIAL_SOURCE_NAME, OFFICIAL_STORE_INDEX_URL},
     },
-    i18n::{english, t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::{apple_switch, choice, icon_button, modal_dialog},
         icons::IconName,
@@ -192,7 +192,7 @@ pub(super) fn store_sources_modal(
                             for src in sources {
                                 let st = status_for(&src.id);
                                 let status_line = match st.as_ref() {
-                                    _ if !src.enabled => tr("已停用", "Disabled").to_owned(),
+                                    _ if !src.enabled => tr("已停用", "Disabled"),
                                     Some(s) if s.error.is_some() => {
                                         format!(
                                             "{}: {}",
@@ -205,7 +205,7 @@ pub(super) fn store_sources_modal(
                                         s.item_count,
                                         tr("个扩展", "extensions")
                                     ),
-                                    None => tr("未同步", "Not synced").to_owned(),
+                                    None => tr("未同步", "Not synced"),
                                 };
                                 let has_err = src.enabled
                                     && st.as_ref().is_some_and(|s| s.error.is_some());
@@ -479,15 +479,11 @@ pub(super) fn store_sources_modal(
                                                                     let _ = name_draft
                                                                         .try_set(suggested);
                                                                 }
-                                                                let msg = if english() {
-                                                                    format!(
-                                                                        "Connected: {n} extensions found"
-                                                                    )
-                                                                } else {
-                                                                    format!(
-                                                                        "连接成功，共 {n} 个扩展"
-                                                                    )
-                                                                };
+                                                                let msg = tf(
+                                                                    "连接成功，共 %{n} 个扩展",
+                                                                    "Connected: %{n} extensions found",
+                                                                    &[("n", &n)],
+                                                                );
                                                                 let _ = form_status
                                                                     .try_set(Some((true, msg)));
                                                             }

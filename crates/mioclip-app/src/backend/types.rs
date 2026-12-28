@@ -359,6 +359,8 @@ pub struct AppSnapshot {
     #[serde(default)]
     pub language: u8,
     #[serde(default)]
+    pub language_code: Option<String>,
+    #[serde(default)]
     pub appearance: u8,
     #[serde(default = "default_click_feedback")]
     pub click_feedback: u8,
@@ -495,6 +497,7 @@ impl Default for AppSnapshot {
     fn default() -> Self {
         Self {
             language: 0,
+            language_code: None,
             appearance: 0,
             click_feedback: 1,
             tooltip_speed: 3,

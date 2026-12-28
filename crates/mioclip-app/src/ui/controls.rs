@@ -1,6 +1,9 @@
 //! Reusable styled controls and button tooltips built on `nsh-base`.
 
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use nsh_base::{
     ButtonElement, PopoverEvent, SelectEntry, SelectItem, SliderValue, TooltipElement, button,
@@ -882,46 +885,77 @@ pub fn apple_segmented(
     disabled: impl Fn() -> bool + 'static,
     on_change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
+    apple_segmented_inner(small, width, false, options, selected_value, disabled, on_change)
+}
+
+pub fn apple_segmented_auto(
+    small: bool,
+    options: Vec<SegmentedOption>,
+    selected_value: impl Fn() -> SharedString + 'static,
+    disabled: impl Fn() -> bool + 'static,
+    on_change: impl Fn(&str) + 'static,
+) -> impl IntoElement {
+    apple_segmented_inner(small, None, true, options, selected_value, disabled, on_change)
+}
+
+fn apple_segmented_inner(
+    small: bool,
+    width: Option<f32>,
+    auto_width: bool,
+    options: Vec<SegmentedOption>,
+    selected_value: impl Fn() -> SharedString + 'static,
+    disabled: impl Fn() -> bool + 'static,
+    on_change: impl Fn(&str) + 'static,
+) -> impl IntoElement {
     let selected_fn: Rc<dyn Fn() -> SharedString> = Rc::new(selected_value);
     let disabled_fn: Rc<dyn Fn() -> bool> = Rc::new(disabled);
     let on_change: Rc<dyn Fn(&str)> = Rc::new(on_change);
     let options_for_pill = options.clone();
-    let options_for_layout = options.clone();
 
-    let track_width = signal(0.0_f32);
+    let count = options.len();
+    let seg_widths = Rc::new(RefCell::new(vec![0.0_f32; count]));
+    let layout_ready = signal(0_u64);
     let pill_x = animated_value(0.0_f32);
+    let pill_w = signal(0.0_f32);
     let padding = 3.0_f32;
-    let count = options.len().max(1) as f32;
-
-    let pill_width = move || {
-        let w = track_width.get();
-        if w <= padding * 2.0 {
-            0.0
-        } else {
-            (w - padding * 2.0) / count
-        }
-    };
 
     let selected_for_effect = selected_fn.clone();
+    let seg_widths_for_effect = seg_widths.clone();
+    let last_layout_rev = Rc::new(Cell::new(0_u64));
     effect(move || {
+        let rev = layout_ready.get();
         let cur = selected_for_effect();
+        let widths = seg_widths_for_effect.borrow();
+        if widths.is_empty() || !widths.iter().all(|&w| w > 0.0) {
+            return;
+        }
         let idx = options_for_pill
             .iter()
             .position(|o| o.value == cur)
-            .unwrap_or(0) as f32;
-        let pw = pill_width();
-        if pw > 0.0 {
-            if reduce_motion() {
-                pill_x.set(idx * pw);
+            .unwrap_or(0);
+        let target_w = widths.get(idx).copied().unwrap_or(0.0);
+        let target_x = widths.iter().take(idx).copied().sum::<f32>();
+        drop(widths);
+
+        let cur_w = pill_w.get_untracked();
+        let is_first = cur_w <= 0.0;
+        let layout_changed = rev != last_layout_rev.get();
+        last_layout_rev.set(rev);
+
+        if target_w > 0.0 {
+            if is_first || layout_changed || reduce_motion() {
+                pill_x.set(target_x);
             } else {
                 let spring = Spring::from_stiffness(380.0).damping_ratio(0.86);
-                let _ = pill_x.spring(idx * pw, spring);
+                let _ = pill_x.spring(target_x, spring);
+            }
+            if (cur_w - target_w).abs() > 0.5 || is_first {
+                pill_w.set(target_w);
             }
         }
     });
 
     let height = if small { 30.0 } else { 34.0 };
-    let selected_for_layout = selected_fn.clone();
 
     let mut track = view()
         .relative()
@@ -938,22 +972,11 @@ pub fn apple_segmented(
         .border_color(AdaptiveColor::new(
             rgb(0x000000).opacity(0.04),
             rgb(0xFFFFFF).opacity(0.07),
-        ))
-        .on_layout(move |ev: &Bounds<Points>| {
-            let w = ev.size.width.0;
-            if (w - track_width.get_untracked()).abs() > 0.5 {
-                track_width.set(w);
-                let cur = selected_for_layout();
-                let idx = options_for_layout
-                    .iter()
-                    .position(|o| o.value == cur)
-                    .unwrap_or(0) as f32;
-                let pw = (w - padding * 2.0) / count;
-                pill_x.set(idx * pw);
-            }
-        });
+        ));
 
-    if let Some(w) = width {
+    if auto_width {
+        track = track.max_w_full();
+    } else if let Some(w) = width {
         track = track.w(px(w)).max_w_full();
     }
 
@@ -980,12 +1003,12 @@ pub fn apple_segmented(
                 AdaptiveColor::rgb(0xFFFFFF, 0x48484C)
             }
         })
-        .w(move || px(pill_width()))
+        .w(move || px(pill_w.get()))
         .bind_translate_x(&pill_x);
 
-    track = track.child(when(move || pill_width() > 0.0, move || pill.clone()));
+    track = track.child(when(move || pill_w.get() > 0.0, move || pill.clone()));
 
-    for opt in options {
+    for (seg_idx, opt) in options.into_iter().enumerate() {
         let val = opt.value.clone();
         let val_active = val.clone();
         let val_press = val.clone();
@@ -993,12 +1016,12 @@ pub fn apple_segmented(
         let sel_b = selected_fn.clone();
         let dis_press = disabled_fn.clone();
         let on_ch = on_change.clone();
+        let seg_widths_for_seg = seg_widths.clone();
 
         let is_active = move || sel_a() == val_active;
         let is_active_text = move || sel_b() == val;
 
         let mut seg = view()
-            .flex_1()
             .min_w(px(0.0))
             .overflow_hidden()
             .flex_row()
@@ -1007,12 +1030,35 @@ pub fn apple_segmented(
             .items_center()
             .justify_center()
             .rounded(px(7.0))
-            .px_2()
             .role(AccessibilityRole::Tab)
             .accessible(true)
             .label(opt.label.clone())
+            .on_layout(move |ev: &Bounds<Points>| {
+                let w = ev.size.width.0;
+                if !w.is_finite() || w < 0.0 {
+                    return;
+                }
+                let changed = {
+                    let mut widths = seg_widths_for_seg.borrow_mut();
+                    if let Some(slot) = widths.get_mut(seg_idx) {
+                        if (w - *slot).abs() > 0.5 {
+                            *slot = w;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    if let Some(rev) = untracked(|| layout_ready.try_get()) {
+                        let _ = layout_ready.try_set(rev.wrapping_add(1));
+                    }
+                }
+            })
             .style_when(
-                move || pill_width() <= 0.0 && is_active(),
+                move || pill_w.get() <= 0.0 && is_active(),
                 |s| {
                     s.bg(move || {
                         if is_frosted_glass() {
@@ -1034,6 +1080,8 @@ pub fn apple_segmented(
             .child(
                 text(opt.label)
                     .text_size(px(if small { 12.0 } else { 13.0 }))
+                    .whitespace_nowrap()
+                    .min_w(px(0.0))
                     .truncate()
                     .style_with(move |s| {
                         if is_active_text() {
@@ -1046,6 +1094,12 @@ pub fn apple_segmented(
                     })
                     .hover(|s| s.text_color(AdaptiveColor::rgb(0x1D1D1F, 0xF5F5F7))),
             );
+
+        if auto_width {
+            seg = seg.flex_shrink_1().px(px(if small { 10.0 } else { 14.0 }));
+        } else {
+            seg = seg.flex_1().px_2();
+        }
 
         if let Some(dot_fn) = opt.dot {
             let dot_tid = opt.dot_test_id;

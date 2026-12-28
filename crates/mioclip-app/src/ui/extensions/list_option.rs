@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     backend::{AppBackend, ExtensionField, ListSubField},
-    i18n::{t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         action_bar::{custom_text_caption, split_labeled_icon},
         controls::{
@@ -266,7 +266,7 @@ pub(super) fn render_list_option(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| t_owned(s).to_string())
-        .unwrap_or_else(|| tr("条目", "Item").to_owned());
+        .unwrap_or_else(|| tr("条目", "Item"));
 
     let struct_rev = signal(0_u64);
     let icon_sub_field = sub_fields.iter().find(|f| f.kind == "icon").cloned();
@@ -292,7 +292,11 @@ pub(super) fn render_list_option(
                 .border_color(move || theme().border)
                 .child(
                     text(move || {
-                        SharedString::from(format!("{} {}", tr("暂无", "No"), empty_lbl.as_str()))
+                        SharedString::from(tf(
+                            "暂无 %{item}",
+                            "No %{item}",
+                            &[("item", &empty_lbl.as_str())],
+                        ))
                     })
                     .text_size(px(12.0))
                     .text_color(text_muted),
@@ -439,11 +443,11 @@ pub(super) fn render_list_option(
                 .child(apple_switch(
                     true,
                     move || {
-                        SharedString::from(format!(
-                            "{} {} #{}",
-                            tr("启用", "Enable"),
-                            lbl_tog.as_str(),
-                            row_idx + 1
+                        let idx_label = format!("#{}", row_idx + 1);
+                        SharedString::from(tf(
+                            "启用 %{item} %{index}",
+                            "Enable %{item} %{index}",
+                            &[("item", &lbl_tog.as_str()), ("index", &idx_label)],
                         ))
                     },
                     row_enabled,
@@ -922,7 +926,13 @@ pub(super) fn render_list_option(
         view().flex_row().child(
             choice(
                 Some(IconName::Plus),
-                move || SharedString::from(format!("{}{}", tr("添加", "Add "), lbl_add.as_str())),
+                move || {
+                    SharedString::from(tf(
+                        "添加%{item}",
+                        "Add %{item}",
+                        &[("item", &lbl_add.as_str())],
+                    ))
+                },
                 false,
                 false,
                 move || {

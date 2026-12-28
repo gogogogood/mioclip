@@ -105,6 +105,7 @@ impl MockBackend {
 pub(crate) fn sample_snapshot() -> AppSnapshot {
     AppSnapshot {
         language: 1,
+        language_code: None,
         appearance: 1,
         click_feedback: 1,
         tooltip_speed: 2,
@@ -464,7 +465,29 @@ impl AppBackend for MockBackend {
             "barMaxItems" => st.snapshot.bar_max_items = value.parse().unwrap_or(0),
             "uiScale" => st.snapshot.ui_scale = value.parse().unwrap_or(0),
             "cloudProvider" => st.snapshot.cloud_provider = value.parse().unwrap_or(0),
-            "language" => st.snapshot.language = value.parse().unwrap_or(0),
+            "language" => match value {
+                "0" | "1" | "2" => {
+                    st.snapshot.language = value.parse().unwrap_or(0);
+                    st.snapshot.language_code = None;
+                }
+                "auto" => {
+                    st.snapshot.language = 0;
+                    st.snapshot.language_code = None;
+                }
+                raw => {
+                    let lower = raw.to_ascii_lowercase();
+                    if lower == "zh-cn" || lower == "zh" {
+                        st.snapshot.language = 1;
+                        st.snapshot.language_code = Some("zh-CN".to_owned());
+                    } else if lower == "en" {
+                        st.snapshot.language = 2;
+                        st.snapshot.language_code = Some("en".to_owned());
+                    } else {
+                        st.snapshot.language = 0;
+                        st.snapshot.language_code = Some(raw.to_owned());
+                    }
+                }
+            },
             "appearance" => st.snapshot.appearance = value.parse().unwrap_or(0),
             "material" => st.snapshot.material = value.to_owned(),
             "accent" => st.snapshot.accent = value.to_owned(),

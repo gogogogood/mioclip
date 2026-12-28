@@ -3,7 +3,7 @@
 use nsh_base::tokens_of;
 use nsh_core::prelude::*;
 
-use crate::i18n::set_language;
+use crate::i18n::{set_language, set_language_code};
 use crate::ui::surface::{WindowMaterial, set_material};
 
 pub const BASE_THEME_JSON: &str = include_str!("../../../../theme.json");
@@ -124,8 +124,18 @@ pub fn apply_accent_theme(accent_id: AccentPresetId) {
     }
 }
 
-pub fn apply_appearance(language: u8, appearance: u8, material_str: &str, accent_str: &str) {
-    set_language(language);
+pub fn apply_appearance(
+    language: u8,
+    language_code: Option<&str>,
+    appearance: u8,
+    material_str: &str,
+    accent_str: &str,
+) {
+    if let Some(code) = language_code.map(str::trim).filter(|s| !s.is_empty()) {
+        set_language_code(code);
+    } else {
+        set_language(language);
+    }
     set_material(WindowMaterial::parse(material_str));
     let scheme = match appearance {
         1 => Appearance::Dark,

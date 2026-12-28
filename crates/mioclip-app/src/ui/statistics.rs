@@ -16,7 +16,7 @@ use crate::{
     backend::{AppBackend, AppSnapshot, ExtensionItem, UsageReport},
     i18n::{english, t_owned, tr},
     ui::{
-        controls::{SegmentedOption, apple_segmented},
+        controls::{SegmentedOption, apple_segmented_auto},
         extensions::extension_glyph,
         icons::IconName,
         surface::{apple_card, apple_card_plain_spaced, text_muted, text_primary},
@@ -64,9 +64,8 @@ where
                 .child(dynamic(move || {
                     let _ = crate::i18n::language();
                     untracked(move || {
-                        apple_segmented(
+                        apple_segmented_auto(
                             true,
-                            Some(308.0),
                             vec![
                                 SegmentedOption::new("today", t_owned("今天")),
                                 SegmentedOption::new("7d", t_owned("近 7 天")),
@@ -425,9 +424,8 @@ fn render_trend_card(
         })
     };
 
-    let right_switch = apple_segmented(
+    let right_switch = apple_segmented_auto(
         true,
-        Some(140.0),
         vec![
             SegmentedOption::new("popups", t_owned("弹出")),
             SegmentedOption::new("runs", t_owned("调用")),

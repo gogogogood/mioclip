@@ -7,7 +7,7 @@ pub fn loading_pill(
     on_cancel: impl Fn() + 'static,
     anim: Option<&Motion>,
 ) -> View {
-    let cancel_tip: SharedString = if english() { "Cancel" } else { "取消" }.into();
+    let cancel_tip: SharedString = tr("取消", "Cancel").into();
     let mut v = view()
         .test_id("loading-pill")
         .h(px(35.0))

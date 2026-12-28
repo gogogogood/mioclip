@@ -13,7 +13,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, BatchUpdatePreview, InstallPreview},
-    i18n::{english, tr},
+    i18n::{english, tf, tr},
     ui::{
         controls::{choice, modal_dialog, style_toolbar_button},
         icons::{IconName, icon},
@@ -77,6 +77,7 @@ fn classify_preview_replace(
     PreviewReplaceKind::Upgrade
 }
 
+#[cfg(test)]
 fn format_preview_version_for(
     existing: bool,
     previous: Option<&str>,
@@ -374,7 +375,7 @@ impl InstallerController {
                 let _ = me.busy.try_set(true);
                 let _ = me
                     .busy_label
-                    .try_set(tr("正在安装扩展…", "Installing extension…").to_owned());
+                    .try_set(tr("正在安装扩展…", "Installing extension…"));
             }
             let res = me.backend.finish_install(prev.ticket, accept).await;
             if accept {
@@ -398,13 +399,10 @@ impl InstallerController {
         let me = self.clone();
         let _ = self.menu.try_set(false);
         let _ = self.busy.try_set(true);
-        let _ = self.busy_label.try_set(
-            tr(
-                "正在检查所有云端扩展更新…",
-                "Checking all cloud extensions for updates…",
-            )
-            .to_owned(),
-        );
+        let _ = self.busy_label.try_set(tr(
+            "正在检查所有云端扩展更新…",
+            "Checking all cloud extensions for updates…",
+        ));
         let _ = self.message.try_set(None);
         self.spawn_task(async move {
             let res = me.backend.prepare_update_all().await;
@@ -419,25 +417,20 @@ impl InstallerController {
                         ));
                     } else if batch.updates.is_empty() {
                         if let Some(first_fail) = batch.failed.first() {
-                            me.set_error(if english() {
-                                format!(
-                                    "Failed to check {} extension(s): {}",
-                                    batch.failed.len(),
-                                    format_bilingual_error(&first_fail.error)
-                                )
-                            } else {
-                                format!(
-                                    "{} 个云端扩展检查失败：{}",
-                                    batch.failed.len(),
-                                    format_bilingual_error(&first_fail.error)
-                                )
-                            });
+                            me.set_error(tf(
+                                "%{count} 个云端扩展检查失败：%{error}",
+                                "Failed to check %{count} extension(s): %{error}",
+                                &[
+                                    ("count", &batch.failed.len()),
+                                    ("error", &format_bilingual_error(&first_fail.error)),
+                                ],
+                            ));
                         } else {
-                            me.set_info(if english() {
-                                format!("All {} cloud extension(s) are up to date.", batch.checked)
-                            } else {
-                                format!("全部 {} 个云端扩展已是最新版本。", batch.checked)
-                            });
+                            me.set_info(tf(
+                                "全部 %{count} 个云端扩展已是最新版本。",
+                                "All %{count} cloud extension(s) are up to date.",
+                                &[("count", &batch.checked)],
+                            ));
                         }
                     } else {
                         let all_ids: Vec<String> =
@@ -467,7 +460,7 @@ impl InstallerController {
                 let _ = me.busy.try_set(true);
                 let _ = me
                     .busy_label
-                    .try_set(tr("正在更新云端扩展…", "Updating cloud extensions…").to_owned());
+                    .try_set(tr("正在更新云端扩展…", "Updating cloud extensions…"));
             }
             let res = me
                 .backend
@@ -617,12 +610,12 @@ impl InstallerController {
                     let s = if m_txt.busy.get() {
                         let lbl = m_txt.busy_label.get();
                         if lbl.is_empty() {
-                            tr("正在处理扩展包…", "Processing package…").to_owned()
+                            tr("正在处理扩展包…", "Processing package…")
                         } else {
                             lbl
                         }
                     } else if m_txt.hover.get() {
-                        tr("松开以检查扩展包", "Drop to inspect").to_owned()
+                        tr("松开以检查扩展包", "Drop to inspect")
                     } else {
                         m_txt.message.get().map(|(_, m)| m).unwrap_or_default()
                     };
@@ -667,15 +660,11 @@ impl InstallerController {
                 let cur_ver = mioclip_core::manifest::CURRENT_APP_VERSION;
                 let me_cancel = me_body.clone();
                 let me_go = me_body.clone();
-                let desc = if english() {
-                    format!(
-                        "This extension requires MioClip v{req_ver} or later, but you are currently running v{cur_ver}. Update MioClip first to install or update it."
-                    )
-                } else {
-                    format!(
-                        "该扩展需要 MioClip v{req_ver} 或更高版本，当前主程序版本为 v{cur_ver}，暂时无法安装或更新。请先更新 MioClip。"
-                    )
-                };
+                let desc = tf(
+                    "该扩展需要 MioClip v%{req_ver} 或更高版本，当前主程序版本为 v%{cur_ver}，暂时无法安装或更新。请先更新 MioClip。",
+                    "This extension requires MioClip v%{req_ver} or later, but you are currently running v%{cur_ver}. Update MioClip first to install or update it.",
+                    &[("req_ver", &req_ver), ("cur_ver", &cur_ver)],
+                );
                 view()
                     .test_id("installer-upgrade-modal")
                     .w(px(420.0))
@@ -900,12 +889,34 @@ impl InstallerController {
                     prev.previous.as_deref(),
                     prev.version.as_deref(),
                 );
-                let ver_text = format_preview_version_for(
-                    prev.existing,
-                    prev.previous.as_deref(),
-                    prev.version.as_deref(),
-                    english(),
-                );
+                let fmt_ver = |v: Option<&str>| -> String {
+                    v.map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| tr("版本未知", "Unknown version"))
+                };
+                let ver_text = if !prev.existing {
+                    fmt_ver(prev.version.as_deref())
+                } else {
+                    let base = format!(
+                        "{} → {}",
+                        fmt_ver(prev.previous.as_deref()),
+                        fmt_ver(prev.version.as_deref())
+                    );
+                    match replace_kind {
+                        PreviewReplaceKind::SameVersion => tf(
+                            "%{base}（同版本覆盖）",
+                            "%{base} (Overwrite same version)",
+                            &[("base", &base)],
+                        ),
+                        PreviewReplaceKind::Downgrade => tf(
+                            "%{base}（降级覆盖）",
+                            "%{base} (Downgrade overwrite)",
+                            &[("base", &base)],
+                        ),
+                        PreviewReplaceKind::New | PreviewReplaceKind::Upgrade => base,
+                    }
+                };
 
                 view()
                     .w(px(430.0))
@@ -939,7 +950,7 @@ impl InstallerController {
                             .child(
                                 text(
                                     prev.source
-                                        .unwrap_or_else(|| tr("本地文件", "Local file").to_owned()),
+                                        .unwrap_or_else(|| tr("本地文件", "Local file")),
                                 )
                                 .text_size(px(12.0))
                                 .text_color(text_muted),
@@ -1042,7 +1053,7 @@ impl InstallerController {
                 let format_batch_ver = |v: Option<&str>| -> String {
                     v.filter(|s| !s.is_empty())
                         .map(|s| format!("v{}", s.trim_start_matches(['v', 'V'])))
-                        .unwrap_or_else(|| tr("未知", "?").to_owned())
+                        .unwrap_or_else(|| tr("未知", "?"))
                 };
                 let mut list = view().gap_2().pr_1();
                 for item in &batch.updates {
@@ -1187,11 +1198,11 @@ impl InstallerController {
                     .child(
                         text(move || {
                             let k = cnt_txt();
-                            SharedString::from(if english() {
-                                format!("{k} of {total} selected")
-                            } else {
-                                format!("已选 {k} / {total}")
-                            })
+                            SharedString::from(tf(
+                                "已选 %{k} / %{total}",
+                                "%{k} of %{total} selected",
+                                &[("k", &k), ("total", &total)],
+                            ))
                         })
                         .test_id("batch-selected-count")
                         .text_size(px(12.0))
@@ -1261,22 +1272,19 @@ impl InstallerController {
 
                 let updates_empty = batch.updates.is_empty();
                 let count = batch.updates.len();
-                let heading = if english() {
-                    format!("{count} cloud extension update(s) available")
-                } else {
-                    format!("发现 {count} 个云端扩展更新")
-                };
-                let subtitle = if english() {
-                    format!(
-                        "Checked {} cloud extension(s), {} up to date",
-                        batch.checked, batch.up_to_date
-                    )
-                } else {
-                    format!(
-                        "共检查 {} 个云端扩展，{} 个已是最新",
-                        batch.checked, batch.up_to_date
-                    )
-                };
+                let heading = tf(
+                    "发现 %{count} 个云端扩展更新",
+                    "%{count} cloud extension update(s) available",
+                    &[("count", &count)],
+                );
+                let subtitle = tf(
+                    "共检查 %{checked} 个云端扩展，%{up_to_date} 个已是最新",
+                    "Checked %{checked} cloud extension(s), %{up_to_date} up to date",
+                    &[
+                        ("checked", &batch.checked),
+                        ("up_to_date", &batch.up_to_date),
+                    ],
+                );
 
                 view()
                     .w(px(460.0))
@@ -1348,16 +1356,10 @@ impl InstallerController {
                                     None,
                                     move || {
                                         let k = cnt_lbl();
-                                        SharedString::from(if english() {
-                                            if k > 0 {
-                                                format!("Update ({k})")
-                                            } else {
-                                                "Update".to_owned()
-                                            }
-                                        } else if k > 0 {
-                                            format!("更新 ({k})")
+                                        SharedString::from(if k > 0 {
+                                            tf("更新 (%{k})", "Update (%{k})", &[("k", &k)])
                                         } else {
-                                            "更新".to_owned()
+                                            tr("更新", "Update")
                                         })
                                     },
                                     true,

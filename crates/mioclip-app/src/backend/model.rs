@@ -267,14 +267,18 @@ pub(crate) fn init_panic_hook() {
     });
 }
 
-pub(super) fn sync_extension_language(lang_mode: u8) {
-    let code = match lang_mode {
-        1 => "zh-cn",
-        2 => "en",
-        _ if mioclip_core::system_is_chinese() => "zh-cn",
-        _ => "en",
+pub(super) fn sync_extension_language(lang_spec: &str) {
+    let raw = lang_spec.trim();
+    let code = if raw.is_empty() || raw.eq_ignore_ascii_case("auto") || raw == "0" {
+        mioclip_core::system_language()
+    } else if raw == "1" {
+        "zh-cn".to_owned()
+    } else if raw == "2" {
+        "en".to_owned()
+    } else {
+        raw.replace('_', "-").to_ascii_lowercase()
     };
-    mioclip_ext::set_preferred_language(code);
+    mioclip_ext::set_preferred_language(&code);
 }
 
 pub(crate) static MODEL: LazyLock<Mutex<Model>> = LazyLock::new(|| {
@@ -287,7 +291,7 @@ pub(crate) static MODEL: LazyLock<Mutex<Model>> = LazyLock::new(|| {
         .map(|path| Settings::load(&path).0)
         .unwrap_or_default();
     mioclip_core::diag_log::set_verbose(prefs.verbose_diagnostic_log);
-    sync_extension_language(prefs.language);
+    sync_extension_language(prefs.effective_language());
     let subs = SubscriptionManager::load();
     let compiled_rules = Arc::new(subs.compile(&prefs));
     let shared = Shared::new(
@@ -364,7 +368,12 @@ pub(crate) type ToolsBarPayload = (
 
 impl Model {
     pub(crate) fn is_english(&self) -> bool {
-        self.prefs.language == 2 || (self.prefs.language == 0 && !mioclip_core::system_is_chinese())
+        let eff = self.prefs.effective_language();
+        if eff.eq_ignore_ascii_case("auto") {
+            !mioclip_core::system_is_chinese()
+        } else {
+            !eff.to_ascii_lowercase().starts_with("zh")
+        }
     }
 
     pub(crate) fn refresh_rules(&mut self) {
@@ -377,7 +386,7 @@ impl Model {
         let prefs = settings::config_path()
             .map(|path| Settings::load(&path).0)
             .unwrap_or_default();
-        sync_extension_language(prefs.language);
+        sync_extension_language(prefs.effective_language());
         self.subs = SubscriptionManager::load();
         self.shared
             .auto_trigger
@@ -613,6 +622,7 @@ impl Model {
         let today_stats = self.stats.today_summary_typed(stats::LocalNow::now());
         AppSnapshot {
             language: self.prefs.language,
+            language_code: self.prefs.language_code.clone(),
             appearance: self.prefs.theme,
             click_feedback: self.prefs.click_feedback.as_u8(),
             tooltip_speed: self.prefs.tooltip_speed.as_u8(),
@@ -860,19 +870,20 @@ impl Model {
                 }
             }
             "folderCreate" => {
-                let default_name = if self.is_english() {
-                    "New Folder"
-                } else {
-                    "新建文件夹"
-                };
+                let default_name = crate::i18n::tr("新建文件夹", "New Folder");
                 if value.trim_start().starts_with('{') {
                     let parsed: serde_json::Value =
                         serde_json::from_str(value).map_err(|_| "Invalid folder payload")?;
                     let after = parsed.get("after").and_then(|v| v.as_str());
-                    extensions::create_folder_after(&self.entries, &mut next, default_name, after)?;
+                    extensions::create_folder_after(
+                        &self.entries,
+                        &mut next,
+                        &default_name,
+                        after,
+                    )?;
                 } else {
                     let parent = (!value.is_empty()).then_some(value);
-                    extensions::create_folder(&self.entries, &mut next, default_name, parent)?;
+                    extensions::create_folder(&self.entries, &mut next, &default_name, parent)?;
                 }
             }
             "folderRename" => extensions::rename_folder(&mut next, value)?,
@@ -880,11 +891,7 @@ impl Model {
             "folderItems" => extensions::set_folder_items(&self.entries, &mut next, value)?,
             "treeMove" => extensions::tree_move(&self.entries, &mut next, value)?,
             "toolsFolderCreate" => {
-                let default_name = if self.is_english() {
-                    "New Folder"
-                } else {
-                    "新建文件夹"
-                };
+                let default_name = crate::i18n::tr("新建文件夹", "New Folder");
                 if value.trim_start().starts_with('{') {
                     let parsed: serde_json::Value =
                         serde_json::from_str(value).map_err(|_| "Invalid folder payload")?;
@@ -893,7 +900,7 @@ impl Model {
                     super::tools_layout::create_folder(
                         &self.entries,
                         &mut next,
-                        default_name,
+                        &default_name,
                         after,
                         parent,
                     )?;
@@ -902,7 +909,7 @@ impl Model {
                     super::tools_layout::create_folder(
                         &self.entries,
                         &mut next,
-                        default_name,
+                        &default_name,
                         None,
                         parent,
                     )?;
@@ -922,18 +929,42 @@ impl Model {
                 }
                 next.auto_trigger = enabled;
             }
-            "appearance" | "language" => {
+            "appearance" => {
                 let mode = value
                     .parse::<u8>()
                     .ok()
                     .filter(|m| *m <= 2)
                     .ok_or("Invalid preference")?;
-                if key == "appearance" {
-                    next.theme = mode;
-                } else {
-                    next.language = mode;
-                    sync_extension_language(next.language);
+                next.theme = mode;
+            }
+            "language" => {
+                match value {
+                    "0" | "1" | "2" => {
+                        let mode = value.parse::<u8>().unwrap_or(0);
+                        next.language = mode;
+                        next.language_code = None;
+                    }
+                    "auto" => {
+                        next.language = 0;
+                        next.language_code = None;
+                    }
+                    raw => {
+                        let valid = mioclip_runtime::settings::validate_language_code(raw)
+                            .ok_or("Invalid preference")?;
+                        let lower = valid.to_ascii_lowercase();
+                        if lower == "zh-cn" || lower == "zh" {
+                            next.language = 1;
+                            next.language_code = Some("zh-CN".to_owned());
+                        } else if lower == "en" {
+                            next.language = 2;
+                            next.language_code = Some("en".to_owned());
+                        } else {
+                            next.language = 0;
+                            next.language_code = Some(valid);
+                        }
+                    }
                 }
+                sync_extension_language(next.effective_language());
             }
             "clickFeedback" => {
                 let mode = value

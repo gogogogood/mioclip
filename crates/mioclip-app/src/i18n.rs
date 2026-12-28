@@ -1,617 +1,1021 @@
-//! Internationalization translation table (Simplified Chinese / English).
+//! Internationalization engine with lazy-loaded JSON language packs and external pack support.
 
-use nsh_core::prelude::{SharedString, global, locale};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock, RwLock};
+use std::time::SystemTime;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-struct AppLanguage(u8);
+use mioclip_runtime::settings::validate_language_code;
+use nsh_core::platform::Locale;
+use nsh_core::prelude::{SharedString, try_global};
+use serde::Deserialize;
+use serde_json::Value;
 
+const ZH_CN_JSON: &str = include_str!("../locales/zh-CN.json");
+const ZH_TW_JSON: &str = include_str!("../locales/zh-TW.json");
+const EN_JSON: &str = include_str!("../locales/en.json");
+const DE_JSON: &str = include_str!("../locales/de.json");
+const JA_JSON: &str = include_str!("../locales/ja.json");
+const META_HEADER_BYTES: u64 = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageOption {
+    pub code: String,
+    pub name: String,
+    pub is_builtin: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct LocaleMeta {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct LocalePack {
+    #[allow(dead_code)]
+    code: String,
+    #[allow(dead_code)]
+    name: String,
+    strings: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+struct ExternalPackEntry {
+    code: String,
+    name: String,
+    path: PathBuf,
+    #[allow(dead_code)]
+    mtime: Option<SystemTime>,
+}
+
+#[derive(Clone, PartialEq, Eq, Default)]
+struct AppLanguage {
+    /// Per-surface selected language code (empty = unset, falls back to process default).
+    selected_code: String,
+    rev: u64,
+}
+
+static ACTIVE_SELECTION: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new("auto".to_owned()));
+static LANGUAGE_REV: AtomicU64 = AtomicU64::new(0);
+static ZH_TO_EN: OnceLock<HashMap<String, String>> = OnceLock::new();
+/// Single-slot cache: holds at most ONE parsed language pack in heap memory.
+/// Switching languages immediately drops and frees the previous pack.
+static ACTIVE_PACK: LazyLock<RwLock<Option<(String, Arc<LocalePack>)>>> =
+    LazyLock::new(|| RwLock::new(None));
+static EXTERNAL_INDEX: LazyLock<RwLock<Option<Vec<ExternalPackEntry>>>> =
+    LazyLock::new(|| RwLock::new(None));
+
+fn code_tag(normalized: &str) -> u8 {
+    match normalized {
+        "auto" => 0,
+        "zh-CN" => 1,
+        "en" => 2,
+        _ => 3,
+    }
+}
+
+fn is_builtin_code(code: &str) -> bool {
+    code.eq_ignore_ascii_case("auto")
+        || code.eq_ignore_ascii_case("zh-CN")
+        || code.eq_ignore_ascii_case("zh-TW")
+        || code.eq_ignore_ascii_case("en")
+        || code.eq_ignore_ascii_case("de")
+        || code.eq_ignore_ascii_case("ja")
+}
+
+fn is_traditional_chinese_tag(norm: &str) -> bool {
+    matches!(norm, "zh-tw" | "zh-hk" | "zh-mo" | "zh-hant")
+        || norm.starts_with("zh-hant-")
+        || norm.starts_with("zh-tw-")
+        || norm.starts_with("zh-hk-")
+        || norm.starts_with("zh-mo-")
+}
+
+fn current_selection() -> String {
+    if let Some(sig) = try_global::<AppLanguage>() {
+        let state = sig.get();
+        if !state.selected_code.is_empty() {
+            return state.selected_code;
+        }
+    }
+    ACTIVE_SELECTION
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| "auto".to_owned())
+}
+
+fn touch_reactive_language(selected_code: String) {
+    let rev = LANGUAGE_REV.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    if let Some(sig) = try_global::<AppLanguage>() {
+        sig.set(AppLanguage { selected_code, rev });
+    }
+}
+
+fn sync_nsh_locale(normalized: &str) {
+    if try_global::<AppLanguage>().is_some() {
+        let next_locale = if normalized == "auto" {
+            None
+        } else {
+            Locale::parse(normalized)
+        };
+        nsh_core::i18n::set_locale(next_locale);
+    }
+}
+
+fn zh_to_en() -> &'static HashMap<String, String> {
+    ZH_TO_EN.get_or_init(|| {
+        let mut reverse = HashMap::new();
+        let Ok(value) = serde_json::from_str::<Value>(ZH_CN_JSON) else {
+            tracing::warn!("failed to parse embedded zh-CN.json");
+            return reverse;
+        };
+        let Some(root) = value.as_object() else {
+            tracing::warn!("embedded zh-CN.json root must be a JSON object");
+            return reverse;
+        };
+        if let Some(strings) = root.get("strings").and_then(Value::as_object) {
+            reverse.reserve(strings.len());
+            for (en_key, cn_val) in strings {
+                if let Some(cn) = cn_val.as_str() {
+                    reverse.entry(cn.to_owned()).or_insert_with(|| en_key.clone());
+                }
+            }
+        }
+        if let Some(aliases) = root.get("_aliases").and_then(Value::as_object) {
+            for (cn_alias, en_key_val) in aliases {
+                if let Some(en_key) = en_key_val.as_str() {
+                    reverse.insert(cn_alias.clone(), en_key.to_owned());
+                }
+            }
+        }
+        reverse
+    })
+}
+
+fn extract_meta_from_header(header: &str) -> Option<LocaleMeta> {
+    let key_idx = header.find("\"_meta\"")?;
+    let rest = &header[key_idx + "\"_meta\"".len()..];
+    let colon_idx = rest.find(':')?;
+    let after_colon = rest[colon_idx + 1..].trim_start();
+    if !after_colon.starts_with('{') {
+        return None;
+    }
+
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in after_colon.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    let slice = &after_colon[..=idx];
+                    return serde_json::from_str::<LocaleMeta>(slice).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn read_external_meta(path: &Path, stem: &str) -> ExternalPackEntry {
+    let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    let mut buf = Vec::new();
+    let header_meta = File::open(path)
+        .ok()
+        .and_then(|file| {
+            file.take(META_HEADER_BYTES).read_to_end(&mut buf).ok()?;
+            let text = match std::str::from_utf8(&buf) {
+                Ok(s) => s,
+                Err(e) => std::str::from_utf8(&buf[..e.valid_up_to()]).ok()?,
+            };
+            extract_meta_from_header(text)
+        });
+
+    let code = header_meta
+        .as_ref()
+        .and_then(|m| m.code.as_deref())
+        .and_then(validate_language_code)
+        .unwrap_or_else(|| stem.to_owned());
+    let name = header_meta
+        .as_ref()
+        .and_then(|m| m.name.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| code.clone());
+
+    ExternalPackEntry {
+        code,
+        name,
+        path: path.to_path_buf(),
+        mtime,
+    }
+}
+
+fn scan_external_dir(dir: &Path) -> Vec<ExternalPackEntry> {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for item in read_dir.flatten() {
+        let path = item.path();
+        if !path.is_file() {
+            continue;
+        }
+        let is_json = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        if !is_json {
+            continue;
+        }
+        let Some(raw_stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(stem) = validate_language_code(raw_stem) else {
+            tracing::warn!(file = ?path, "skipping external language pack with invalid filename");
+            continue;
+        };
+        entries.push(read_external_meta(&path, &stem));
+    }
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.code.cmp(&b.code)));
+    entries
+}
+
+fn external_index() -> Vec<ExternalPackEntry> {
+    if let Ok(guard) = EXTERNAL_INDEX.read()
+        && let Some(cached) = guard.as_ref()
+    {
+        return cached.clone();
+    }
+    let scanned = mioclip_runtime::settings::languages_dir()
+        .map(|dir| scan_external_dir(&dir))
+        .unwrap_or_default();
+    if let Ok(mut guard) = EXTERNAL_INDEX.write() {
+        *guard = Some(scanned.clone());
+    }
+    scanned
+}
+
+fn find_external_entry(code: &str) -> Option<ExternalPackEntry> {
+    external_index()
+        .into_iter()
+        .find(|entry| entry.code.eq_ignore_ascii_case(code))
+}
+
+fn has_external_pack(code: &str) -> bool {
+    if let Ok(guard) = EXTERNAL_INDEX.read()
+        && let Some(cached) = guard.as_ref()
+    {
+        return cached.iter().any(|entry| entry.code.eq_ignore_ascii_case(code));
+    }
+    external_index()
+        .iter()
+        .any(|entry| entry.code.eq_ignore_ascii_case(code))
+}
+
+fn parse_pack_json(raw: &str, fallback_code: &str, fallback_name: &str) -> Result<LocalePack, String> {
+    let value: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let Some(map) = value.as_object() else {
+        return Err("language pack root must be a JSON object".to_owned());
+    };
+
+    let meta = map
+        .get("_meta")
+        .and_then(|v| serde_json::from_value::<LocaleMeta>(v.clone()).ok());
+    let code = meta
+        .as_ref()
+        .and_then(|m| m.code.as_deref())
+        .and_then(validate_language_code)
+        .unwrap_or_else(|| fallback_code.to_owned());
+    let name = meta
+        .as_ref()
+        .and_then(|m| m.name.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| fallback_name.to_owned());
+
+    let source_map = match map.get("strings") {
+        Some(Value::Object(nested)) => nested,
+        _ => map,
+    };
+
+    let mut strings = HashMap::with_capacity(source_map.len());
+    for (k, v) in source_map {
+        if k == "_meta" {
+            continue;
+        }
+        if let Some(text) = v.as_str() {
+            strings.insert(k.clone(), text.to_owned());
+        }
+    }
+
+    Ok(LocalePack {
+        code,
+        name,
+        strings,
+    })
+}
+
+fn load_pack(code: &str) -> Option<Arc<LocalePack>> {
+    let cache_key = code.to_ascii_lowercase();
+    if let Ok(guard) = ACTIVE_PACK.read()
+        && let Some((cached_key, pack)) = guard.as_ref()
+        && *cached_key == cache_key
+    {
+        return Some(Arc::clone(pack));
+    }
+
+    let parsed = if let Some(ext) = find_external_entry(code) {
+        match std::fs::read_to_string(&ext.path) {
+            Ok(raw) => match parse_pack_json(&raw, &ext.code, &ext.name) {
+                Ok(pack) => Some(pack),
+                Err(err) => {
+                    tracing::warn!(file = ?ext.path, error = %err, "failed to parse external language pack");
+                    None
+                }
+            },
+            Err(err) => {
+                tracing::warn!(file = ?ext.path, error = %err, "failed to read external language pack");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let pack = parsed.or_else(|| match cache_key.as_str() {
+        "zh-cn" => parse_pack_json(ZH_CN_JSON, "zh-CN", "简体中文")
+            .map_err(|err| tracing::warn!(error = %err, "failed to parse embedded zh-CN.json"))
+            .ok(),
+        "zh-tw" => parse_pack_json(ZH_TW_JSON, "zh-TW", "繁體中文")
+            .map_err(|err| tracing::warn!(error = %err, "failed to parse embedded zh-TW.json"))
+            .ok(),
+        "en" => parse_pack_json(EN_JSON, "en", "English")
+            .map_err(|err| tracing::warn!(error = %err, "failed to parse embedded en.json"))
+            .ok(),
+        "de" => parse_pack_json(DE_JSON, "de", "Deutsch")
+            .map_err(|err| tracing::warn!(error = %err, "failed to parse embedded de.json"))
+            .ok(),
+        "ja" => parse_pack_json(JA_JSON, "ja", "日本語")
+            .map_err(|err| tracing::warn!(error = %err, "failed to parse embedded ja.json"))
+            .ok(),
+        _ => None,
+    })?;
+
+    let arc = Arc::new(pack);
+    if let Ok(mut guard) = ACTIVE_PACK.write() {
+        *guard = Some((cache_key, Arc::clone(&arc)));
+    }
+    Some(arc)
+}
+
+fn system_locale_tag() -> String {
+    mioclip_core::system_language()
+}
+
+fn resolve_locale_tag(sys_tag: &str, externals: &[ExternalPackEntry]) -> String {
+    let norm = sys_tag.trim().replace('_', "-").to_ascii_lowercase();
+    if let Some(ext) = externals
+        .iter()
+        .find(|entry| entry.code.eq_ignore_ascii_case(&norm))
+    {
+        return ext.code.clone();
+    }
+    if is_traditional_chinese_tag(&norm) {
+        return "zh-TW".to_owned();
+    }
+    if norm.starts_with("zh") {
+        return "zh-CN".to_owned();
+    }
+    if norm.starts_with("ja") {
+        return "ja".to_owned();
+    }
+    if norm.starts_with("de") {
+        return "de".to_owned();
+    }
+    let base = norm.split('-').next().unwrap_or(&norm);
+    if !base.is_empty() {
+        let prefix = format!("{base}-");
+        if let Some(ext) = externals.iter().find(|entry| {
+            entry.code.eq_ignore_ascii_case(base)
+                || entry.code.to_ascii_lowercase().starts_with(&prefix)
+        }) {
+            return ext.code.clone();
+        }
+    }
+    "en".to_owned()
+}
+
+fn resolve_auto_locale() -> String {
+    let sys_tag = system_locale_tag();
+    let externals = external_index();
+    resolve_locale_tag(&sys_tag, &externals)
+}
+
+fn normalize_selection_with_externals(raw: &str, externals: &[ExternalPackEntry]) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("auto") {
+        return "auto".to_owned();
+    }
+    let lowered = trimmed.replace('_', "-").to_ascii_lowercase();
+    if let Some(ext) = externals
+        .iter()
+        .find(|entry| entry.code.eq_ignore_ascii_case(&lowered))
+    {
+        return ext.code.clone();
+    }
+    if is_traditional_chinese_tag(&lowered) {
+        return "zh-TW".to_owned();
+    }
+    match lowered.as_str() {
+        "1" | "zh" | "zh-cn" => "zh-CN".to_owned(),
+        "2" | "en" => "en".to_owned(),
+        "de" => "de".to_owned(),
+        "ja" => "ja".to_owned(),
+        _ if lowered.starts_with("zh-") => "zh-CN".to_owned(),
+        _ if lowered.starts_with("de-") => "de".to_owned(),
+        _ if lowered.starts_with("ja-") => "ja".to_owned(),
+        _ if lowered.starts_with("en-") => "en".to_owned(),
+        _ => {
+            let base = lowered.split('-').next().unwrap_or(&lowered);
+            if !base.is_empty() {
+                let prefix = format!("{base}-");
+                if let Some(ext) = externals.iter().find(|entry| {
+                    entry.code.eq_ignore_ascii_case(base)
+                        || entry.code.to_ascii_lowercase().starts_with(&prefix)
+                }) {
+                    return ext.code.clone();
+                }
+            }
+            validate_language_code(&lowered).unwrap_or_else(|| "auto".to_owned())
+        }
+    }
+}
+
+/// Reactive legacy language tag (`0` = auto, `1` = zh-CN, `2` = en, `3` = other).
+/// Reading this inside a reactive closure subscribes to ALL language switches on this surface.
 pub fn language() -> u8 {
-    global::<AppLanguage>().get().0
+    code_tag(current_selection().as_str())
+}
+
+/// Currently selected language setting (`"auto"`, `"zh-CN"`, `"zh-TW"`, `"en"`, `"de"`, `"ja"`, or external code).
+pub fn selected_language_code() -> String {
+    current_selection()
+}
+
+/// Resolved concrete active locale (never `"auto"`).
+pub fn active_locale() -> String {
+    let sel = current_selection();
+    if sel == "auto" {
+        resolve_auto_locale()
+    } else {
+        sel
+    }
 }
 
 pub fn set_language(lang: u8) {
-    let sig = global::<AppLanguage>();
-    if sig.get_untracked().0 != lang {
-        sig.set(AppLanguage(lang));
+    let code = match lang {
+        1 => "zh-CN",
+        2 => "en",
+        _ => "auto",
+    };
+    set_language_code(code);
+}
+
+pub fn set_language_code(code: &str) {
+    let externals = external_index();
+    let normalized = normalize_selection_with_externals(code, &externals);
+    let surface_changed = if let Some(sig) = try_global::<AppLanguage>() {
+        sig.get_untracked().selected_code != normalized
+    } else {
+        false
+    };
+    let global_changed = match ACTIVE_SELECTION.write() {
+        Ok(mut guard) => {
+            if *guard == normalized {
+                false
+            } else {
+                *guard = normalized.clone();
+                true
+            }
+        }
+        Err(_) => false,
+    };
+
+    // Release cached pack immediately when switching to built-in zh-CN / en (no pack needed).
+    let resolved = if normalized == "auto" {
+        resolve_locale_tag(&system_locale_tag(), &externals)
+    } else {
+        normalized.clone()
+    };
+    let resolved_lower = resolved.to_ascii_lowercase();
+    let needs_pack = (resolved_lower != "zh-cn" && resolved_lower != "en")
+        || has_external_pack(&resolved);
+    if !needs_pack {
+        if let Ok(mut guard) = ACTIVE_PACK.write()
+            && guard
+                .as_ref()
+                .is_some_and(|(k, _)| k.eq_ignore_ascii_case("zh-cn") || k.eq_ignore_ascii_case("en") || global_changed)
+        {
+            *guard = None;
+        }
+    } else if let Ok(mut guard) = ACTIVE_PACK.write()
+        && guard
+            .as_ref()
+            .is_some_and(|(k, _)| *k != resolved_lower && try_global::<AppLanguage>().is_none())
+    {
+        *guard = None;
     }
+
+    if surface_changed || (try_global::<AppLanguage>().is_some() && global_changed) {
+        sync_nsh_locale(&normalized);
+        touch_reactive_language(normalized);
+    } else if try_global::<AppLanguage>().is_some() && global_changed {
+        sync_nsh_locale(&normalized);
+    }
+}
+
+pub fn is_chinese() -> bool {
+    active_locale() == "zh-CN"
 }
 
 pub fn english() -> bool {
-    let lang = language();
-    lang == 2 || (lang == 0 && !locale().as_str().to_ascii_lowercase().starts_with("zh"))
+    !active_locale().to_ascii_lowercase().starts_with("zh")
 }
 
-pub fn tr<'a>(cn: &'a str, en: &'a str) -> &'a str {
-    if english() { en } else { cn }
+/// Returns built-in languages plus any external JSON packs discovered under `languages_dir()`.
+/// Only lightweight `_meta` headers are inspected for external packs.
+pub fn available_languages() -> Vec<LanguageOption> {
+    let auto_label = tr("跟随系统", "Follow System");
+    let mut list = vec![
+        LanguageOption {
+            code: "auto".to_owned(),
+            name: auto_label,
+            is_builtin: true,
+        },
+        LanguageOption {
+            code: "zh-CN".to_owned(),
+            name: "简体中文".to_owned(),
+            is_builtin: true,
+        },
+        LanguageOption {
+            code: "zh-TW".to_owned(),
+            name: "繁體中文".to_owned(),
+            is_builtin: true,
+        },
+        LanguageOption {
+            code: "en".to_owned(),
+            name: "English".to_owned(),
+            is_builtin: true,
+        },
+        LanguageOption {
+            code: "de".to_owned(),
+            name: "Deutsch".to_owned(),
+            is_builtin: true,
+        },
+        LanguageOption {
+            code: "ja".to_owned(),
+            name: "日本語".to_owned(),
+            is_builtin: true,
+        },
+    ];
+    for entry in external_index() {
+        if is_builtin_code(&entry.code) {
+            continue;
+        }
+        list.push(LanguageOption {
+            code: entry.code,
+            name: entry.name,
+            is_builtin: false,
+        });
+    }
+    list
+}
+
+/// Clears the cached external pack index and active pack, then notifies observers.
+pub fn reload_external_languages() {
+    if let Ok(mut guard) = EXTERNAL_INDEX.write() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = ACTIVE_PACK.write() {
+        *guard = None;
+    }
+    let code = current_selection();
+    touch_reactive_language(code);
+}
+
+/// Ensures `<config_dir>/languages` exists and opens it in the user's default
+/// file manager (supporting third-party file managers on Windows via `ShellExecuteW`).
+pub fn open_languages_dir() -> Result<(), String> {
+    let dir = mioclip_runtime::settings::languages_dir()
+        .ok_or_else(|| "cannot locate configuration directory".to_owned())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    crate::backend::backup::open_dir_in_default_manager(dir)
+}
+
+fn clean_zh_cn_template() -> Result<String, String> {
+    let mut doc: Value = serde_json::from_str(ZH_CN_JSON).map_err(|e| e.to_string())?;
+    if let Some(obj) = doc.as_object_mut() {
+        obj.remove("_aliases");
+    }
+    serde_json::to_string_pretty(&doc)
+        .map(|mut s| {
+            s.push('\n');
+            s
+        })
+        .map_err(|e| e.to_string())
+}
+
+fn export_language_template_to_dir(dir: &Path, locale_code: &str) -> Result<PathBuf, String> {
+    let lowered = locale_code.trim().replace('_', "-").to_ascii_lowercase();
+    let (filename, owned_json): (&str, Option<String>) = match lowered.as_str() {
+        "zh-cn" => ("zh-CN.json", Some(clean_zh_cn_template()?)),
+        "zh-tw" => ("zh-TW.json", None),
+        "de" => ("de.json", None),
+        "ja" => ("ja.json", None),
+        _ => ("en.json", None),
+    };
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let target = dir.join(filename);
+    if !target.exists() {
+        let content = match owned_json.as_deref() {
+            Some(s) => s,
+            None => match filename {
+                "zh-TW.json" => ZH_TW_JSON,
+                "de.json" => DE_JSON,
+                "ja.json" => JA_JSON,
+                _ => EN_JSON,
+            },
+        };
+        std::fs::write(&target, content).map_err(|e| e.to_string())?;
+    }
+    Ok(target)
+}
+
+/// Exports the active built-in language (or `en.json` for external packs) into
+/// `<config_dir>/languages/` without overwriting an existing user file, refreshes
+/// the external pack index, and opens the directory in the user's default file manager.
+pub fn export_language_template() -> Result<PathBuf, String> {
+    let dir = mioclip_runtime::settings::languages_dir()
+        .ok_or_else(|| "cannot locate configuration directory".to_owned())?;
+    let active = active_locale();
+    let target = export_language_template_to_dir(&dir, &active)?;
+    reload_external_languages();
+    crate::backend::backup::open_dir_in_default_manager(dir)?;
+    Ok(target)
 }
 
 pub fn t_owned(text: &str) -> SharedString {
-    SharedString::from(t(text).to_owned())
+    SharedString::from(t(text))
 }
 
-pub fn t(text: &str) -> &str {
-    if !english() {
-        return text;
+pub fn t(text: &str) -> String {
+    let active = active_locale();
+    if active == "zh-CN" {
+        if has_external_pack("zh-CN")
+            && let Some(en_key) = zh_to_en().get(text)
+            && let Some(pack) = load_pack("zh-CN")
+            && let Some(val) = pack.strings.get(en_key.as_str())
+        {
+            return val.clone();
+        }
+        return text.to_owned();
     }
-    translate_en(text).unwrap_or(text)
+    let en = zh_to_en().get(text).map(String::as_str).unwrap_or(text);
+    if active == "en" {
+        if has_external_pack("en")
+            && let Some(pack) = load_pack("en")
+            && let Some(val) = pack.strings.get(en)
+        {
+            return val.clone();
+        }
+        return en.to_owned();
+    }
+    if let Some(pack) = load_pack(&active)
+        && let Some(val) = pack.strings.get(en)
+    {
+        return val.clone();
+    }
+    en.to_owned()
 }
 
-fn translate_en(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "发现新版本" => "Update available",
-        "概览" => "Overview",
-        "扩展中心" => "Extensions",
-        "规则管理" => "Rules",
-        "常规设置" => "Settings",
-        "关于" => "About",
-        "正在监听划词" => "Selection active",
-        "自动划词已暂停" => "Selection paused",
-        "暂停划词" => "Pause",
-        "开启划词" => "Enable",
-        "监听中" => "Active",
-        "已暂停" => "Paused",
-        "完全静默" => "Disabled",
-        "无感取词" => "Non-invasive",
-        "剪贴板增强" => "Clipboard",
-        "已存在这条应用规则" => "This app already has a rule.",
-        "选中文字后显示工具条" => "Show toolbar on selection",
-        "长按输入区" => "Press and hold in text fields",
-        "扩展" => "Extensions",
-        "划词规则" => "Selection rules",
-        "划词与长按" => "Selection and long press",
-        "工具条动作" => "Toolbar actions",
-        "划词动作条" => "Selection bar",
-        "快捷工具条" => "Tools bar",
-        "实时预览工具条样式与顺序。实际弹出的动作随选区内容变化。" => {
-            "Preview toolbar style and order. Actions adapt to selection."
+pub fn tr(cn: &str, en: &str) -> String {
+    let active = active_locale();
+    if active == "zh-CN" {
+        if has_external_pack("zh-CN")
+            && let Some(pack) = load_pack("zh-CN")
+            && let Some(val) = pack.strings.get(en)
+        {
+            return val.clone();
         }
-        "预览快捷工具条中的扩展命令。多命令扩展会自动折叠为子菜单。" => {
-            "Preview tools bar commands. Multi-command tools use submenus."
+        return cn.to_owned();
+    }
+    if active == "en" {
+        if has_external_pack("en")
+            && let Some(pack) = load_pack("en")
+            && let Some(val) = pack.strings.get(en)
+        {
+            return val.clone();
         }
-        "管理扩展" => "Manage",
-        "暂无已启用的工具条动作" => "No active toolbar actions",
-        "暂无已启用的扩展命令" => "No enabled extension commands",
-        "内置" => "Built-in",
-        "本地" => "Local",
-        "选择要启用的扩展" => "Choose extensions",
-        "搜索名称或扩展 ID" => "Search by name or ID",
-        "安装扩展" => "Install extension",
-        "应用规则" => "Apps",
-        "网址规则" => "Websites",
-        "在匹配的网页中暂停划词。使用 *.example.com 包含子域名。" => {
-            "Pause on matching websites. Use *.example.com to include subdomains."
+        return en.to_owned();
+    }
+    if let Some(pack) = load_pack(&active)
+        && let Some(val) = pack.strings.get(en)
+    {
+        return val.clone();
+    }
+    en.to_owned()
+}
+
+pub fn tf(cn: &str, en: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let mut out = tr(cn, en);
+    for (name, value) in args {
+        let placeholder = format!("%{{{name}}}");
+        if out.contains(&placeholder) {
+            out = out.replace(&placeholder, &value.to_string());
         }
-        "点击应用名切换静默、无感取词和剪贴板增强模式。" => {
-            "Select an app to cycle through disabled, non-invasive and clipboard capture."
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+    fn reset_state_for_test() {
+        if let Ok(mut guard) = EXTERNAL_INDEX.write() {
+            *guard = Some(Vec::new());
         }
-        "移除" => "Remove",
-        "例如 figma.com" => "e.g. figma.com",
-        "例如 notepad.exe" => "e.g. notepad.exe",
-        "添加规则" => "Add rule",
-        "剪贴板取词回退" => "Clipboard fallback",
-        "当 UI 自动化读取失败时，临时借用剪贴板取词。" => {
-            "Temporarily use the clipboard if UI Automation cannot read the selection."
+        if let Ok(mut guard) = ACTIVE_PACK.write() {
+            *guard = None;
         }
-        "处理剪贴板快捷键" => "Process clipboard shortcut",
-        "设置处理剪贴板快捷键" => "Set Process Clipboard Shortcut",
-        "对当前选中文本弹出动作条" => "Trigger action bar on selected text",
-        "直接对当前剪贴板文本弹出动作条" => {
-            "Show actions for current clipboard text"
+        if let Ok(mut guard) = ACTIVE_SELECTION.write() {
+            *guard = "auto".to_owned();
         }
-        "在鼠标处呼出扩展命令快捷工具条" => {
-            "Summon extension commands bar at cursor"
+    }
+
+    #[allow(dead_code)]
+    struct TestGuard(std::sync::MutexGuard<'static, ()>);
+
+    impl TestGuard {
+        fn lock() -> Self {
+            let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            reset_state_for_test();
+            Self(guard)
         }
-        "长按时长" => "Press duration",
-        "窗口材质" => "Window material",
-        "云母" => "Mica",
-        "毛玻璃" => "Acrylic",
-        "纯色" => "Solid",
-        "没有匹配的扩展" => "No matching extensions",
-        "分隔线" => "Divider",
-        "内置动作" => "Built-in action",
-        "收起" => "Collapse",
-        "说明与设置" => "Details and options",
-        "已配置（留空保持不变，输入新值覆盖）" => {
-            "Configured (leave blank to keep, or enter new value)"
+    }
+
+    impl Drop for TestGuard {
+        fn drop(&mut self) {
+            reset_state_for_test();
         }
-        "输入密钥..." => "Enter secret...",
-        "清除" => "Clear",
-        "已标记清除，保存设置后生效。" => "Marked to clear; save settings to apply.",
-        "保存设置" => "Save",
-        "取消更改" => "Cancel",
-        "打开链接" => "Open link",
-        "搜索" => "Search",
-        "剪切" => "Cut",
-        "复制" => "Copy",
-        "粘贴" => "Paste",
-        "大写" => "Uppercase",
-        "小写" => "Lowercase",
-        "发邮件" => "Send email",
-        "搜索引擎" => "Search engine",
-        "在默认浏览器中打开网址" => "Open URL in the default browser",
-        "使用自选搜索引擎搜索所选文本" => {
-            "Search selected text with your chosen engine"
+    }
+
+    #[test]
+    fn resolves_system_locales_and_external_prefixes() {
+        let externals = vec![ExternalPackEntry {
+            code: "fr".to_owned(),
+            name: "Français".to_owned(),
+            path: PathBuf::from("fr.json"),
+            mtime: None,
+        }];
+        assert_eq!(resolve_locale_tag("de-CH", &externals), "de");
+        assert_eq!(resolve_locale_tag("de_DE", &externals), "de");
+        assert_eq!(resolve_locale_tag("zh-CN", &externals), "zh-CN");
+        assert_eq!(resolve_locale_tag("zh-Hans-CN", &externals), "zh-CN");
+        assert_eq!(resolve_locale_tag("zh-TW", &externals), "zh-TW");
+        assert_eq!(resolve_locale_tag("zh-HK", &externals), "zh-TW");
+        assert_eq!(resolve_locale_tag("zh-MO", &externals), "zh-TW");
+        assert_eq!(resolve_locale_tag("zh-Hant-TW", &externals), "zh-TW");
+        assert_eq!(resolve_locale_tag("ja-JP", &externals), "ja");
+        assert_eq!(resolve_locale_tag("ja", &externals), "ja");
+        assert_eq!(resolve_locale_tag("en-US", &externals), "en");
+        assert_eq!(resolve_locale_tag("fr-CA", &externals), "fr");
+        assert_eq!(resolve_locale_tag("ko-KR", &externals), "en");
+    }
+
+    #[test]
+    fn lazy_loads_packs_and_releases_previous_pack_on_switch() {
+        let _guard = TestGuard::lock();
+
+        set_language_code("zh-CN");
+        assert_eq!(t("概览"), "概览");
+        assert_eq!(tr("设置", "Settings"), "设置");
+        assert!(ACTIVE_PACK.read().unwrap().is_none());
+
+        set_language_code("en");
+        assert_eq!(tr("设置", "Settings"), "Settings");
+        assert!(ACTIVE_PACK.read().unwrap().is_none());
+
+        set_language_code("de");
+        assert!(ACTIVE_PACK.read().unwrap().is_none());
+        let _ = tr("设置", "Settings");
+        assert_eq!(
+            ACTIVE_PACK.read().unwrap().as_ref().map(|(k, _)| k.as_str()),
+            Some("de")
+        );
+
+        set_language_code("ja");
+        assert_eq!(tr("设置", "Settings"), "設定");
+        assert_eq!(
+            ACTIVE_PACK.read().unwrap().as_ref().map(|(k, _)| k.as_str()),
+            Some("ja")
+        );
+
+        set_language_code("zh-TW");
+        assert_eq!(tr("剪贴板增强", "Clipboard"), "剪貼簿增強");
+        assert_eq!(
+            ACTIVE_PACK.read().unwrap().as_ref().map(|(k, _)| k.as_str()),
+            Some("zh-tw")
+        );
+
+        set_language_code("zh-CN");
+        assert!(ACTIVE_PACK.read().unwrap().is_none());
+    }
+
+    #[test]
+    fn parses_meta_and_flat_external_packs_with_english_fallback() {
+        let _guard = TestGuard::lock();
+
+        let dir = std::env::temp_dir().join("mioclip-i18n-external-pack-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let meta_path = dir.join("fr.json");
+        std::fs::write(
+            &meta_path,
+            r#"{
+                "_meta": { "code": "fr", "name": "Français" },
+                "strings": { "Settings": "Paramètres" }
+            }"#,
+        )
+        .unwrap();
+
+        let flat_path = dir.join("es.json");
+        std::fs::write(&flat_path, r#"{ "Settings": "Ajustes" }"#).unwrap();
+
+        let scanned = scan_external_dir(&dir);
+        assert_eq!(scanned.len(), 2);
+        assert!(scanned.iter().any(|e| e.code == "fr" && e.name == "Français"));
+        assert!(scanned.iter().any(|e| e.code == "es" && e.name == "es"));
+
+        *EXTERNAL_INDEX.write().unwrap() = Some(scanned);
+        set_language_code("fr");
+        assert_eq!(tr("设置", "Settings"), "Paramètres");
+        assert_eq!(tr("未知", "Untranslated"), "Untranslated");
+
+        set_language_code("es");
+        assert_eq!(tr("设置", "Settings"), "Ajustes");
+        assert_eq!(tr("未知", "Untranslated"), "Untranslated");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_locale_packs_have_full_key_and_placeholder_parity() {
+        let zh: Value = serde_json::from_str(ZH_CN_JSON).expect("valid zh-CN.json");
+        let zh_tw: Value = serde_json::from_str(ZH_TW_JSON).expect("valid zh-TW.json");
+        let en: Value = serde_json::from_str(EN_JSON).expect("valid en.json");
+        let de: Value = serde_json::from_str(DE_JSON).expect("valid de.json");
+        let ja: Value = serde_json::from_str(JA_JSON).expect("valid ja.json");
+
+        let zh_strings = zh["strings"].as_object().expect("zh-CN strings");
+        let zh_tw_strings = zh_tw["strings"].as_object().expect("zh-TW strings");
+        let en_strings = en["strings"].as_object().expect("en strings");
+        let de_strings = de["strings"].as_object().expect("de strings");
+        let ja_strings = ja["strings"].as_object().expect("ja strings");
+
+        assert_eq!(zh_strings.len(), en_strings.len());
+        assert_eq!(zh_tw_strings.len(), en_strings.len());
+        assert_eq!(de_strings.len(), en_strings.len());
+        assert_eq!(ja_strings.len(), en_strings.len());
+
+        for key in en_strings.keys() {
+            assert!(zh_strings.contains_key(key), "zh-CN.json missing key: {key:?}");
+            assert!(
+                zh_tw_strings.contains_key(key),
+                "zh-TW.json missing key: {key:?}"
+            );
+            assert!(de_strings.contains_key(key), "de.json missing key: {key:?}");
+            assert!(ja_strings.contains_key(key), "ja.json missing key: {key:?}");
         }
-        "剪切所选文本到剪贴板" => "Cut selected text",
-        "复制所选文本到剪贴板" => "Copy selected text",
-        "粘贴剪贴板文本" => "Paste clipboard text",
-        "将选中文本转换为大写" => "Convert to uppercase",
-        "将选中文本转换为小写" => "Convert to lowercase",
-        "向所选邮箱地址撰写邮件" => "Compose a message to the selected address",
-        "外观与语言" => "Appearance and language",
-        "显示语言" => "Language",
-        "主题模式" => "Appearance",
-        "跟随系统" => "System",
-        "浅色" => "Light",
-        "深色" => "Dark",
-        "高亮颜色" => "Accent color",
-        "蓝色" => "Blue",
-        "石墨灰" => "Graphite",
-        "紫色" => "Purple",
-        "橙色" => "Orange",
-        "绿色" => "Green",
-        "工具条偏移" => "Toolbar offset",
-        "垂直偏移" => "Vertical offset",
-        "水平偏移" => "Horizontal offset",
-        "全局快捷键" => "Global shortcut",
-        "登录时启动" => "Launch at login",
-        "系统与快捷键" => "System and shortcuts",
-        "快捷键与触发" => "Shortcuts & triggers",
-        "启动与系统" => "Startup & system",
-        "欢迎使用 MioClip" => "Welcome to MioClip",
-        "选中文字即弹出" => "Pop up on selection",
-        "快捷粘贴" => "Quick Paste",
-        "输入框内长按或双击" => "Hold or double-click",
-        "随时呼出常用工具" => "Quick tools anywhere",
-        "新手引导" => "Onboarding Guide",
-        "打开新手引导" => "Open Guide",
-        "随时重新体验划词、长按/双击粘贴与快捷工具条" => {
-            "Replay selection, hold/double-click paste, and tools bar guide"
+        if let Some(aliases) = zh.get("_aliases").and_then(Value::as_object) {
+            for (alias, target) in aliases {
+                let target_key = target.as_str().expect("alias target string");
+                assert!(
+                    en_strings.contains_key(target_key),
+                    "zh-CN.json alias {alias:?} points to missing key {target_key:?}"
+                );
+            }
         }
-        "轻量常驻的划词与快捷工具条。花 30 秒跟着动手体验 3 个核心操作。" => {
-            "A lightweight selection & quick tools bar. Try 3 core gestures in 30 seconds."
-        }
-        "长按快捷粘贴" => "Hold to Paste",
-        "授予辅助功能权限" => "Grant Accessibility Permission",
-        "macOS 需要此权限才能识别划词手势与长按操作，授权后会自动进入可用状态。" => {
-            "macOS requires this permission to detect selection and hold gestures."
-        }
-        "尚未检测到辅助功能权限，请点击下方按钮前往系统设置开启" => {
-            "Permission not granted yet. Click below to enable it in System Settings."
-        }
-        "已获得辅助功能权限，可以继续下一步体验" => {
-            "Accessibility permission granted. You're ready to continue."
-        }
-        "前往系统设置授权" => "Open System Settings",
-        "第一步：划词弹出动作条" => "Step 1: Select text to pop up",
-        "拖动选中下方示例框中的任意文字，真实体验动作条弹出。" => {
-            "Drag to select any text below to summon the live action bar."
-        }
-        "划词练习文本框" => "Selection practice text box",
-        "等待触发：请用鼠标拖动选中上方文字" => {
-            "Waiting: drag to select the text above"
-        }
-        "已弹出并复制成功！继续体验下一步吧" => {
-            "Action bar shown & copied! Ready for the next step."
-        }
-        "已弹出动作条！可点「复制」或「转大写」试试，也可以直接继续" => {
-            "Action bar popped up! Try Copy or Uppercase, or continue."
-        }
-        "第二步：长按或双击弹出粘贴" => "Step 2: Hold or double-click to paste",
-        "在下方可编辑输入框内按住鼠标左键约 0.5 秒不动，或直接双击输入框，即可弹出「粘贴」。" => {
-            "Press and hold for ~0.5s, or double-click inside the input below to pop up Paste."
-        }
-        "在这里长按左键或双击，弹出粘贴按钮" => {
-            "Hold or double-click here to pop up Paste"
-        }
-        "粘贴练习输入框" => "Paste practice input",
-        "等待触发：在上方输入框内长按左键不动，或直接双击" => {
-            "Waiting: press & hold or double-click inside the box above"
-        }
-        "已成功弹出并粘贴！继续最后一步" => {
-            "Pasted successfully! On to the final step."
-        }
-        "已弹出粘贴动作条！点击「粘贴」试试，也可以直接继续" => {
-            "Paste bar popped up! Try clicking Paste, or continue."
-        }
-        "第三步：快捷工具条" => "Step 3: Quick Tools Bar",
-        "长按鼠标中键约 0.3 秒即可在光标处呼出示例工具条（游戏与全屏自动静默）。" => {
-            "Hold the middle mouse button for ~0.3s to summon the demo tools bar (paused in games & fullscreen)."
-        }
-        "未检测到带中键的外接鼠标，点击下方按钮即可直接预览示例工具条。" => {
-            "No external 3-button mouse detected. Click below to preview the demo tools bar."
-        }
-        "使用触控板或没有鼠标中键？" => "Using a trackpad or no middle button?",
-        "日常可在「偏好设置 → 快捷键与触发」绑定快捷键" => {
-            "Bind a shortcut anytime in Settings -> Shortcuts & triggers"
-        }
-        "直接预览" => "Preview now",
-        "预览示例工具条" => "Preview demo tools bar",
-        "等待触发：长按鼠标中键或点击上方预览按钮" => {
-            "Waiting: hold middle-click or click the preview button above"
-        }
-        "体验完成！点击右下角即可进入 MioClip" => {
-            "All set! Click Finish to open MioClip."
-        }
-        "工具条已弹出！点一下示例命令试试，或直接完成引导" => {
-            "Tools bar opened! Try a demo command, or finish anytime."
-        }
-        "跳过引导" => "Skip",
-        "上一步" => "Back",
-        "开始体验" => "Get Started",
-        "下一步" => "Next",
-        "完成" => "Finish",
-        "应用" => "Apply",
-        "保存失败" => "Could not save settings",
-        "快捷键已被占用或格式无效" => "Shortcut unavailable or invalid",
-        "使用系统设置失败" => "Unable to change the system preference",
-        "快捷键尚未启用" => "Shortcut inactive",
-        "重置" => "Reset",
-        "触发与位置" => "Trigger & Bar",
-        "规则订阅" => "Subscriptions",
-        "深度适配" => "Adapter",
-        "网址" => "Website",
-        "添加订阅" => "Add subscription",
-        "全部同步" => "Sync all",
-        "官方规则库" => "Official rules",
-        "需升级应用" => "Upgrade app",
-        "检查应用更新" => "Check for updates",
-        "仅长按粘贴" => "Long-press only",
-        "划词弹出" => "Selection",
-        "长按粘贴" => "Long press",
-        "使用统计" => "Statistics",
-        "弹出次数" => "Toolbar popups",
-        "扩展调用" => "Action runs",
-        "暂无扩展使用记录" => "No extensions available",
-        "今日统计" => "Today's usage",
-        "详细统计" => "Details",
-        "今日弹出" => "Popups today",
-        "动作执行" => "Actions today",
-        "最常使用" => "Top action",
-        "暂无" => "None",
-        "今天" => "Today",
-        "近 7 天" => "7 Days",
-        "近 30 天" => "30 Days",
-        "近 6 个月" => "6 Months",
-        "自动保留近 6 个月" => "6-month auto retention",
-        "动作转化率" => "Action rate",
-        "日均" => "Avg",
-        "趋势分析" => "Activity trend",
-        "弹出" => "Popups",
-        "调用" => "Actions",
-        "扩展使用排行" => "Extension breakdown",
-        "触发来源" => "Triggers",
-        "快捷键" => "Shortcut",
-        "工具条快捷键" => "Tools Bar Shortcut",
-        "设置工具条快捷键" => "Set Tools Bar Shortcut",
-        "工具条额外触发方式" => "Tools bar extra trigger",
-        "无需快捷键，用鼠标直接呼出工具条（游戏与全屏自动静默）" => {
-            "Trigger tools bar with mouse (auto-paused in games & fullscreen)"
-        }
-        "长按鼠标中键" => "Hold middle mouse button",
-        "中键长按灵敏度" => "Middle-hold sensitivity",
-        "调整长按中键时允许的轻微移动范围" => {
-            "Allowed slight pointer movement while holding the middle button"
-        }
-        "严格" => "Strict",
-        "宽松" => "Relaxed",
-        "工具条规则" => "Tools Bar",
-        "屏蔽额外触发" => "Block extra trigger",
-        "屏蔽快捷键" => "Block shortcut",
-        "全部屏蔽" => "Block all",
-        "全屏或游戏中会自动暂停鼠标触发；在应用规则中设为「完全静默」的应用也会默认屏蔽额外触发。" => {
-            "Mouse triggers auto-pause in fullscreen/games; apps set to Silent also block extra triggers by default."
-        }
-        "启用命令" => "Enable command",
-        "静默启动" => "Silent startup",
-        "启动时检查扩展更新" => "Check extension updates on startup",
-        "已在后台就绪" => "Ready in background",
-        "选中文本即刻弹出工具条" => "Select text anywhere to show actions",
-        "划词即刻弹出，或按" => "Select text or press",
-        "长按输入区即可弹出粘贴" => "Hold in any text field to paste",
-        "点击托盘图标打开主界面" => "Click the tray icon to open MioClip",
-        "显示主界面" => "Open MioClip",
-        "打开扩展中心" => "Open Extensions",
-        "退出" => "Quit",
-        "浏览" => "Browse",
-        "点击反馈" => "Click feedback",
-        "工具条大小" => "Toolbar size",
-        "界面缩放" => "Interface scale",
-        "紧凑" => "Compact",
-        "标准" => "Standard",
-        "舒适" => "Large",
-        "超大" => "Extra Large",
-        "按钮提示速度" => "Tooltip speed",
-        "快速" => "Fast",
-        "普通" => "Normal",
-        "慢速" => "Slow",
-        "确认胶囊" => "Confirmation pill",
-        "关闭" => "Off",
-        "查看源码" => "View source",
-        "选择" => "Select",
-        "显示上次结果" => "Show Last Result",
-        "钉住" => "Pin",
-        "独立窗口" => "Detached",
-        "置顶窗口" => "Always on top",
-        "取消置顶" => "Unpin (keep window)",
-        "已置顶" => "Pinned",
-        "已取消置顶" => "Unpinned",
-        "结果" => "Result",
-        "已粘贴" => "Pasted",
-        "打开目录" => "Open folder",
-        "重新加载" => "Reload",
-        "已重新加载" => "Reloaded",
-        "外部编辑后点击右上角刷新即可生效" => {
-            "Click reload after editing externally to apply"
-        }
-        "创建副本" => "Duplicate",
-        "已创建扩展副本" => "Extension duplicated",
-        "清除缓存数据" => "Clear cache",
-        "已清除缓存数据" => "Cache cleared",
-        "暂无缓存数据" => "No cached data",
-        "清除本地数据" => "Clear local data",
-        "已清除本地数据" => "Local data cleared",
-        "暂无本地数据" => "No local data",
-        "确认清除本地数据" => "Clear Local Data?",
-        "将永久删除该扩展保存在本机的所有数据与文件（如历史记录、收藏和图片），不会影响云同步数据与密钥。" => {
-            "Permanently removes all machine-local data and files saved by this extension (such as history, favorites, and images). Synced data and secrets are not affected."
-        }
-        "确认清除" => "Clear",
-        "弹窗位置" => "Popup Position",
-        "跟随默认" => "Default",
-        "跟随鼠标" => "Near Cursor",
-        "记住位置" => "Remember",
-        "按屏幕记住" => "Per Screen",
-        "默认: 跟随鼠标" => "Default: Near Cursor",
-        "默认: 记住位置" => "Default: Remember",
-        "默认: 按屏幕记住" => "Default: Per Screen",
-        "复制源码" => "Copy source",
-        "复制为 Snippet" => "Copy as Snippet",
-        "撤销排序" => "Undo layout",
-        "重做排序" => "Redo layout",
-        "返回" => "Back",
-        "已取消" => "Cancelled",
-        "自定义图标" => "Custom icon",
-        "恢复默认" => "Reset",
-        "纯文字" => "Text",
-        "应用图标" => "Apply icon",
-        "粘贴内联 SVG（≤ 4 KB）或图标名" => "Paste inline <svg> (≤ 4 KB) or icon name",
-        "云端" => "Cloud",
-        "云端扩展" => "Cloud extension",
-        "本地扩展" => "Local extension",
-        "内置扩展" => "Built-in extension",
-        "更换图标" => "Change icon",
-        "图标库" => "Icons",
-        "在线图标" => "Online",
-        "文字" => "Text",
-        "搜索图标…" => "Search icons…",
-        "输入英文关键词搜索 Iconify（如 translate、github、ai）…" => {
-            "Search Iconify with English keywords (e.g. translate, github, ai)…"
-        }
-        "正在搜索 Iconify 图标库…" => "Searching Iconify…",
-        "未找到匹配的在线图标，可尝试更简短的英文关键词" => {
-            "No matching online icons — try a shorter English keyword"
-        }
-        "重试" => "Retry",
-        "快速试试：" => "Quick tries:",
-        "全部" => "All",
-        "品牌" => "Brands",
-        "自定义显示文字" => "Custom label text",
-        "留空则显示扩展名称，或输入简短文字（如 译、AI）" => {
-            "Leave blank to show the extension name, or enter short text (e.g. AI)"
-        }
-        "使用扩展名称" => "Use extension name",
-        "同时显示名称" => "Show name with icon",
-        "工具条实时预览" => "Live toolbar preview",
-        "保存" => "Save",
-        "取消" => "Cancel",
-        "SVG 格式无效或超过 4 KB" => "Invalid SVG or exceeds 4 KB",
-        "常用与操作" => "Common & Actions",
-        "语言与文本" => "Language & Text",
-        "开发与工具" => "Dev & Utilities",
-        "媒体与生活" => "Media & Life",
-        "点击图标可更换外观" => "Click to customize icon",
-        "无匹配图标" => "No matching icons",
-        "留空将显示扩展完整名称，建议 1–4 个字符以保持工具条紧凑。" => {
-            "Leave blank to show the full title. 1–4 characters work best on the floating bar."
-        }
-        "更新扩展" => "Update extensions",
-        "更新所有云端扩展" => "Update all cloud extensions",
-        "全选" => "Select all",
-        "反选" => "Invert",
-        "更新" => "Update",
-        "重新加载本地扩展" => "Reload local extensions",
-        "删除扩展" => "Delete extension",
-        "确认删除" => "Delete",
-        "删除" => "Delete",
-        "将移除该扩展的本地文件及全部个人配置，此操作无法撤销。" => {
-            "This will remove the extension files and its saved settings. This action cannot be undone."
-        }
-        "正在删除…" => "Deleting…",
-        "已启用" => "Enabled",
-        "未启用" => "Disabled",
-        "拖动调整工具条顺序" => "Drag to reorder toolbar",
-        "暂无已启用的扩展，开启下方开关即可在工具条中使用" => {
-            "No enabled extensions yet. Turn on an extension below to show it on the toolbar."
-        }
-        "常用片段" => "Snippets",
-        "片段" => "Snippet",
-        "内容" => "Content",
-        "外观" => "Icon",
-        "备份与同步" => "Backup & Sync",
-        "本地备份与恢复" => "Local Backup & Restore",
-        "导出或导入包含共享设置、扩展目录、扩展选项、规则与订阅的 .zip 备份包。本机热键、启动项与云同步凭据始终保留在本机。" => {
-            "Export or restore a .zip archive containing shared settings, extensions, options, rules, and subscriptions. Local hotkey, startup items, and cloud credentials stay on this device."
-        }
-        "包含扩展密钥（API Key）" => "Include extension secrets (API keys)",
-        "导出时剔除 secret 字段；恢复无密钥备份时会保留本机已有密钥。" => {
-            "Omit secret fields on export; restoring a secret-free backup preserves existing local keys."
-        }
-        "导出备份" => "Export Backup",
-        "导入备份" => "Import Backup",
-        "打开数据目录" => "Open Data Folder",
-        "云端同步" => "Cloud Sync",
-        "支持坚果云、Nextcloud、Alist、群晖等 WebDAV，或 AWS S3、Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS 等对象存储。凭据通过 Windows DPAPI 加密保存于本机，且不会打包进备份。" => {
-            "Supports Jianguoyun, Nextcloud, Alist, Synology WebDAV, or AWS S3, Cloudflare R2, MinIO, OSS, and COS. Credentials are encrypted locally with Windows DPAPI and excluded from backups."
-        }
-        "服务器地址" => "Server URL",
-        "远程目录" => "Remote Folder",
-        "用户名" => "Username",
-        "密码 / 应用专用密码" => "Password / App Password",
-        "已保存（留空保持不变）" => "Saved (leave blank to keep)",
-        "路径前缀" => "Key Prefix",
-        "Path-Style 访问" => "Use Path-Style URLs",
-        "MinIO、群晖与部分自建对象存储建议开启；AWS S3 与阿里云 OSS 可按需关闭。" => {
-            "Recommended for MinIO and self-hosted stores; disable for virtual-host endpoints."
-        }
-        "同步扩展密钥（API Key）" => "Sync extension secrets (API keys)",
-        "上传时包含扩展配置中的 secret 字段（仅同步至你自己的私有云端）。" => {
-            "Include secret option fields when uploading to your own private cloud storage."
-        }
-        "上传到云端" => "Upload",
-        "从云端恢复" => "Restore",
-        "测试连接" => "Test",
-        "保存配置" => "Save",
-        "清空云端" => "Clear Remote",
-        "确认恢复备份" => "Confirm Restore",
-        "确认恢复" => "Restore",
-        "确认清空云端备份" => "Clear Remote Backup",
-        "确认清空" => "Clear",
-        "将删除云端存储中的 mioclip-sync.zip 文件，不影响本机当前数据。" => {
-            "This deletes mioclip-sync.zip from your cloud storage. Local data will not be affected."
-        }
-        "正在处理…" => "Working…",
-        "未同步" => "Never synced",
-        "上次同步" => "Last sync",
-        "云端文件" => "Remote file",
-        "已包含密钥" => "Includes secrets",
-        "不含密钥（保留本机密钥）" => "No secrets (keeps local keys)",
-        "规则" => "Rules",
-        "订阅" => "Subscriptions",
-        "来源" => "Source",
-        "导出时间" => "Exported",
-        "来源设备" => "Device",
-        "包体积" => "Size",
-        "恢复将覆盖共享设置、扩展目录、扩展选项、应用/网站规则与规则订阅，但保留本机热键、启动项与云端凭据。" => {
-            "Restoring replaces shared settings, extensions, options, rules, and subscriptions while keeping this device's hotkey, startup settings, and cloud credentials."
-        }
-        "常规" => "General",
-        "服务端点" => "Endpoint",
-        "区域" => "Region",
-        "存储桶" => "Bucket",
-        "配置已保存" => "Configuration saved",
-        "已安装" => "Installed",
-        "发现扩展" => "Discover",
-        "搜索商店扩展、简介或作者" => {
-            "Search store extensions, descriptions, or authors"
-        }
-        "刷新商店索引" => "Refresh store index",
-        "在网页浏览" => "Open in browser",
-        "网页版" => "Web",
-        "作者精选" => "Editor's Picks",
-        "工具条" => "Tools",
-        "翻译与词典" => "Translation",
-        "搜索与 AI" => "Search & AI",
-        "文本处理" => "Text Tools",
-        "开发工具" => "Developer",
-        "购物与生活" => "Lifestyle",
-        "精选" => "Featured",
-        "安装" => "Install",
-        "安装中…" => "Installing…",
-        "正在加载扩展商店…" => "Loading extension store…",
-        "没有匹配的商店扩展" => "No matching store extensions",
-        "最大显示数量" => "Max toolbar items",
-        "不限制" => "Unlimited",
-        "6 个" => "6",
-        "8 个" => "8",
-        "10 个" => "10",
-        "12 个" => "12",
-        "15 个" => "15",
-        "20 个" => "20",
-        "更多" => "More",
-        "生效应用" => "Active apps",
-        "仅限以下" => "Only in",
-        "排除以下" => "Hide in",
-        "选择运行中" => "Running apps",
-        "添加" => "Add",
-        "添加至少一个应用后生效" => "Add at least one app to take effect",
-        "暂无运行中的可见应用" => "No visible running apps",
-        "例如 code.exe" => "e.g. code.exe",
-        "诊断日志" => "Diagnostic Log",
-        "记录本会话内的扩展运行与错误信息（单文件上限 5 MiB，每次启动自动重置）。" => {
-            "Records extension runs and errors for this session (5 MiB cap, reset on launch)."
-        }
-        "默认仅记录警告与错误（单文件上限 5 MiB，每次启动自动重置），可在日志窗口开启详细日志。" => {
-            "Logs warnings and errors by default (5 MiB cap, reset on launch). Toggle verbose logging in the viewer."
-        }
-        "详细日志" => "Verbose",
-        "开启后记录 Info/Debug、console.log、脚本 stderr 与耗时；关闭时仅记录警告与错误" => {
-            "Record Info/Debug, console.log, script stderr, and timings; otherwise warnings and errors only"
-        }
-        "商店源" => "Sources",
-        "全部源" => "All sources",
-        "官方源" => "Official",
-        "管理扩展商店源" => "Manage Store Sources",
-        "官方源始终启用；自定义源支持 HTTPS 或本地 127.0.0.1 / localhost 调试地址。" => {
-            "Official source stays enabled. Custom sources allow HTTPS or local 127.0.0.1 / localhost."
-        }
-        "MioClip 官方源" => "MioClip Official",
-        "官方" => "Official",
-        "第三方" => "3rd party",
-        "个扩展" => "extensions",
-        "已停用" => "Disabled",
-        "加载失败" => "Failed",
-        "编辑" => "Edit",
-        "编辑自定义源" => "Edit custom source",
-        "添加自定义源" => "Add custom source",
-        "源名称，例如：团队扩展源" => "Source name, e.g. Team Store",
-        "https://example.com/index.json 或 http://127.0.0.1:8080/index.json" => {
-            "https://example.com/index.json or http://127.0.0.1:8080/index.json"
-        }
-        "测试中…" => "Testing…",
-        "取消编辑" => "Cancel",
-        "查看日志" => "View log",
-        "打开文件" => "Open file",
-        "运行日志" => "Run logs",
-        "来源筛选" => "Source filter",
-        "全部来源" => "All sources",
-        "有扩展可更新" => "Extension updates available",
-        "更新全部" => "Update all",
-        "前往商店" => "Open Store",
-        "忽略提示" => "Dismiss",
-        "系统核心" => "System core",
-        "搜索来源或扩展…" => "Search sources or extensions…",
-        "未找到匹配来源" => "No matching sources",
-        "加载更早日志" => "Load earlier entries",
-        "警告+" => "Warn+",
-        "仅错误" => "Errors",
-        "搜索关键词…" => "Filter logs…",
-        "暂无日志记录" => "No diagnostic logs yet",
-        "清空" => "Clear",
-        "刷新" => "Refresh",
-        "需要辅助功能权限才能划词" => "Accessibility permission required",
-        "授权后即可在任意应用中选中文字弹出工具条，开启后会自动生效。" => {
-            "Allow MioClip in System Settings to detect text selections. Takes effect automatically once enabled."
-        }
-        "前往授权" => "Open Settings",
-        "独立快捷键" => "Standalone shortcut",
-        "打开面板" => "Open panel",
-        "权限：剪贴板监听" => "Permission: Clipboard monitor",
-        "工具命令" => "Tools",
-        "搜索工具命令…" => "Search tool commands…",
-        "暂无已启用的工具命令扩展" => "No enabled extensions with commands",
-        "没有匹配的工具命令" => "No matching tool commands",
-        "删除分隔符" => "Remove separator",
-        "重命名文件夹" => "Rename folder",
-        "上移" => "Move up",
-        "下移" => "Move down",
-        "移入文件夹" => "Move into folder",
-        "移出文件夹" => "Move out of folder",
-        "点击设置" => "Set shortcut",
-        "工具栏命令" => "Tools Bar commands",
-        "拖动调整顺序或拖入文件夹；与扩展详情中的开关和快捷键实时同步" => {
-            "Drag to reorder or nest into folders; stays synced with extension settings"
-        }
-        _ => return None,
-    })
+    }
+
+    #[test]
+    fn exports_language_template_without_overwriting_existing() {
+        let dir = std::env::temp_dir().join("mioclip-i18n-export-template-test");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let de_path = export_language_template_to_dir(&dir, "de").expect("export de template");
+        assert_eq!(de_path.file_name().and_then(|n| n.to_str()), Some("de.json"));
+        let de_raw = std::fs::read_to_string(&de_path).expect("read exported de.json");
+        let de_val: Value = serde_json::from_str(&de_raw).expect("valid exported de.json");
+        assert_eq!(de_val["_meta"]["code"], "de");
+
+        // Never overwrite an existing user file.
+        std::fs::write(&de_path, r#"{"Settings":"Eigene"}"#).expect("write user override");
+        let de_again = export_language_template_to_dir(&dir, "de").expect("re-export de");
+        assert_eq!(de_again, de_path);
+        assert_eq!(
+            std::fs::read_to_string(&de_path).expect("read preserved"),
+            r#"{"Settings":"Eigene"}"#
+        );
+
+        // zh-CN export omits internal `_aliases`.
+        let zh_path = export_language_template_to_dir(&dir, "zh-CN").expect("export zh-CN");
+        let zh_raw = std::fs::read_to_string(&zh_path).expect("read exported zh-CN.json");
+        let zh_val: Value = serde_json::from_str(&zh_raw).expect("valid exported zh-CN.json");
+        assert_eq!(zh_val["_meta"]["code"], "zh-CN");
+        assert!(zh_val.get("_aliases").is_none());
+
+        // External / unknown codes fall back to en.json.
+        let en_path = export_language_template_to_dir(&dir, "fr").expect("export fallback en");
+        assert_eq!(en_path.file_name().and_then(|n| n.to_str()), Some("en.json"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switching_de_back_to_auto_resolves_synchronously_to_system_language() {
+        let _guard = TestGuard::lock();
+
+        set_language_code("de");
+        assert_eq!(active_locale(), "de");
+        assert_eq!(tr("常规", "General"), "Allgemein");
+
+        set_language_code("auto");
+        let expected = resolve_locale_tag(&mioclip_core::system_language(), &[]);
+        assert_eq!(active_locale(), expected);
+        assert_ne!(
+            tr("常规", "General"),
+            "Allgemein",
+            "stale German must not leak after switching back to auto"
+        );
+    }
+
+    #[test]
+    fn english_helper_treats_zh_tw_as_chinese() {
+        let _guard = TestGuard::lock();
+
+        set_language_code("zh-CN");
+        assert!(!english());
+        set_language_code("zh-TW");
+        assert!(!english());
+        set_language_code("en");
+        assert!(english());
+        set_language_code("de");
+        assert!(english());
+        set_language_code("ja");
+        assert!(english());
+    }
+
+    #[test]
+    fn tf_replaces_placeholders() {
+        let _guard = TestGuard::lock();
+
+        set_language_code("zh-CN");
+        assert_eq!(
+            tf("共 %{count} 个 %{kind}", "%{count} %{kind} total", &[("count", &3), ("kind", &"扩展")]),
+            "共 3 个 扩展"
+        );
+        set_language_code("en");
+        assert_eq!(
+            tf("共 %{count} 个 %{kind}", "%{count} %{kind} total", &[("count", &3), ("kind", &"extensions")]),
+            "3 extensions total"
+        );
+    }
 }

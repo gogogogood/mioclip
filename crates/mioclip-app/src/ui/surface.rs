@@ -233,7 +233,6 @@ pub fn apple_card_spaced(
                                             text(move || sub_txt.get())
                                                 .text_size(px(11.0))
                                                 .text_color(text_muted)
-                                                .number_of_lines(1)
                                         },
                                     )
                                 })),

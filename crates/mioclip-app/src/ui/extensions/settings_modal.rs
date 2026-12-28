@@ -10,11 +10,11 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, ExtensionAppFilterView, ExtensionItem, ExtensionSourceView},
-    i18n::{english, t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::{
-            SegmentedOption, apple_segmented, apple_switch, button_tooltip, choice, icon_button,
-            modal_dialog, wrapping_tooltip,
+            SegmentedOption, apple_segmented_auto, apple_switch, button_tooltip, choice,
+            icon_button, modal_dialog, wrapping_tooltip,
         },
         icon_picker::{IconPickerState, IconPickerTarget},
         icons::{IconName, icon},
@@ -1008,15 +1008,9 @@ fn render_more_menu_popover(
             }
             let n = f.apps.len();
             Some(SharedString::from(if f.mode == "exclude" {
-                if english() {
-                    format!("Excl. {n}")
-                } else {
-                    format!("排除 {n}")
-                }
-            } else if english() {
-                format!("Only {n}")
+                tf("排除 %{n}", "Excl. %{n}", &[("n", &n)])
             } else {
-                format!("仅 {n}")
+                tf("仅 %{n}", "Only %{n}", &[("n", &n)])
             }))
         })
     });
@@ -1762,9 +1756,8 @@ fn render_app_filter_section(
                     let _ = crate::i18n::language();
                     let emit_m = emit_mode.clone();
                     untracked(move || {
-                        apple_segmented(
+                        apple_segmented_auto(
                             true,
-                            Some(240.0),
                             vec![
                                 SegmentedOption::new("all", t_owned("全部")),
                                 SegmentedOption::new("only", t_owned("仅限以下")),
@@ -1961,7 +1954,6 @@ fn render_app_filter_section(
                                                 "例如 safari / code",
                                                 "e.g. safari / code",
                                             )
-                                            .to_string()
                                         }
                                         #[cfg(not(target_os = "macos"))]
                                         {
@@ -2290,13 +2282,10 @@ fn render_folder_modal_card(
 
     let id_del = folder_id.clone();
     let on_del = on_change.clone();
-    let count_lbl = if english() {
-        format!(
-            "{item_count} item{}",
-            if item_count == 1 { "" } else { "s" }
-        )
+    let count_lbl = if item_count == 1 {
+        tf("%{count} 项", "%{count} item", &[("count", &item_count)])
     } else {
-        format!("{item_count} 项")
+        tf("%{count} 项", "%{count} items", &[("count", &item_count)])
     };
 
     let header = view()

@@ -12,7 +12,7 @@ use crate::{
         AppBackend, ExtensionItem, StoreExtensionItem, StoreSourceStatus,
         store::{OFFICIAL_SOURCE_ID, StoreItemStatus, classify_store_item, is_catalog_expired},
     },
-    i18n::{english, t_owned, tr},
+    i18n::{english, t_owned, tf, tr},
     ui::{
         controls::{apple_select, choice, style_toolbar_button, toolbar_icon_button},
         extensions::{render_icon_glyph, store_sources_modal::store_sources_modal},
@@ -549,11 +549,11 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
             .child(
                 text(move || {
                     let total = filtered_items.with(|l| l.len());
-                    SharedString::from(if english() {
-                        format!("{total} extensions")
-                    } else {
-                        format!("共 {total} 个扩展")
-                    })
+                    SharedString::from(tf(
+                        "共 %{total} 个扩展",
+                        "%{total} extensions",
+                        &[("total", &total)],
+                    ))
                 })
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
@@ -614,11 +614,11 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                                 .collect::<Vec<_>>()
                                 .join("、")
                         });
-                        if english() {
-                            SharedString::from(format!("Failed to refresh source: {summary}"))
-                        } else {
-                            SharedString::from(format!("以下商店源同步失败：{summary}"))
-                        }
+                        SharedString::from(tf(
+                            "以下商店源同步失败：%{summary}",
+                            "Failed to refresh source: %{summary}",
+                            &[("summary", &summary)],
+                        ))
                     })
                     .flex_1()
                     .min_w(px(0.0))
@@ -1088,16 +1088,16 @@ fn render_store_cell(
             let title =
                 item.with(|opt| opt.as_ref().map(|i| localized_title(i)).unwrap_or_default());
             let action = if busy_this.get() {
-                tr("安装中…", "Installing…").to_owned()
+                tr("安装中…", "Installing…")
             } else {
                 status.with(|st| match st {
-                    StoreItemStatus::NotInstalled => tr("安装", "Install").to_owned(),
+                    StoreItemStatus::NotInstalled => tr("安装", "Install"),
                     StoreItemStatus::UpdateAvailable { latest, .. } => {
-                        format!("{} v{latest}", tr("更新", "Update"))
+                        tf("更新 v%{version}", "Update v%{version}", &[("version", latest)])
                     }
-                    StoreItemStatus::Installed => tr("已安装", "Installed").to_owned(),
+                    StoreItemStatus::Installed => tr("已安装", "Installed"),
                     StoreItemStatus::Incompatible { required } => {
-                        format!("{} v{required}+", tr("需", "Needs"))
+                        tf("需 v%{version}+", "Needs v%{version}+", &[("version", required)])
                     }
                 })
             };
@@ -1152,13 +1152,17 @@ fn render_store_cell(
                 }
                 status.with(|st| match st {
                     StoreItemStatus::NotInstalled => t_owned("安装"),
-                    StoreItemStatus::UpdateAvailable { latest, .. } => {
-                        SharedString::from(format!("{} v{latest}", tr("更新", "Update")))
-                    }
+                    StoreItemStatus::UpdateAvailable { latest, .. } => SharedString::from(tf(
+                        "更新 v%{version}",
+                        "Update v%{version}",
+                        &[("version", latest)],
+                    )),
                     StoreItemStatus::Installed => t_owned("已安装"),
-                    StoreItemStatus::Incompatible { required } => {
-                        SharedString::from(format!("{} v{required}+", tr("需", "Needs")))
-                    }
+                    StoreItemStatus::Incompatible { required } => SharedString::from(tf(
+                        "需 v%{version}+",
+                        "Needs v%{version}+",
+                        &[("version", required)],
+                    )),
                 })
             })
             .text_size(px(11.5))

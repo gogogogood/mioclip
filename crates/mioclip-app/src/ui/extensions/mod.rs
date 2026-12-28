@@ -11,11 +11,11 @@ use nsh_core::{element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, ExtensionItem},
-    i18n::{english, t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         action_bar::{custom_text_caption, split_labeled_icon},
         controls::{
-            SegmentedOption, apple_segmented, button_tooltip, choice, modal_dialog,
+            SegmentedOption, apple_segmented_auto, button_tooltip, choice, modal_dialog,
             style_toolbar_button, toolbar_icon_button, update_indicator_dot,
         },
         icon_picker::{IconPickerState, icon_picker_dialog},
@@ -372,11 +372,11 @@ where
                         .gap_1()
                         .child(
                             text(move || {
-                                SharedString::from(if english() {
-                                    format!("Delete \"{}\"?", t_owned(&del_name_hdr))
-                                } else {
-                                    format!("删除「{}」？", t_owned(&del_name_hdr))
-                                })
+                                SharedString::from(tf(
+                                    "删除「%{name}」？",
+                                    "Delete \"%{name}\"?",
+                                    &[("name", &t_owned(&del_name_hdr))],
+                                ))
                             })
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -667,15 +667,11 @@ where
                                     crate::ui::controls::button_tooltip(move || {
                                         let n = tip_fn();
                                         if n > 0 {
-                                            if crate::i18n::english() {
-                                                SharedString::from(format!(
-                                                    "Update extensions ({n} available)"
-                                                ))
-                                            } else {
-                                                SharedString::from(format!(
-                                                    "更新扩展（发现 {n} 个新版本）"
-                                                ))
-                                            }
+                                            SharedString::from(tf(
+                                                "更新扩展（发现 %{n} 个新版本）",
+                                                "Update extensions (%{n} available)",
+                                                &[("n", &n)],
+                                            ))
                                         } else {
                                             t_owned("更新扩展")
                                         }
@@ -919,9 +915,8 @@ where
             let _ = crate::i18n::language();
             let backend_sw = backend_store_tab.clone();
             untracked(move || {
-                apple_segmented(
+                apple_segmented_auto(
                     false,
-                    Some(300.0),
                     vec![
                         SegmentedOption::new("installed", t_owned("已安装")),
                         SegmentedOption::new("tools", t_owned("工具命令")),

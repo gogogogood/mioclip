@@ -4,7 +4,7 @@ use nsh_base::{button, theme};
 use nsh_core::{element::input, prelude::*};
 
 use crate::{
-    i18n::{t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::{choice, modal_dialog},
         icons::{IconName, icon},
@@ -286,7 +286,7 @@ impl RuleSubscriptionController {
                 } else if let Some(u) = &sub.url {
                     u.clone()
                 } else {
-                    tr("本地规则文件", "Local rule file").to_owned()
+                    tr("本地规则文件", "Local rule file")
                 };
                 let incomp_count = sub.incompatible_count;
                 let is_existing = prev.existing;
@@ -331,15 +331,11 @@ impl RuleSubscriptionController {
                     )
                     .child((incomp_count > 0).then(|| {
                         let m_u = m_upd.clone();
-                        let banner_msg = if crate::i18n::english() {
-                            format!(
-                                "{incomp_count} rule(s) require a newer MioClip; other rules can be installed normally."
-                            )
-                        } else {
-                            format!(
-                                "有 {incomp_count} 条规则需要更新 MioClip 后才可启用，其余规则可正常安装。"
-                            )
-                        };
+                        let banner_msg = tf(
+                            "有 %{count} 条规则需要更新 MioClip 后才可启用，其余规则可正常安装。",
+                            "%{count} rule(s) require a newer MioClip; other rules can be installed normally.",
+                            &[("count", &incomp_count)],
+                        );
                         view()
                             .flex_row()
                             .items_center()
@@ -569,7 +565,7 @@ impl RuleSubscriptionController {
                             )
                             .child(
                                 text(r.compat_reason.clone().unwrap_or_else(|| {
-                                    tr("需升级应用版本", "Requires newer MioClip").to_owned()
+                                    tr("需升级应用版本", "Requires newer MioClip")
                                 }))
                                 .text_size(px(11.5))
                                 .text_color(warning_color),
@@ -588,7 +584,6 @@ impl RuleSubscriptionController {
                         "此订阅包含使用新版本规则能力的条目。升级 MioClip 前，其余已兼容规则仍可继续使用。",
                         "This subscription includes rules targeting a newer MioClip release. Compatible rules continue working normally.",
                     )
-                    .to_owned()
                 };
 
                 view()
@@ -678,11 +673,11 @@ impl RuleSubscriptionController {
                     .p_5()
                     .gap_3()
                     .child(
-                        text(if crate::i18n::english() {
-                            format!("Remove \"{sub_name}\"?")
-                        } else {
-                            format!("移除订阅 \"{sub_name}\"？")
-                        })
+                        text(tf(
+                            "移除订阅 \"%{name}\"？",
+                            "Remove \"%{name}\"?",
+                            &[("name", &sub_name)],
+                        ))
                         .text_size(px(16.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(text_primary),

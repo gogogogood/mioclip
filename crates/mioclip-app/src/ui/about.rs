@@ -6,7 +6,7 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use crate::{
-    i18n::english,
+    i18n::{english, tr},
     ui::{
         controls::button_tooltip,
         icons::{IconName, icon, svg_icon},
@@ -59,35 +59,17 @@ pub fn about_page(
         )
         .child(round_link_btn(
             icon(IconName::Github, 20.0, 2.0, move || theme().foreground),
-            move || {
-                SharedString::from(if english() {
-                    "GitHub repository"
-                } else {
-                    "GitHub 仓库"
-                })
-            },
+            move || SharedString::from(tr("GitHub 仓库", "GitHub repository")),
             GITHUB_REPO_URL,
         ))
         .child(round_link_btn(
             icon(IconName::Globe, 20.0, 2.0, move || theme().foreground),
-            move || {
-                SharedString::from(if english() {
-                    "MioClip website"
-                } else {
-                    "MioClip 官网"
-                })
-            },
+            move || SharedString::from(tr("MioClip 官网", "MioClip website")),
             "https://mioclip.github.io/",
         ))
         .child(round_link_btn(
             svg_icon(QQ_ICON_SVG, 20.0, move || theme().foreground),
-            move || {
-                SharedString::from(if english() {
-                    "Join QQ Group"
-                } else {
-                    "加入 QQ 交流群"
-                })
-            },
+            move || SharedString::from(tr("加入 QQ 交流群", "Join QQ Group")),
             QQ_GROUP_URL,
         ));
 
@@ -102,24 +84,17 @@ pub fn about_page(
                 .flex_1()
                 .gap(px(2.0))
                 .child(
-                    text(move || {
-                        SharedString::from(if english() {
-                            "Onboarding Guide"
-                        } else {
-                            "新手引导"
-                        })
-                    })
+                    text(move || SharedString::from(tr("新手引导", "Onboarding Guide")))
                     .text_size(px(13.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(text_primary),
                 )
                 .child(
                     text(move || {
-                        SharedString::from(if english() {
-                            "Replay the interactive gesture and tools bar tutorial"
-                        } else {
-                            "随时重新体验划词、长按/双击粘贴与快捷工具条交互引导"
-                        })
+                        SharedString::from(tr(
+                            "随时重新体验划词、长按/双击粘贴与快捷工具条交互引导",
+                            "Replay the interactive gesture and tools bar tutorial",
+                        ))
                     })
                     .text_size(px(12.0))
                     .text_color(text_muted),
@@ -158,13 +133,7 @@ pub fn about_page(
                 .on_press(move || on_replay_onboarding())
                 .child(icon(IconName::Sparkles, 13.0, 2.0, move || theme().primary))
                 .child(
-                    text(move || {
-                        SharedString::from(if english() {
-                            "Start Guide"
-                        } else {
-                            "开始引导"
-                        })
-                    })
+                    text(move || SharedString::from(tr("开始引导", "Start Guide")))
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(text_primary),

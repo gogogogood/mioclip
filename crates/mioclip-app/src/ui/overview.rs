@@ -7,10 +7,10 @@ use nsh_core::prelude::*;
 
 use crate::{
     backend::{ActionOffer, AppSnapshot, ExtensionItem, MenuEntry},
-    i18n::{english, t_owned},
+    i18n::{english, t_owned, tf},
     ui::{
         action_bar::{BarMetrics, action_toolbar_preview, collapse_overflow_actions},
-        controls::{SegmentedOption, apple_segmented, choice},
+        controls::{SegmentedOption, apple_segmented_auto, choice},
         extensions::extension_glyph,
         icons::IconName,
         surface::{apple_card, apple_card_spaced, text_muted, text_primary},
@@ -64,28 +64,29 @@ where
                     .active_rule_count
                     .unwrap_or(sub_rules + apps_n + sites_n);
 
-                let en = english();
-                let ext_right = SharedString::from(if en {
-                    format!("{} active", active.len())
-                } else {
-                    format!("{} 已启用", active.len())
-                });
+                let active_count = active.len();
+                let ext_right = SharedString::from(tf(
+                    "%{count} 已启用",
+                    "%{count} active",
+                    &[("count", &active_count)],
+                ));
                 let ext_sub = SharedString::from(format!(
                     "{} {builtin_n}  ·  {} {local_n}",
                     t_owned("内置"),
                     t_owned("本地"),
                 ));
 
+                let en = english();
                 let rules_right = SharedString::from(if en {
                     total_rules.to_string()
                 } else {
                     format!("{total_rules} 条")
                 });
-                let rules_sub = SharedString::from(if en {
-                    format!("Subscriptions {sub_rules}  ·  Apps {apps_n}  ·  Sites {sites_n}")
-                } else {
-                    format!("订阅 {sub_rules}  ·  应用 {apps_n}  ·  网址 {sites_n}")
-                });
+                let rules_sub = SharedString::from(tf(
+                    "订阅 %{subs}  ·  应用 %{apps}  ·  网址 %{sites}",
+                    "Subscriptions %{subs}  ·  Apps %{apps}  ·  Sites %{sites}",
+                    &[("subs", &sub_rules), ("apps", &apps_n), ("sites", &sites_n)],
+                ));
 
                 view()
                     .flex_row()
@@ -145,9 +146,8 @@ where
                 .child(dynamic(move || {
                     let _ = crate::i18n::language();
                     untracked(move || {
-                        apple_segmented(
+                        apple_segmented_auto(
                             true,
-                            Some(184.0),
                             vec![
                                 SegmentedOption::new("selection", t_owned("划词动作条")),
                                 SegmentedOption::new("tools", t_owned("快捷工具条")),

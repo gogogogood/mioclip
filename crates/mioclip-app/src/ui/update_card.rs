@@ -6,7 +6,7 @@ use nsh_base::{SelectItem, progress, theme};
 use nsh_core::prelude::*;
 
 use crate::{
-    i18n::{english, tr},
+    i18n::tr,
     ui::{
         controls::{apple_select, choice, update_indicator_dot},
         icons::IconName,
@@ -150,13 +150,7 @@ pub fn update_card(
                     .child((phase == UpdatePhase::Ready).then(|| {
                         choice(
                             None,
-                            move || {
-                                SharedString::from(if english() {
-                                    "Install and restart"
-                                } else {
-                                    "安装并重启"
-                                })
-                            },
+                            move || SharedString::from(tr("安装并重启", "Install and restart")),
                             true,
                             false,
                             move || ctrl.install_in_background(),
@@ -258,7 +252,7 @@ pub fn update_card(
                                     } else if prog.received > 0 {
                                         mb(prog.received)
                                     } else {
-                                        tr("正在连接…", "Connecting…").to_string()
+                                        tr("正在连接…", "Connecting…")
                                     })
                                 })
                                 .text_size(px(12.0))

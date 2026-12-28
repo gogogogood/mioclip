@@ -1137,6 +1137,8 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap_2()
+                        .flex_wrap()
                         .px_1()
                         .child(
                             text(|| t_owned("工具栏命令"))
@@ -1150,6 +1152,7 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                                     "拖动调整顺序或拖入文件夹；与扩展详情中的开关和快捷键实时同步",
                                 )
                             })
+                            .min_w(px(0.0))
                             .text_size(px(11.0))
                             .text_color(move || theme().muted_foreground.opacity(0.8)),
                         ),

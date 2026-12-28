@@ -15,8 +15,8 @@ use crate::{
         about::about_page,
         backup::backup_sync_section,
         controls::{
-            SegmentedOption, apple_number_input, apple_segmented, apple_select, choice,
-            setting_row,
+            SegmentedOption, apple_number_input, apple_segmented_auto, apple_select, choice,
+            icon_button, setting_row,
         },
         diagnostic_log_modal::DiagnosticLogController,
         icons::IconName,
@@ -191,16 +191,87 @@ where
                     let gs_l = gs_lang.clone();
                     let ch_l = ch_lang.clone();
                     untracked(move || {
-                        segmented_pref_row(
-                            t_owned("显示语言"),
-                            vec![
-                                SegmentedOption::new("0", t_owned("跟随系统")),
-                                SegmentedOption::new("1", "简体中文"),
-                                SegmentedOption::new("2", "English"),
-                            ],
-                            move || SharedString::from(gs_l().language.to_string()),
-                            move |next| ch_l("language", next, true),
-                        )
+                        let items: Vec<SelectItem> = crate::i18n::available_languages()
+                            .into_iter()
+                            .map(|opt| SelectItem::new(opt.code, opt.name))
+                            .collect();
+                        let gs_s = gs_l.clone();
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .py_2()
+                            .child(
+                                text(|| t_owned("显示语言"))
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || theme().foreground),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        icon_button(
+                                            IconName::Download,
+                                            move || {
+                                                SharedString::from(tr(
+                                                    "导出语言模板",
+                                                    "Export language template",
+                                                ))
+                                            },
+                                            false,
+                                            false,
+                                            false,
+                                            move || {
+                                                let _ = crate::i18n::export_language_template();
+                                            },
+                                        )
+                                        .test_id("prefs-export-language-template"),
+                                    )
+                                    .child(
+                                        icon_button(
+                                            IconName::Folder,
+                                            move || {
+                                                SharedString::from(tr(
+                                                    "打开语言目录",
+                                                    "Open languages folder",
+                                                ))
+                                            },
+                                            false,
+                                            false,
+                                            false,
+                                            move || {
+                                                let _ = crate::i18n::open_languages_dir();
+                                                crate::i18n::reload_external_languages();
+                                            },
+                                        )
+                                        .test_id("prefs-open-languages-dir"),
+                                    )
+                                    .child(
+                                        view().test_id("prefs-language-select").child(apple_select(
+                                            items,
+                                            move || {
+                                                let s = gs_s();
+                                                let code =
+                                                    s.language_code.as_deref().unwrap_or(
+                                                        match s.language {
+                                                            1 => "zh-CN",
+                                                            2 => "en",
+                                                            _ => "auto",
+                                                        },
+                                                    );
+                                                SharedString::from(code.to_owned())
+                                            },
+                                            move || t_owned("显示语言"),
+                                            false,
+                                            Some(168.0),
+                                            move |next| ch_l("language", next, true),
+                                        )),
+                                    ),
+                            )
                     })
                 }))
                 .child(pref_divider())
@@ -975,13 +1046,10 @@ where
                                                     let _ = login_enabled.try_set(next);
                                                 }
                                                 Err(_) => {
-                                                    let _ = login_err.try_set(Some(
-                                                        tr(
-                                                            "使用系统设置失败",
-                                                            "Unable to change the system preference",
-                                                        )
-                                                        .to_owned(),
-                                                    ));
+                                                    let _ = login_err.try_set(Some(tr(
+                                                        "使用系统设置失败",
+                                                        "Unable to change the system preference",
+                                                    )));
                                                 }
                                             }
                                         });
@@ -1425,9 +1493,8 @@ where
                     let _ = crate::i18n::language();
                     let hu = has_update_tab.clone();
                     untracked(move || {
-                        apple_segmented(
+                        apple_segmented_auto(
                             false,
-                            Some(if crate::i18n::english() { 490.0 } else { 460.0 }),
                             vec![
                                 SegmentedOption::new("general", t_owned("常规")),
                                 SegmentedOption::new("trigger", t_owned("触发与位置")),
@@ -1510,9 +1577,8 @@ fn segmented_pref_row(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )
-        .child(apple_segmented(
+        .child(apple_segmented_auto(
             true,
-            Some(250.0),
             options,
             value,
             || false,

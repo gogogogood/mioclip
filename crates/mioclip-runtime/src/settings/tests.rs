@@ -282,6 +282,7 @@ fn save_then_load_is_the_identity() {
         excluded_urls: vec!["figma.com".into(), "*.notion.site".into()],
         theme: 1,
         language: 1,
+        language_code: None,
         click_feedback: ClickFeedback::Off,
         tooltip_speed: TooltipSpeed::Fast,
         bar_size: BarSize::Large,
@@ -1079,4 +1080,48 @@ fn tools_order_and_tools_folders_sync_round_trip_and_cleanup_on_remove() {
     );
     assert_eq!(s.tools_folders[0].items, vec!["ext.c#open".to_owned()]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn language_code_validates_syncs_and_omits_when_empty() {
+    let def = Settings::default();
+    assert_eq!(def.language_code, None);
+    assert_eq!(def.effective_language(), "auto");
+    assert!(def.to_value().get("language code").is_none());
+
+    let (zh, w_zh) = Settings::from_value(&json!({ "language": 1 }));
+    assert!(w_zh.is_empty());
+    assert_eq!(zh.effective_language(), "zh-CN");
+
+    let (en, w_en) = Settings::from_value(&json!({ "language": 2 }));
+    assert!(w_en.is_empty());
+    assert_eq!(en.effective_language(), "en");
+
+    let (de, w_de) = Settings::from_value(&json!({ "language": 0, "language code": " de " }));
+    assert!(w_de.is_empty(), "{w_de:?}");
+    assert_eq!(de.language_code.as_deref(), Some("de"));
+    assert_eq!(de.effective_language(), "de");
+    assert_eq!(de.to_value()["language code"], json!("de"));
+    assert_eq!(de.sync_value()["language code"], json!("de"));
+    assert!(de.local_value().get("language code").is_none());
+
+    let combined = Settings::combine(
+        json!({ "language": 0, "language code": "de" }),
+        json!({ "language code": "fr" }),
+    );
+    assert_eq!(combined["language code"], json!("de"));
+
+    let (empty, w_empty) = Settings::from_value(&json!({ "language code": "   " }));
+    assert!(w_empty.is_empty());
+    assert_eq!(empty.language_code, None);
+
+    for bad in ["../de", "a/b", r"a\b", "de..ch", "de fr", "x".repeat(65).as_str()] {
+        let (s, w) = Settings::from_value(&json!({ "language code": bad }));
+        assert_eq!(s.language_code, None, "should reject {bad:?}");
+        assert_eq!(w.len(), 1, "should warn for {bad:?}");
+    }
+
+    let (bad_type, w_type) = Settings::from_value(&json!({ "language code": 42 }));
+    assert_eq!(bad_type.language_code, None);
+    assert_eq!(w_type.len(), 1);
 }

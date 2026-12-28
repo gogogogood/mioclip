@@ -202,7 +202,7 @@ pub(super) fn try_deliver_selection(m: &mut Model, s: &Selection) -> bool {
         return false;
     }
 
-    let english = m.is_english();
+    let _ = m.is_english();
     let labels = match cur_stage {
         TutorialStage::Select if !s.is_hold() => {
             if s.text.trim().is_empty() && !s.deferred {
@@ -216,8 +216,8 @@ pub(super) fn try_deliver_selection(m: &mut Model, s: &Selection) -> bool {
             sb.progress.select_shown = true;
             sb.progress.revision = sb.progress.revision.wrapping_add(1);
             vec![
-                label_json(if english { "Copy" } else { "复制" }, "copy"),
-                label_json(if english { "Uppercase" } else { "转大写" }, "type"),
+                label_json(&crate::i18n::tr("复制", "Copy"), "copy"),
+                label_json(&crate::i18n::tr("转大写", "Uppercase"), "type"),
             ]
         }
         TutorialStage::Paste => {
@@ -229,7 +229,7 @@ pub(super) fn try_deliver_selection(m: &mut Model, s: &Selection) -> bool {
             let mut sb = lock_sandbox();
             sb.progress.paste_shown = true;
             sb.progress.revision = sb.progress.revision.wrapping_add(1);
-            vec![label_json(if english { "Paste" } else { "粘贴" }, "paste")]
+            vec![label_json(&crate::i18n::tr("粘贴", "Paste"), "paste")]
         }
         _ => return true,
     };
@@ -269,25 +269,11 @@ pub(super) fn try_deliver_tools_bar(
     if stage() != TutorialStage::Tools {
         return false;
     }
-    let english = m.is_english();
+    let _ = m.is_english();
     let labels = vec![
-        label_json(
-            if english {
-                "Quick Greet"
-            } else {
-                "快捷问候"
-            },
-            "sparkles",
-        ),
-        label_json(
-            if english {
-                "Current Time"
-            } else {
-                "当前时间"
-            },
-            "clock",
-        ),
-        label_json(if english { "Quick Tip" } else { "使用技巧" }, "lightbulb"),
+        label_json(&crate::i18n::tr("快捷问候", "Quick Greet"), "sparkles"),
+        label_json(&crate::i18n::tr("当前时间", "Current Time"), "clock"),
+        label_json(&crate::i18n::tr("使用技巧", "Quick Tip"), "lightbulb"),
     ];
     let bar_h = f64::from(m.prefs.bar_size.height_px() * m.prefs.ui_scale.factor());
     let (adj_y, place_str) = match work_area {
@@ -489,12 +475,11 @@ mod tests {
         assert!(try_deliver_selection(&mut model, &sel));
         assert!(progress().paste_shown);
         assert_eq!(model.current_labels.len(), 1);
-        let expected_title = if model.is_english() {
-            "Paste"
-        } else {
-            "粘贴"
-        };
-        assert_eq!(model.current_labels[0]["title"], expected_title);
+        let actual_title = model.current_labels[0]["title"].as_str().unwrap_or("");
+        assert!(
+            ["Paste", "粘贴", "貼上", "Einfügen", "ペースト"].contains(&actual_title),
+            "unexpected tutorial paste label: {actual_title:?}"
+        );
         model.dismiss();
         drop(model);
 

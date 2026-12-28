@@ -778,55 +778,53 @@ pub fn collapse_overflow_actions(
         max_items,
         max_width,
         metrics,
-        crate::i18n::tr("更多", "More"),
+        &crate::i18n::tr("更多", "More"),
     )
 }
 
 pub fn confirm_label_for(action: Option<&ActionOffer>) -> String {
-    let en = english();
     let Some(action) = action else {
-        return if en { "Done" } else { "已完成" }.into();
+        return tr("已完成", "Done");
     };
     let icon = action.icon.as_deref().unwrap_or("").to_ascii_lowercase();
     let title_low = action.title.trim().to_ascii_lowercase();
     if icon == "copy" || title_low == "复制" || title_low == "copy" {
-        return if en { "Copied" } else { "已复制" }.into();
+        return tr("已复制", "Copied");
     }
     if icon == "cut" || icon == "scissors" || title_low == "剪切" || title_low == "cut" {
-        return if en { "Cut" } else { "已剪切" }.into();
+        return tr("已剪切", "Cut");
     }
     if icon == "paste" || title_low == "粘贴" || title_low == "paste" {
-        return if en { "Pasted" } else { "已粘贴" }.into();
+        return tr("已粘贴", "Pasted");
     }
     if icon == "search" || title_low == "搜索" || title_low == "search" {
-        return if en { "Searched" } else { "已搜索" }.into();
+        return tr("已搜索", "Searched");
     }
     if icon == "link" || title_low == "打开链接" || title_low == "open link" {
-        return if en { "Opened" } else { "已打开" }.into();
+        return tr("已打开", "Opened");
     }
     if icon == "mail" || title_low == "发邮件" || title_low == "send email" {
-        return if en { "Composing" } else { "已撰写" }.into();
+        return tr("已撰写", "Composing");
     }
     if icon == "upper" || title_low == "大写" || title_low == "uppercase" {
-        return if en { "Uppercased" } else { "已转大写" }.into();
+        return tr("已转大写", "Uppercased");
     }
     if icon == "lower" || title_low == "小写" || title_low == "lowercase" {
-        return if en { "Lowercased" } else { "已转小写" }.into();
+        return tr("已转小写", "Lowercased");
     }
     if icon == "translate"
         || icon == "st"
         || action.title.contains("翻译")
         || title_low.contains("translate")
     {
-        return if en { "Translating" } else { "已发送翻译" }.into();
+        return tr("已发送翻译", "Translating");
     }
-    if en { "Done" } else { "已完成" }.into()
+    tr("已完成", "Done")
 }
 
 pub fn loading_label_for(action: Option<&ActionOffer>) -> String {
-    let en = english();
     let Some(action) = action else {
-        return if en { "Working…" } else { "处理中…" }.into();
+        return tr("处理中…", "Working…");
     };
     let icon = action.icon.as_deref().unwrap_or("").to_ascii_lowercase();
     let title_low = action.title.trim().to_ascii_lowercase();
@@ -835,18 +833,18 @@ pub fn loading_label_for(action: Option<&ActionOffer>) -> String {
         || action.title.contains("翻译")
         || title_low.contains("translate")
     {
-        return if en { "Translating…" } else { "翻译中…" }.into();
+        return tr("翻译中…", "Translating…");
     }
     if icon == "search" || action.title.contains("搜索") || title_low.contains("search") {
-        return if en { "Searching…" } else { "搜索中…" }.into();
+        return tr("搜索中…", "Searching…");
     }
     let trimmed = action.title.trim().trim_end_matches(['…', '.']).trim();
     if !trimmed.is_empty() && trimmed.chars().count() <= 10 {
-        return if en {
+        return if english() {
             format!("{trimmed}…")
         } else {
             format!("{trimmed}中…")
         };
     }
-    if en { "Working…" } else { "处理中…" }.into()
+    tr("处理中…", "Working…")
 }

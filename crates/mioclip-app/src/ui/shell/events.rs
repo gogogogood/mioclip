@@ -10,7 +10,7 @@ pub struct ShellConfig {
     pub check_ext_updates_on_startup: bool,
 }
 
-type SnapshotEnvKey = (u8, u8, String, String, u8);
+type SnapshotEnvKey = (u8, Option<String>, u8, String, String, u8);
 
 pub(super) fn apply_snapshot_env(snap: &AppSnapshot) {
     thread_local! {
@@ -18,6 +18,7 @@ pub(super) fn apply_snapshot_env(snap: &AppSnapshot) {
     }
     let next_key = (
         snap.language,
+        snap.language_code.clone(),
         snap.appearance,
         snap.material.clone(),
         snap.accent.clone(),
@@ -33,7 +34,13 @@ pub(super) fn apply_snapshot_env(snap: &AppSnapshot) {
         }
     });
     if changed {
-        apply_appearance(snap.language, snap.appearance, &snap.material, &snap.accent);
+        apply_appearance(
+            snap.language,
+            snap.language_code.as_deref(),
+            snap.appearance,
+            &snap.material,
+            &snap.accent,
+        );
         crate::ui::surface::set_ui_scale(snap.ui_scale);
     }
 }
@@ -51,7 +58,7 @@ pub(crate) enum ToolbarEvent {
 
 pub(super) fn localize_menu_entries(entries: &mut [crate::backend::MenuEntry]) {
     for entry in entries {
-        entry.title = t(&entry.title).to_owned();
+        entry.title = t(&entry.title);
         if !entry.children.is_empty() {
             localize_menu_entries(&mut entry.children);
         }

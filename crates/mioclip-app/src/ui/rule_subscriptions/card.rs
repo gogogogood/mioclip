@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     backend::{RuleItemView, RuleSubscriptionView},
-    i18n::{t_owned, tr},
+    i18n::{t_owned, tf, tr},
     ui::{
         controls::{apple_switch, button_tooltip, icon_button},
         icons::{IconName, icon},
@@ -170,7 +170,7 @@ pub(super) fn render_sub_card(
     } else if let Some(u) = &sub.url {
         u.clone()
     } else {
-        tr("本地导入规则集", "Local rule file").to_owned()
+        tr("本地导入规则集", "Local rule file")
     };
 
     let meta_row = view()
@@ -210,14 +210,12 @@ pub(super) fn render_sub_card(
                 "新版本规则需要升级 MioClip（当前仍在使用旧版可用规则）",
                 "Updated ruleset requires a newer MioClip version (cached rules remain active)",
             )
-            .to_owned()
-        } else if crate::i18n::english() {
-            format!(
-                "{} rule(s) require a newer MioClip version",
-                sub.incompatible_count
-            )
         } else {
-            format!("有 {} 条规则需升级 MioClip 后启用", sub.incompatible_count)
+            tf(
+                "有 %{count} 条规则需升级 MioClip 后启用",
+                "%{count} rule(s) require a newer MioClip version",
+                &[("count", &sub.incompatible_count)],
+            )
         };
         let warn_col = move || {
             theme()

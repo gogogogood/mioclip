@@ -89,21 +89,50 @@ pub use hook::gesture::{
     Event, GestureDetector, MouseEventKind, RawMouseEvent, Trigger, TriggerKind,
 };
 
+pub(crate) fn normalize_locale_tag(raw: &str) -> Option<String> {
+    let stripped = raw
+        .trim()
+        .split(['.', '@'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if stripped.is_empty() {
+        return None;
+    }
+    let normalized = stripped.replace('_', "-").to_ascii_lowercase();
+    if matches!(normalized.as_str(), "c" | "posix") {
+        return None;
+    }
+    Some(normalized)
+}
+
 #[cfg(windows)]
-pub fn system_is_chinese() -> bool {
-    unsafe {
-        let lang_id = windows::Win32::Globalization::GetUserDefaultUILanguage();
-        (lang_id & 0x00FF) == 0x0004
+pub fn system_language() -> String {
+    let mut buf = [0u16; 85];
+    let len = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf) };
+    if len > 1 {
+        let end = (len as usize).saturating_sub(1).min(buf.len());
+        let raw = String::from_utf16_lossy(&buf[..end]);
+        if let Some(tag) = normalize_locale_tag(&raw) {
+            return tag;
+        }
+    }
+    let lang_id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+    match lang_id & 0x00FF {
+        0x04 => "zh".to_owned(),
+        0x07 => "de".to_owned(),
+        0x09 => "en".to_owned(),
+        _ => "en".to_owned(),
     }
 }
 
 #[cfg(target_os = "macos")]
-pub fn system_is_chinese() -> bool {
-    macos::ffi::preferred_language_is_chinese()
+pub fn system_language() -> String {
+    macos::ffi::preferred_language().unwrap_or_else(|| "en".to_owned())
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
-pub fn system_is_chinese() -> bool {
+pub fn system_language() -> String {
     for key in ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"] {
         if let Ok(val) = std::env::var(key) {
             let trimmed = val.trim();
@@ -111,14 +140,23 @@ pub fn system_is_chinese() -> bool {
                 continue;
             }
             if key == "LANGUAGE" {
-                return trimmed
-                    .split(':')
-                    .any(|entry| entry.trim().to_ascii_lowercase().starts_with("zh"));
+                for entry in trimmed.split(':') {
+                    if let Some(tag) = normalize_locale_tag(entry) {
+                        return tag;
+                    }
+                }
+                continue;
             }
-            return trimmed.to_ascii_lowercase().starts_with("zh");
+            if let Some(tag) = normalize_locale_tag(trimmed) {
+                return tag;
+            }
         }
     }
-    false
+    "en".to_owned()
+}
+
+pub fn system_is_chinese() -> bool {
+    system_language().starts_with("zh")
 }
 
 #[cfg(windows)]
@@ -154,4 +192,22 @@ pub fn system_is_dark() -> bool {
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn system_is_dark() -> bool {
     true
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::normalize_locale_tag;
+
+    #[test]
+    fn normalizes_locale_tags_and_skips_posix_defaults() {
+        assert_eq!(normalize_locale_tag("zh_CN.UTF-8").as_deref(), Some("zh-cn"));
+        assert_eq!(
+            normalize_locale_tag("de_DE@calendar=gregorian").as_deref(),
+            Some("de-de")
+        );
+        assert_eq!(normalize_locale_tag(" DE-CH ").as_deref(), Some("de-ch"));
+        assert_eq!(normalize_locale_tag("C"), None);
+        assert_eq!(normalize_locale_tag("POSIX"), None);
+        assert_eq!(normalize_locale_tag("  "), None);
+    }
 }

@@ -7,10 +7,11 @@ use nsh_core::{element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, AppRuleItem, ToolsBarRuleItem},
-    i18n::{english, t_owned, tr},
+    i18n::{t_owned, tr},
     ui::{
         controls::{
-            SegmentedOption, apple_segmented, apple_select, choice, icon_button, modal_dialog,
+            SegmentedOption, apple_segmented_auto, apple_select, choice, icon_button,
+            modal_dialog,
         },
         icons::{IconName, icon},
         rule_subscriptions::{
@@ -90,9 +91,8 @@ where
                 .child(dynamic(move || {
                     let _ = crate::i18n::language();
                     untracked(move || {
-                        apple_segmented(
+                        apple_segmented_auto(
                             false,
-                            Some(420.0),
                             vec![
                                 SegmentedOption::new("subs", t_owned("规则订阅")),
                                 SegmentedOption::new("apps", t_owned("应用规则")),
@@ -219,11 +219,7 @@ where
             .iter()
             .any(|a| a.pattern.eq_ignore_ascii_case(&pattern))
         {
-            let _ = local_err.try_set(Some(if english() {
-                "Rule already exists".to_owned()
-            } else {
-                "该规则已存在".to_owned()
-            }));
+            let _ = local_err.try_set(Some(tr("该规则已存在", "Rule already exists")));
             return;
         }
         let _ = local_err.try_set(None);
@@ -279,11 +275,11 @@ where
                         .placeholder(move || {
                             #[cfg(target_os = "macos")]
                             {
-                                tr("例如 Safari", "e.g. Safari").to_owned()
+                                tr("例如 Safari", "e.g. Safari")
                             }
                             #[cfg(target_os = "linux")]
                             {
-                                tr("例如 firefox", "e.g. firefox").to_owned()
+                                tr("例如 firefox", "e.g. firefox")
                             }
                             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                             {
@@ -596,7 +592,7 @@ where
                                     .text_color(text_primary)
                                     .placeholder_color(Hsla::from(rgb(0x8E8E93)))
                                     .placeholder(move || {
-                                        tr("搜索进程名", "Filter processes").to_owned()
+                                        tr("搜索进程名", "Filter processes")
                                     })
                                     .value(move || running_filter.get())
                                     .on_change(move |v: &str| running_filter.set(v.to_owned())),
@@ -749,11 +745,7 @@ where
             return;
         }
         if get_sites_sub().iter().any(|s| s == &pat) {
-            local_err.set(Some(if english() {
-                "Rule already exists".to_owned()
-            } else {
-                "该规则已存在".to_owned()
-            }));
+            local_err.set(Some(tr("该规则已存在", "Rule already exists")));
             return;
         }
         local_err.set(None);
