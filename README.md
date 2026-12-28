@@ -97,7 +97,7 @@ Visit the [Official Website](https://mioclip.github.io/) or [GitHub Releases](ht
 - **Declarative UI Engine &amp; Custom Settings UI**: Build native, resizable, frameless-ready panels with **19 orthogonal primitives** (incl. `menu` with shortcut hints, `progress`, `tabs`, `group`, `scroll` w/ `virtualized`/`filterBy`/`keyboardNav`, `row` w/ `press`/`hoverBg`, `col.reorderable`), `UiDoc.help`, 3-state `hidden`, atomic `patchUI(ops[])`, `ViewStack` (`pushUI`/`popUI`/`closeUI`), `settings ui: true` custom settings panels, and stateful background event VMs (`onStart`/`onEvent`/`onStop` + `notifyUI`).
 - **Async QuickJS, Dialogs, Storage &amp; Icons**: `async/await` event loop for `fetch` (streaming `onChunk`), `download`/`downloadAll`, `sleep`, and native cross-platform `mioclip.dialog.{openFile, openFolder, saveFile}`. Three KV stores (`storage`, cloud-synced `storage.sync`, OS-encrypted `storage.secret`), `mioclip.fs` (`4 MiB` cap, `remove`), `mioclip.clipboard.writeImage`, `appicon:<path>` native app icon extraction, and `labeled:<icon>` Icon + Title bar display.
 - **In-App Extension Store (`Discover` Tab) &amp; Updates**: Virtualized browsing, custom third-party HTTPS/loopback store sources, 6-hour per-source disk cache with mirror fallback, and one-shot startup update checks with a selectable batch update modal.
-- **129 Official Extensions**: Supports `.mioclipextz` / `.popclipextz` packages (YAML / JSON configs), URL templates, keystroke sequences, Shell/PowerShell actions, JS Modules (`module: main.js`), and sandboxed QuickJS with `mioclip.showImage` native SVG/WebP/GIF preview bubbles and cooperative spinner-click cancel.
+- **131 Official Extensions**: Supports `.mioclipextz` / `.popclipextz` packages (YAML / JSON configs), URL templates, keystroke sequences, Shell/PowerShell actions, JS Modules (`module: main.js`), and sandboxed QuickJS with `mioclip.showImage` native SVG/WebP/GIF preview bubbles and cooperative spinner-click cancel.
 - **Standalone Process-Clipboard Shortcut &amp; First-Run Onboarding**: Trigger the selection bar directly on current clipboard content via hotkey, plus an interactive 4–5 step onboarding wizard with virtual sandbox exercises and macOS Accessibility guidance.
 - **Per-Extension App Filter, Source Viewer &amp; Diagnostic Log Viewer**: Visual allow/deny app filtering per extension, upgraded source viewer (`Copy as Snippet`), and a bounded `5 MiB` diagnostic log modal (searchable source picker incl. `ext:<id>`, level filters, and per-device verbose logging toggle).
 - **Iconify Online Icons, DPAPI/Keychain Secrets &amp; UI Scale**: `iconify:<prefix>:<name>` online icon search with local disk cache &amp; mirror fallback, OS-encrypted `local/secrets.json` &amp; `local/secret_storage/`, and 100%–150% per-device interface scaling.
@@ -106,7 +106,7 @@ Visit the [Official Website](https://mioclip.github.io/) or [GitHub Releases](ht
 
 ### 📊 Local Usage Analytics & Native System Tray
 - Lightweight hourly/daily local usage storage (`today`, `7 days`, `30 days`, `6 months` with automatic rolling retention past 6 months).
-- Native Windows System Tray (`Show Main Window`, `Open Extensions`, `Selection Popup`, `Long-Press Paste`, `Quit`) and optional **Silent Startup** with a brief Apple-style status HUD.
+- Native System Tray / macOS Menu Bar (`Show Main Window`, `Open Extensions`, `Selection Popup`, `Long-Press Paste`, `Quit`) and optional **Silent Startup** with a brief Apple-style status HUD.
 
 ---
 
