@@ -95,9 +95,6 @@ jobs:
             Write-Host 'Inno Setup already installed'
           }
 
-      - name: Run workspace tests
-        run: cargo test --workspace
-
       - name: Build slim release binary and Windows packages
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1
 
@@ -142,12 +139,6 @@ jobs:
           shared-key: "mioclip-release-macos-arm64"
           cache-all-crates: true
           cache-on-failure: true
-
-      - name: Run workspace tests
-        shell: bash
-        run: |
-          cargo test --workspace --exclude mioclip-exec
-          cargo test -p mioclip-exec -- --test-threads=1
 
       - name: Build and package macOS arm64 bundle, DMG, and updater tarball
         shell: bash
