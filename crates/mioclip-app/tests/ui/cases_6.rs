@@ -2193,12 +2193,36 @@ fn preferences_process_clipboard_shortcut_records_and_updates_snapshot() -> Resu
             st.changes
         );
         assert_eq!(st.snapshot.clipboard_hotkey, "Ctrl+Alt+V");
+        assert!(st.snapshot.clipboard_shortcut_enabled);
     }
 
-    app.press("id:clipboard-hotkey-clear")?;
-    app.wait_for_gone("id:clipboard-hotkey-clear", Duration::from_secs(1))?;
+    // Toggle OFF preserves the recorded hotkey while disabling it.
+    app.press("id:clipboard-hotkey-switch >> role:switch")?;
+    app.wait(Duration::from_millis(50))?;
+    {
+        let st = state.lock().unwrap();
+        assert_eq!(st.snapshot.clipboard_hotkey, "Ctrl+Alt+V");
+        assert!(!st.snapshot.clipboard_shortcut_enabled);
+    }
+
+    // Toggle back ON re-enables the preserved hotkey.
+    app.press("id:clipboard-hotkey-switch >> role:switch")?;
+    app.wait(Duration::from_millis(50))?;
+    {
+        let st = state.lock().unwrap();
+        assert_eq!(st.snapshot.clipboard_hotkey, "Ctrl+Alt+V");
+        assert!(st.snapshot.clipboard_shortcut_enabled);
+    }
+
+    // Clear through the recorder modal.
+    app.press("id:clipboard-hotkey-recorder-trigger")?;
+    app.wait_for("id:hotkey-recorder-pad")?;
+    app.press("清理")?;
+    app.press("确认")?;
+    app.wait_for_gone("id:hotkey-recorder-pad", Duration::from_secs(1))?;
     let st = state.lock().unwrap();
     assert!(st.snapshot.clipboard_hotkey.is_empty());
+    assert!(!st.snapshot.clipboard_shortcut_enabled);
     Ok(())
 }
 

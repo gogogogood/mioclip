@@ -951,24 +951,34 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             ]);
         });
 
-        let (shortcut_enabled, hotkey, tools_hk, cb_hk, auto_on, hold_on) = snapshot
-            .with_untracked(|s| {
-                (
-                    s.shortcut_enabled,
-                    s.hotkey.clone(),
-                    s.tools_hotkey.clone(),
-                    s.clipboard_hotkey.clone(),
-                    s.auto,
-                    s.hold,
-                )
-            });
+        let (
+            shortcut_enabled,
+            hotkey,
+            tools_shortcut_enabled,
+            tools_hk,
+            clipboard_shortcut_enabled,
+            cb_hk,
+            auto_on,
+            hold_on,
+        ) = snapshot.with_untracked(|s| {
+            (
+                s.shortcut_enabled,
+                s.hotkey.clone(),
+                s.tools_shortcut_enabled,
+                s.tools_hotkey.clone(),
+                s.clipboard_shortcut_enabled,
+                s.clipboard_hotkey.clone(),
+                s.auto,
+                s.hold,
+            )
+        });
         if shortcut_enabled && !hotkey.trim().is_empty() {
             shortcut_ctrl.bind(hotkey.clone(), true, false);
         }
-        if !tools_hk.trim().is_empty() {
+        if tools_shortcut_enabled && !tools_hk.trim().is_empty() {
             tools_shortcut_ctrl.bind(tools_hk.clone(), true, false);
         }
-        if !cb_hk.trim().is_empty() {
+        if clipboard_shortcut_enabled && !cb_hk.trim().is_empty() {
             clipboard_shortcut_ctrl.bind(cb_hk.clone(), true, false);
         }
         let show_silent_hud_boot = Rc::clone(&show_silent_hud);

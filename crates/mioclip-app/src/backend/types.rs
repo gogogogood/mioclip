@@ -384,6 +384,8 @@ pub struct AppSnapshot {
     pub shortcut_enabled: bool,
     #[serde(default)]
     pub tools_hotkey: String,
+    #[serde(default)]
+    pub tools_shortcut_enabled: bool,
     #[serde(default = "default_tools_extra_trigger")]
     pub tools_extra_trigger: u8,
     #[serde(default = "default_tools_middle_hold_sensitivity")]
@@ -392,6 +394,8 @@ pub struct AppSnapshot {
     pub onboarding_version: u32,
     #[serde(default)]
     pub clipboard_hotkey: String,
+    #[serde(default)]
+    pub clipboard_shortcut_enabled: bool,
     #[serde(default = "default_accent")]
     pub accent: String,
     #[serde(default = "default_material")]
@@ -504,10 +508,12 @@ impl Default for AppSnapshot {
             update_priority: default_update_priority(),
             shortcut_enabled: false,
             tools_hotkey: String::new(),
+            tools_shortcut_enabled: false,
             tools_extra_trigger: default_tools_extra_trigger(),
             tools_middle_hold_sensitivity: default_tools_middle_hold_sensitivity(),
             onboarding_version: 0,
             clipboard_hotkey: String::new(),
+            clipboard_shortcut_enabled: false,
             accent: default_accent(),
             material: default_material(),
             silent_start: false,

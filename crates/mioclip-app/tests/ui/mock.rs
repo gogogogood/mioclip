@@ -116,12 +116,14 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         offset_x: 0,
         hotkey: "Ctrl+Alt+Q".to_owned(),
         tools_hotkey: String::new(),
+        tools_shortcut_enabled: false,
         update_priority: "mirror".to_owned(),
         shortcut_enabled: true,
         tools_extra_trigger: 1,
         tools_middle_hold_sensitivity: 1,
         onboarding_version: mioclip_runtime::settings::CURRENT_ONBOARDING_VERSION,
         clipboard_hotkey: String::new(),
+        clipboard_shortcut_enabled: false,
         accent: "blue".to_owned(),
         material: "window".to_owned(),
         silent_start: false,
@@ -445,19 +447,13 @@ impl AppBackend for MockBackend {
             "fallback" => st.snapshot.fallback = enabled,
             "toolsShortcut" => {
                 let trimmed = value.trim();
-                st.snapshot.tools_hotkey = if enabled && !trimmed.is_empty() {
-                    trimmed.to_owned()
-                } else {
-                    String::new()
-                };
+                st.snapshot.tools_hotkey = trimmed.to_owned();
+                st.snapshot.tools_shortcut_enabled = enabled && !trimmed.is_empty();
             }
             "clipboardShortcut" => {
                 let trimmed = value.trim();
-                st.snapshot.clipboard_hotkey = if enabled && !trimmed.is_empty() {
-                    trimmed.to_owned()
-                } else {
-                    String::new()
-                };
+                st.snapshot.clipboard_hotkey = trimmed.to_owned();
+                st.snapshot.clipboard_shortcut_enabled = enabled && !trimmed.is_empty();
             }
             "silentStart" => st.snapshot.silent_start = enabled,
             "checkExtUpdatesOnStartup" => st.snapshot.check_ext_updates_on_startup = enabled,

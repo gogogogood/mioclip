@@ -898,3 +898,56 @@ fn tools_extra_trigger_and_tools_rules_update_model_and_suppress_triggers() {
     let _ = std::fs::remove_file(&cfg_path);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn tools_and_clipboard_shortcut_enabled_flags_default_and_preserve_hotkey() {
+    let mut m = crate::backend::MODEL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let prev_prefs = m.prefs.clone();
+
+    // Missing enabled flags default to false (matching shortcut_enabled).
+    let mut prefs = mioclip_runtime::settings::Settings::default();
+    prefs.tools_hotkey = "Alt+Space".into();
+    prefs.clipboard_hotkey = "Ctrl+Alt+V".into();
+    prefs.extra.remove("tools shortcut enabled");
+    prefs.extra.remove("clipboard shortcut enabled");
+    m.prefs = prefs;
+
+    let snap = m.snapshot();
+    assert!(!snap.tools_shortcut_enabled);
+    assert!(!snap.clipboard_shortcut_enabled);
+
+    // Explicit true enables when hotkey is non-empty.
+    m.prefs
+        .extra
+        .insert("tools shortcut enabled".into(), serde_json::json!(true));
+    m.prefs
+        .extra
+        .insert("clipboard shortcut enabled".into(), serde_json::json!(true));
+    let snap_on = m.snapshot();
+    assert!(snap_on.tools_shortcut_enabled);
+    assert!(snap_on.clipboard_shortcut_enabled);
+
+    // Explicit false disables while preserving the hotkey string.
+    m.prefs
+        .extra
+        .insert("tools shortcut enabled".into(), serde_json::json!(false));
+    m.prefs
+        .extra
+        .insert("clipboard shortcut enabled".into(), serde_json::json!(false));
+    let snap_off = m.snapshot();
+    assert_eq!(snap_off.tools_hotkey, "Alt+Space");
+    assert!(!snap_off.tools_shortcut_enabled);
+    assert_eq!(snap_off.clipboard_hotkey, "Ctrl+Alt+V");
+    assert!(!snap_off.clipboard_shortcut_enabled);
+
+    // Empty hotkey always reports disabled even if flag is true.
+    m.prefs.tools_hotkey.clear();
+    m.prefs
+        .extra
+        .insert("tools shortcut enabled".into(), serde_json::json!(true));
+    assert!(!m.snapshot().tools_shortcut_enabled);
+
+    m.prefs = prev_prefs;
+}

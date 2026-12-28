@@ -640,10 +640,24 @@ impl Model {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             tools_hotkey: self.prefs.tools_hotkey.clone(),
+            tools_shortcut_enabled: self
+                .prefs
+                .extra
+                .get("tools shortcut enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                && !self.prefs.tools_hotkey.trim().is_empty(),
             tools_extra_trigger: self.prefs.tools_extra_trigger.as_u8(),
             tools_middle_hold_sensitivity: self.prefs.tools_middle_hold_sensitivity.as_u8(),
             onboarding_version: self.prefs.onboarding_version,
             clipboard_hotkey: self.prefs.clipboard_hotkey.clone(),
+            clipboard_shortcut_enabled: self
+                .prefs
+                .extra
+                .get("clipboard shortcut enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                && !self.prefs.clipboard_hotkey.trim().is_empty(),
             accent: self
                 .prefs
                 .extra
@@ -997,11 +1011,11 @@ impl Model {
             }
             "toolsShortcut" => {
                 let trimmed = value.trim();
-                next.tools_hotkey = if enabled && !trimmed.is_empty() {
-                    trimmed.to_owned()
-                } else {
-                    String::new()
-                };
+                next.tools_hotkey = trimmed.to_owned();
+                next.extra.insert(
+                    "tools shortcut enabled".into(),
+                    json!(enabled && !next.tools_hotkey.is_empty()),
+                );
             }
             "toolsExtraTrigger" => {
                 let mode = value
@@ -1073,11 +1087,11 @@ impl Model {
             }
             "clipboardShortcut" => {
                 let trimmed = value.trim();
-                next.clipboard_hotkey = if enabled && !trimmed.is_empty() {
-                    trimmed.to_owned()
-                } else {
-                    String::new()
-                };
+                next.clipboard_hotkey = trimmed.to_owned();
+                next.extra.insert(
+                    "clipboard shortcut enabled".into(),
+                    json!(enabled && !next.clipboard_hotkey.is_empty()),
+                );
             }
             "hold" => {
                 if enabled && !self.started {
