@@ -13,7 +13,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, TutorialProgress, TutorialStage},
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::style_toolbar_button,
         icons::{IconName, icon},
@@ -572,10 +572,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
     let has_mouse = signal(true);
     let paste_input_val = signal(String::new());
     let last_rev = stored(0_u64);
-    let select_sample = stored(tr(
-        "Hello MioClip! 拖动选中这段文字试试",
-        "Hello MioClip! Select this text to try",
-    ));
+    let select_sample = stored(t("Hello MioClip! Select this text to try"));
 
     // Detect external middle-button mouse off the UI thread once when onboarding initializes.
     {
@@ -682,12 +679,8 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                     SharedString::from("MioClip")
                 } else {
                     SharedString::from(tf(
-                        "步骤 %{current} / %{total}",
                         "Step %{current} of %{total}",
-                        &[
-                            ("current", &idx),
-                            ("total", &total_steps.saturating_sub(1)),
-                        ],
+                        &[("current", &idx), ("total", &total_steps.saturating_sub(1))],
                     ))
                 }
             })
@@ -726,7 +719,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                         .items_center()
                         .gap(px(6.0))
                         .child(
-                            text(|| t_owned("欢迎使用 MioClip"))
+                            text(|| t_owned("Welcome to MioClip"))
                                 .text_size(px(24.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .letter_spacing(px(-0.35))
@@ -734,7 +727,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                         )
                         .child(
                             text(|| {
-                                t_owned("轻量常驻的划词与快捷工具条。花 30 秒跟着动手体验 3 个核心操作。")
+                                t_owned("A lightweight selection & quick tools bar. Try 3 core gestures in 30 seconds.")
                             })
                             .text_size(px(13.0))
                             .text_color(text_muted),
@@ -748,18 +741,18 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                         .pt(px(6.0))
                         .child(feature_pill(
                             IconName::Type,
-                            t_owned("划词动作条"),
-                            t_owned("选中文字即弹出"),
+                            t_owned("Selection bar"),
+                            t_owned("Pop up on selection"),
                         ))
                         .child(feature_pill(
                             IconName::Paste,
-                            t_owned("快捷粘贴"),
-                            t_owned("输入框内长按或双击"),
+                            t_owned("Quick Paste"),
+                            t_owned("Hold or double-click"),
                         ))
                         .child(feature_pill(
                             IconName::Wrench,
-                            t_owned("快捷工具条"),
-                            t_owned("随时呼出常用工具"),
+                            t_owned("Tools bar"),
+                            t_owned("Quick tools anywhere"),
                         )),
                 )
                 .into_element(),
@@ -788,7 +781,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                 .flex_1()
                                 .gap(px(3.0))
                                 .child(
-                                    text(|| t_owned("授予辅助功能权限"))
+                                    text(|| t_owned("Grant Accessibility Permission"))
                                         .text_size(px(18.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .letter_spacing(px(-0.25))
@@ -796,7 +789,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                 )
                                 .child(
                                     text(|| {
-                                        t_owned("macOS 需要此权限才能识别划词手势与长按操作，授权后会自动进入可用状态。")
+                                        t_owned("macOS requires this permission to detect selection and hold gestures.")
                                     })
                                     .text_size(px(12.5))
                                     .text_color(text_muted),
@@ -811,8 +804,8 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                             let missing = needs_ax.get();
                             status_badge(
                                 !missing,
-                                t_owned("尚未检测到辅助功能权限，请点击下方按钮前往系统设置开启"),
-                                t_owned("已获得辅助功能权限，可以继续下一步体验"),
+                                t_owned("Permission not granted yet. Click below to enable it in System Settings."),
+                                t_owned("Accessibility permission granted. You're ready to continue."),
                             )
                             .into_element()
                         }))
@@ -823,7 +816,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                     .h(px(34.0))
                                     .on_press(move || on_ax_b())
                                     .child(
-                                        text(|| t_owned("前往系统设置授权"))
+                                        text(|| t_owned("Open System Settings"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().primary_foreground),
@@ -844,14 +837,14 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                     view()
                         .gap(px(3.0))
                         .child(
-                            text(|| t_owned("第一步：划词弹出动作条"))
+                            text(|| t_owned("Step 1: Select text to pop up"))
                                 .text_size(px(18.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .letter_spacing(px(-0.25))
                                 .text_color(text_primary),
                         )
                         .child(
-                            text(|| t_owned("拖动选中下方示例框中的任意文字，真实体验动作条弹出。"))
+                            text(|| t_owned("Drag to select any text below to summon the live action bar."))
                                 .text_size(px(12.5))
                                 .text_color(text_muted),
                         ),
@@ -872,7 +865,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                 .text_size(px(14.0))
                                 .text_color(text_primary)
                                 .focus(|s| s.border_color(move || theme().primary))
-                                .label(move || t_owned("划词练习文本框"))
+                                .label(move || t_owned("Selection practice text box"))
                                 .value(move || select_sample.with(|s| s.clone())),
                         )
                         .child(
@@ -886,11 +879,11 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                             let done = p.select_shown || p.select_copied;
                             status_badge(
                                 done,
-                                t_owned("等待触发：请用鼠标拖动选中上方文字"),
+                                t_owned("Waiting: drag to select the text above"),
                                 if p.select_copied {
-                                    t_owned("已弹出并复制成功！继续体验下一步吧")
+                                    t_owned("Action bar shown & copied! Ready for the next step.")
                                 } else {
-                                    t_owned("已弹出动作条！可点「复制」或「转大写」试试，也可以直接继续")
+                                    t_owned("Action bar popped up! Try Copy or Uppercase, or continue.")
                                 },
                             )
                             .into_element()
@@ -906,7 +899,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                     view()
                         .gap(px(3.0))
                         .child(
-                            text(|| t_owned("第二步：长按或双击弹出粘贴"))
+                            text(|| t_owned("Step 2: Hold or double-click to paste"))
                                 .text_size(px(18.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .letter_spacing(px(-0.25))
@@ -914,7 +907,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                         )
                         .child(
                             text(|| {
-                                t_owned("在下方可编辑输入框内按住鼠标左键约 0.5 秒不动，或直接双击输入框，即可弹出「粘贴」。")
+                                t_owned("Press and hold for ~0.5s, or double-click inside the input below to pop up Paste.")
                             })
                             .text_size(px(12.5))
                             .text_color(text_muted),
@@ -936,10 +929,10 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                 .text_color(text_primary)
                                 .placeholder_color(move || resolve_hsla(text_muted()))
                                 .placeholder(move || {
-                                    t_owned("在这里长按左键或双击，弹出粘贴按钮").to_string()
+                                    t_owned("Hold or double-click here to pop up Paste").to_string()
                                 })
                                 .focus(|s| s.border_color(move || theme().primary))
-                                .label(move || t_owned("粘贴练习输入框"))
+                                .label(move || t_owned("Paste practice input"))
                                 .value(move || paste_input_val.get())
                                 .on_change(move |v: &str| paste_input_val.set(v.to_owned())),
                         )
@@ -954,11 +947,11 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                             let done = p.paste_shown || p.paste_applied;
                             status_badge(
                                 done,
-                                t_owned("等待触发：在上方输入框内长按左键不动，或直接双击"),
+                                t_owned("Waiting: press & hold or double-click inside the box above"),
                                 if p.paste_applied {
-                                    t_owned("已成功弹出并粘贴！继续最后一步")
+                                    t_owned("Pasted successfully! On to the final step.")
                                 } else {
-                                    t_owned("已弹出粘贴动作条！点击「粘贴」试试，也可以直接继续")
+                                    t_owned("Paste bar popped up! Try clicking Paste, or continue.")
                                 },
                             )
                             .into_element()
@@ -974,7 +967,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                     view()
                         .gap(px(3.0))
                         .child(
-                            text(|| t_owned("第三步：快捷工具条"))
+                            text(|| t_owned("Step 3: Quick Tools Bar"))
                                 .text_size(px(18.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .letter_spacing(px(-0.25))
@@ -983,9 +976,9 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                         .child(dynamic(move || {
                             let mouse = has_mouse.get();
                             text(if mouse {
-                                t_owned("长按鼠标中键约 0.3 秒即可在光标处呼出示例工具条（游戏与全屏自动静默）。")
+                                t_owned("Hold the middle mouse button for ~0.3s to summon the demo tools bar (paused in games & fullscreen).")
                             } else {
-                                t_owned("未检测到带中键的外接鼠标，点击下方按钮即可直接预览示例工具条。")
+                                t_owned("No external 3-button mouse detected. Click below to preview the demo tools bar.")
                             })
                             .text_size(px(12.5))
                             .text_color(text_muted)
@@ -1022,9 +1015,9 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                 ))
                                 .child(
                                     text(if mouse {
-                                        t_owned("使用触控板或没有鼠标中键？")
+                                        t_owned("Using a trackpad or no middle button?")
                                     } else {
-                                        t_owned("日常可在「偏好设置 → 快捷键与触发」绑定快捷键")
+                                        t_owned("Bind a shortcut anytime in Settings -> Shortcuts & triggers")
                                     })
                                     .flex_1()
                                     .text_size(px(12.0))
@@ -1067,9 +1060,9 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                         })
                                         .child(
                                             text(if mouse {
-                                                t_owned("直接预览")
+                                                t_owned("Preview now")
                                             } else {
-                                                t_owned("预览示例工具条")
+                                                t_owned("Preview demo tools bar")
                                             })
                                             .text_size(px(12.0))
                                             .font_weight(FontWeight::MEDIUM)
@@ -1095,11 +1088,11 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                             let done = p.tools_shown || p.tools_used;
                             status_badge(
                                 done,
-                                t_owned("等待触发：长按鼠标中键或点击上方预览按钮"),
+                                t_owned("Waiting: hold middle-click or click the preview button above"),
                                 if p.tools_used {
-                                    t_owned("体验完成！点击右下角即可进入 MioClip")
+                                    t_owned("All set! Click Finish to open MioClip.")
                                 } else {
-                                    t_owned("工具条已弹出！点一下示例命令试试，或直接完成引导")
+                                    t_owned("Tools bar opened! Try a demo command, or finish anytime.")
                                 },
                             )
                             .into_element()
@@ -1131,7 +1124,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                 .test_id("onboarding-skip")
                 .on_press(move || on_skip())
                 .child(
-                    text(|| t_owned("跳过引导"))
+                    text(|| t_owned("Skip"))
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(text_muted),
@@ -1173,7 +1166,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                                 }
                             })
                             .child(
-                                text(|| t_owned("上一步"))
+                                text(|| t_owned("Back"))
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(text_primary),
@@ -1199,11 +1192,11 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                         .child(
                             text(move || {
                                 if step_idx.get() == 0 {
-                                    t_owned("开始体验")
+                                    t_owned("Get Started")
                                 } else if is_last() {
-                                    t_owned("完成")
+                                    t_owned("Finish")
                                 } else {
-                                    t_owned("下一步")
+                                    t_owned("Inspect")
                                 }
                             })
                             .text_size(px(12.5))

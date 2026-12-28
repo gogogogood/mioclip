@@ -907,9 +907,11 @@ fn tools_and_clipboard_shortcut_enabled_flags_default_and_preserve_hotkey() {
     let prev_prefs = m.prefs.clone();
 
     // Missing enabled flags default to false (matching shortcut_enabled).
-    let mut prefs = mioclip_runtime::settings::Settings::default();
-    prefs.tools_hotkey = "Alt+Space".into();
-    prefs.clipboard_hotkey = "Ctrl+Alt+V".into();
+    let mut prefs = mioclip_runtime::settings::Settings {
+        tools_hotkey: "Alt+Space".into(),
+        clipboard_hotkey: "Ctrl+Alt+V".into(),
+        ..Default::default()
+    };
     prefs.extra.remove("tools shortcut enabled");
     prefs.extra.remove("clipboard shortcut enabled");
     m.prefs = prefs;
@@ -933,9 +935,10 @@ fn tools_and_clipboard_shortcut_enabled_flags_default_and_preserve_hotkey() {
     m.prefs
         .extra
         .insert("tools shortcut enabled".into(), serde_json::json!(false));
-    m.prefs
-        .extra
-        .insert("clipboard shortcut enabled".into(), serde_json::json!(false));
+    m.prefs.extra.insert(
+        "clipboard shortcut enabled".into(),
+        serde_json::json!(false),
+    );
     let snap_off = m.snapshot();
     assert_eq!(snap_off.tools_hotkey, "Alt+Space");
     assert!(!snap_off.tools_shortcut_enabled);

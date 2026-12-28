@@ -10,7 +10,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, AppSnapshot},
-    i18n::{t_owned, tr},
+    i18n::{t, t_owned},
     ui::{
         about::about_page,
         backup::backup_sync_section,
@@ -178,7 +178,7 @@ where
         .gap(px(12.0))
         // 1. Appearance & Language card
         .child(apple_card_spaced(
-            move || t_owned("外观与语言"),
+            move || t_owned("Appearance and language"),
             None::<SharedString>,
             Some(IconName::Sliders),
             None,
@@ -203,7 +203,7 @@ where
                             .gap_2()
                             .py_2()
                             .child(
-                                text(|| t_owned("显示语言"))
+                                text(|| t_owned("Language"))
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || theme().foreground),
@@ -217,10 +217,7 @@ where
                                         icon_button(
                                             IconName::Download,
                                             move || {
-                                                SharedString::from(tr(
-                                                    "导出语言模板",
-                                                    "Export language template",
-                                                ))
+                                                SharedString::from(t("Export language template"))
                                             },
                                             false,
                                             false,
@@ -235,10 +232,7 @@ where
                                         icon_button(
                                             IconName::Folder,
                                             move || {
-                                                SharedString::from(tr(
-                                                    "打开语言目录",
-                                                    "Open languages folder",
-                                                ))
+                                                SharedString::from(t("Open languages folder"))
                                             },
                                             false,
                                             false,
@@ -265,7 +259,7 @@ where
                                                     );
                                                 SharedString::from(code.to_owned())
                                             },
-                                            move || t_owned("显示语言"),
+                                            move || t_owned("Language"),
                                             false,
                                             Some(168.0),
                                             move |next| ch_l("language", next, true),
@@ -281,11 +275,11 @@ where
                     let ch_a = ch_app.clone();
                     untracked(move || {
                         segmented_pref_row(
-                            t_owned("主题模式"),
+                            t_owned("Appearance"),
                             vec![
-                                SegmentedOption::new("0", t_owned("跟随系统")),
-                                SegmentedOption::new("1", t_owned("深色")),
-                                SegmentedOption::new("2", t_owned("浅色")),
+                                SegmentedOption::new("0", t_owned("Follow System")),
+                                SegmentedOption::new("1", t_owned("Dark")),
+                                SegmentedOption::new("2", t_owned("Light")),
                             ],
                             move || SharedString::from(gs_a().appearance.to_string()),
                             move |next| ch_a("appearance", next, true),
@@ -304,25 +298,25 @@ where
                                 let options = vec![
                                     SegmentedOption::new(
                                         "window",
-                                        SharedString::from(tr("毛玻璃", "Glass")),
+                                        SharedString::from(t("Glass")),
                                     ),
                                     SegmentedOption::new(
                                         "hud",
-                                        SharedString::from(tr("强磨砂", "HUD Glass")),
+                                        SharedString::from(t("HUD Glass")),
                                     ),
                                     SegmentedOption::new(
                                         "none",
-                                        SharedString::from(tr("纯色", "Solid")),
+                                        SharedString::from(t("Solid")),
                                     ),
                                 ];
                                 #[cfg(not(target_os = "macos"))]
                                 let options = vec![
-                                    SegmentedOption::new("window", t_owned("云母")),
-                                    SegmentedOption::new("hud", t_owned("毛玻璃")),
-                                    SegmentedOption::new("none", t_owned("纯色")),
+                                    SegmentedOption::new("window", t_owned("Mica")),
+                                    SegmentedOption::new("hud", t_owned("Acrylic")),
+                                    SegmentedOption::new("none", t_owned("Solid")),
                                 ];
                                 segmented_pref_row(
-                                    t_owned("窗口材质"),
+                                    t_owned("Window material"),
                                     options,
                                     move || SharedString::from(gs_m().material.clone()),
                                     move |next| ch_m("material", next, true),
@@ -338,7 +332,7 @@ where
                         .justify_between()
                         .py_3()
                         .child(
-                            text(|| t_owned("界面缩放"))
+                            text(|| t_owned("Interface scale"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
@@ -357,7 +351,7 @@ where
                                         SelectItem::new("5", "150%"),
                                     ],
                                     move || SharedString::from(gs_sc().ui_scale.to_string()),
-                                    move || t_owned("界面缩放"),
+                                    move || t_owned("Interface scale"),
                                     false,
                                     Some(140.0),
                                     move |next| ch_sc("uiScale", next, true),
@@ -437,7 +431,7 @@ where
                             rgb(0xFFFFFF).opacity(0.06),
                         ))
                         .child(
-                            text(|| t_owned("高亮颜色"))
+                            text(|| t_owned("Accent color"))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(text_primary),
@@ -523,7 +517,7 @@ where
             let open_recorder_sw = open_recorder.clone();
 
             apple_card_spaced(
-                move || t_owned("快捷键与触发"),
+                move || t_owned("Shortcuts & triggers"),
                 None::<SharedString>,
                 Some(IconName::Zap),
                 None,
@@ -544,13 +538,13 @@ where
                                     .min_w(px(0.0))
                                     .gap(px(2.0))
                                     .child(
-                                        text(|| t_owned("全局快捷键"))
+                                        text(|| t_owned("Global shortcut"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().foreground),
                                     )
                                     .child(
-                                        text(|| t_owned("对当前选中文本弹出动作条"))
+                                        text(|| t_owned("Trigger action bar on selected text"))
                                             .text_size(px(11.5))
                                             .text_color(text_muted),
                                     ),
@@ -583,10 +577,7 @@ where
                                             .items_center()
                                             .justify_center()
                                             .accessibility_label(move || {
-                                                Some(SharedString::from(tr(
-                                                    "设置全局快捷键",
-                                                    "Set Global Shortcut",
-                                                )))
+                                                Some(SharedString::from(t("Set Global Shortcut")))
                                             })
                                             .on_press(open_recorder)
                                             .child(dynamic(move || {
@@ -595,10 +586,7 @@ where
                                                 untracked(|| {
                                                     if hk.trim().is_empty() {
                                                         text(|| {
-                                                            SharedString::from(tr(
-                                                                "点击设置快捷键",
-                                                                "Click to record",
-                                                            ))
+                                                            SharedString::from(t("Click to record"))
                                                         })
                                                         .text_size(px(12.0))
                                                         .text_color(text_muted)
@@ -610,7 +598,7 @@ where
                                             })),
                                     )
                                     .child(setting_row_switch(
-                                        move || t_owned("全局快捷键"),
+                                        move || t_owned("Global shortcut"),
                                         move || hk_sw_chk.is_registered(),
                                         move |next| {
                                             let cur = gs_hk_sw();
@@ -641,13 +629,13 @@ where
                                     .min_w(px(0.0))
                                     .gap(px(2.0))
                                     .child(
-                                        text(|| t_owned("处理剪贴板快捷键"))
+                                        text(|| t_owned("Process clipboard shortcut"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().foreground),
                                     )
                                     .child(
-                                        text(|| t_owned("直接对当前剪贴板文本弹出动作条"))
+                                        text(|| t_owned("Show actions for current clipboard text"))
                                             .text_size(px(11.5))
                                             .text_color(text_muted),
                                     ),
@@ -680,10 +668,7 @@ where
                                             .items_center()
                                             .justify_center()
                                             .accessibility_label(move || {
-                                                Some(SharedString::from(tr(
-                                                    "设置处理剪贴板快捷键",
-                                                    "Set Process Clipboard Shortcut",
-                                                )))
+                                                Some(SharedString::from(t("Set Process Clipboard Shortcut")))
                                             })
                                             .on_press(open_cb_recorder)
                                             .child(dynamic(move || {
@@ -692,10 +677,7 @@ where
                                                 untracked(|| {
                                                     if hk.trim().is_empty() {
                                                         text(|| {
-                                                            SharedString::from(tr(
-                                                                "点击设置快捷键",
-                                                                "Click to record",
-                                                            ))
+                                                            SharedString::from(t("Click to record"))
                                                         })
                                                         .text_size(px(12.0))
                                                         .text_color(text_muted)
@@ -709,7 +691,7 @@ where
                                     .child(
                                         view().test_id("clipboard-hotkey-switch").child(
                                             setting_row_switch(
-                                                move || t_owned("处理剪贴板快捷键"),
+                                                move || t_owned("Process clipboard shortcut"),
                                                 move || cb_sw_chk.is_registered(),
                                                 move |next| {
                                                     let cur = cb_gs_sw();
@@ -750,13 +732,13 @@ where
                                     .min_w(px(0.0))
                                     .gap(px(2.0))
                                     .child(
-                                        text(|| t_owned("工具条快捷键"))
+                                        text(|| t_owned("Tools Bar Shortcut"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().foreground),
                                     )
                                     .child(
-                                        text(|| t_owned("在鼠标处呼出扩展命令快捷工具条"))
+                                        text(|| t_owned("Summon extension commands bar at cursor"))
                                             .text_size(px(11.5))
                                             .text_color(text_muted),
                                     ),
@@ -789,10 +771,7 @@ where
                                             .items_center()
                                             .justify_center()
                                             .accessibility_label(move || {
-                                                Some(SharedString::from(tr(
-                                                    "设置工具条快捷键",
-                                                    "Set Tools Bar Shortcut",
-                                                )))
+                                                Some(SharedString::from(t("Set Tools Bar Shortcut")))
                                             })
                                             .on_press(open_tools_recorder)
                                             .child(dynamic(move || {
@@ -801,10 +780,7 @@ where
                                                 untracked(|| {
                                                     if hk.trim().is_empty() {
                                                         text(|| {
-                                                            SharedString::from(tr(
-                                                                "点击设置快捷键",
-                                                                "Click to record",
-                                                            ))
+                                                            SharedString::from(t("Click to record"))
                                                         })
                                                         .text_size(px(12.0))
                                                         .text_color(text_muted)
@@ -818,7 +794,7 @@ where
                                     .child(
                                         view().test_id("tools-hotkey-switch").child(
                                             setting_row_switch(
-                                                move || t_owned("工具条快捷键"),
+                                                move || t_owned("Tools Bar Shortcut"),
                                                 move || t_sw_chk.is_registered(),
                                                 move |next| {
                                                     let cur = t_gs_sw();
@@ -860,16 +836,14 @@ where
                                     .min_w(px(0.0))
                                     .gap(px(2.0))
                                     .child(
-                                        text(|| t_owned("工具条额外触发方式"))
+                                        text(|| t_owned("Tools bar extra trigger"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().foreground),
                                     )
                                     .child(
                                         text(|| {
-                                            t_owned(
-                                                "无需快捷键，用鼠标直接呼出工具条（游戏与全屏自动静默）",
-                                            )
+                                            t_owned("Trigger tools bar with mouse (auto-paused in games & fullscreen)")
                                         })
                                         .text_size(px(11.5))
                                         .text_color(text_muted),
@@ -881,8 +855,8 @@ where
                                 let ch_val = t_extra_ch.clone();
                                 untracked(move || {
                                     let items = vec![
-                                        SelectItem::new("0", t_owned("关闭")),
-                                        SelectItem::new("1", t_owned("长按鼠标中键")),
+                                        SelectItem::new("0", t_owned("Close")),
+                                        SelectItem::new("1", t_owned("Hold middle mouse button")),
                                     ];
                                     view().test_id("tools-extra-trigger-select").child(
                                         apple_select(
@@ -892,7 +866,7 @@ where
                                                     gs_val().tools_extra_trigger.to_string(),
                                                 )
                                             },
-                                            t_owned("工具条额外触发方式"),
+                                            t_owned("Tools bar extra trigger"),
                                             false,
                                             Some(168.0),
                                             move |next| {
@@ -921,13 +895,13 @@ where
                                         .min_w(px(0.0))
                                         .gap(px(2.0))
                                         .child(
-                                            text(|| t_owned("中键长按灵敏度"))
+                                            text(|| t_owned("Middle-hold sensitivity"))
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(move || theme().foreground),
                                         )
                                         .child(
-                                            text(|| t_owned("调整长按中键时允许的轻微移动范围"))
+                                            text(|| t_owned("Allowed slight pointer movement while holding the middle button"))
                                                 .text_size(px(11.5))
                                                 .text_color(text_muted),
                                         ),
@@ -938,9 +912,9 @@ where
                                     let ch_val = ch_row.clone();
                                     untracked(move || {
                                         let items = vec![
-                                            SelectItem::new("0", t_owned("严格")),
-                                            SelectItem::new("1", t_owned("标准")),
-                                            SelectItem::new("2", t_owned("宽松")),
+                                            SelectItem::new("0", t_owned("Strict")),
+                                            SelectItem::new("1", t_owned("Standard")),
+                                            SelectItem::new("2", t_owned("Relaxed")),
                                         ];
                                         view()
                                             .test_id("tools-middle-hold-sensitivity-select")
@@ -953,7 +927,7 @@ where
                                                             .to_string(),
                                                     )
                                                 },
-                                                t_owned("中键长按灵敏度"),
+                                                t_owned("Middle-hold sensitivity"),
                                                 false,
                                                 Some(168.0),
                                                 move |next| {
@@ -1016,7 +990,7 @@ where
         .child({
             let login_owner = owner;
             apple_card_spaced(
-                move || t_owned("启动与系统"),
+                move || t_owned("Startup & system"),
                 None::<SharedString>,
                 Some(IconName::Settings),
                 None,
@@ -1028,7 +1002,7 @@ where
                         move || login_available.get(),
                         move || {
                             setting_row(
-                                move || t_owned("登录时启动"),
+                                move || t_owned("Launch at login"),
                                 "",
                                 move || login_enabled.get(),
                                 move |next| {
@@ -1046,10 +1020,7 @@ where
                                                     let _ = login_enabled.try_set(next);
                                                 }
                                                 Err(_) => {
-                                                    let _ = login_err.try_set(Some(tr(
-                                                        "使用系统设置失败",
-                                                        "Unable to change the system preference",
-                                                    )));
+                                                    let _ = login_err.try_set(Some(t("Unable to change the system preference")));
                                                 }
                                             }
                                         });
@@ -1059,13 +1030,13 @@ where
                         },
                     ))
                     .child(setting_row(
-                        move || t_owned("静默启动"),
+                        move || t_owned("Silent startup"),
                         "",
                         move || gs_sil().silent_start,
                         move |next| ch_sil("silentStart", "", next),
                     ))
                     .child(setting_row(
-                        move || t_owned("启动时检查扩展更新"),
+                        move || t_owned("Check extension updates on startup"),
                         "",
                         move || gs_ext_upd().check_ext_updates_on_startup,
                         move |next| ch_ext_upd("checkExtUpdatesOnStartup", "", next),
@@ -1085,14 +1056,14 @@ where
                                     .min_w(px(0.0))
                                     .gap(px(2.0))
                                     .child(
-                                        text(|| t_owned("新手引导"))
+                                        text(|| t_owned("Onboarding Guide"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().foreground),
                                     )
                                     .child(
                                         text(|| {
-                                            t_owned("随时重新体验划词、长按/双击粘贴与快捷工具条")
+                                            t_owned("Replay selection, hold/double-click paste, and tools bar guide")
                                         })
                                         .text_size(px(11.5))
                                         .text_color(move || theme().muted_foreground),
@@ -1101,7 +1072,7 @@ where
                             .child(
                                 choice(
                                     Some(IconName::Sparkles),
-                                    move || t_owned("打开新手引导"),
+                                    move || t_owned("Open Guide"),
                                     false,
                                     false,
                                     move || on_replay_prefs(),
@@ -1136,13 +1107,13 @@ where
                             .min_w(px(0.0))
                             .gap(px(2.0))
                             .child(
-                                text(|| t_owned("诊断日志"))
+                                text(|| t_owned("Diagnostic Log"))
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || theme().foreground),
                             )
                             .child(
-                                text(|| t_owned("默认仅记录警告与错误（单文件上限 5 MiB，每次启动自动重置），可在日志窗口开启详细日志。"))
+                                text(|| t_owned("Logs warnings and errors by default (5 MiB cap, reset on launch). Toggle verbose logging in the viewer."))
                                     .text_size(px(11.5))
                                     .text_color(move || theme().muted_foreground),
                             ),
@@ -1156,7 +1127,7 @@ where
                             .child(
                                 choice(
                                     Some(IconName::FileText),
-                                    || t_owned("查看日志"),
+                                    || t_owned("View log"),
                                     false,
                                     false,
                                     move || diag_log.open_all(),
@@ -1166,7 +1137,7 @@ where
                             .child(
                                 choice(
                                     Some(IconName::ExternalLink),
-                                    || t_owned("打开文件"),
+                                    || t_owned("Open file"),
                                     false,
                                     false,
                                     move || {
@@ -1185,14 +1156,14 @@ where
         .child(
             style_card_surface(view())
                 .child(setting_row(
-                    move || t_owned("选中文字后显示工具条"),
+                    move || t_owned("Show toolbar on selection"),
                     "",
                     move || gs_auto().auto,
                     move |next| ch_auto("auto", "", next),
                 ))
                 .child(view().mx_4().h(px(1.0)).bg(move || theme().border))
                 .child(setting_row(
-                    move || t_owned("长按输入区"),
+                    move || t_owned("Press and hold in text fields"),
                     "",
                     move || gs_hold().hold,
                     move |next| ch_hold("hold", "", next),
@@ -1200,8 +1171,10 @@ where
         )
         // 2. Clipboard fallback panel
         .child(style_card_surface(view()).child(setting_row(
-            move || t_owned("剪贴板取词回退"),
-            move || t_owned("当 UI 自动化读取失败时，临时借用剪贴板取词。"),
+            move || t_owned("Clipboard fallback"),
+            move || {
+                t_owned("Temporarily use the clipboard if UI Automation cannot read the selection.")
+            },
             move || gs_fb().fallback,
             move |next| ch_fb("fallback", "", next),
         )))
@@ -1216,7 +1189,7 @@ where
                         .justify_between()
                         .py_3()
                         .child(
-                            text(|| t_owned("长按时长"))
+                            text(|| t_owned("Press duration"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
@@ -1239,7 +1212,7 @@ where
                                 apple_select(
                                     items,
                                     move || SharedString::from(gs_d().delay.to_string()),
-                                    move || t_owned("长按时长"),
+                                    move || t_owned("Press duration"),
                                     false,
                                     Some(120.0),
                                     move |next| ch_d("delay", next, true),
@@ -1255,13 +1228,13 @@ where
                         .gap_2()
                         .py_3()
                         .child(
-                            text(|| t_owned("垂直偏移"))
+                            text(|| t_owned("Vertical offset"))
                                 .flex_1()
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
                         .child(apple_number_input(
-                            t_owned("垂直偏移"),
+                            t_owned("Vertical offset"),
                             "0",
                             true,
                             Some(-200.0),
@@ -1281,7 +1254,7 @@ where
                         ))
                         .child(choice(
                             None,
-                            move || t_owned("重置"),
+                            move || t_owned("Reset"),
                             false,
                             false,
                             move || {
@@ -1297,13 +1270,13 @@ where
                         .gap_2()
                         .py_3()
                         .child(
-                            text(|| t_owned("水平偏移"))
+                            text(|| t_owned("Horizontal offset"))
                                 .flex_1()
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
                         .child(apple_number_input(
-                            t_owned("水平偏移"),
+                            t_owned("Horizontal offset"),
                             "0",
                             true,
                             Some(-200.0),
@@ -1323,7 +1296,7 @@ where
                         ))
                         .child(choice(
                             None,
-                            move || t_owned("重置"),
+                            move || t_owned("Reset"),
                             false,
                             false,
                             move || {
@@ -1339,7 +1312,7 @@ where
                         .justify_between()
                         .py_3()
                         .child(
-                            text(|| t_owned("工具条大小"))
+                            text(|| t_owned("Toolbar size"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
@@ -1353,13 +1326,13 @@ where
                                 untracked(move || {
                                     apple_select(
                                         vec![
-                                            SelectItem::new("0", t_owned("紧凑")),
-                                            SelectItem::new("1", t_owned("标准")),
-                                            SelectItem::new("2", t_owned("舒适")),
-                                            SelectItem::new("3", t_owned("超大")),
+                                            SelectItem::new("0", t_owned("Compact")),
+                                            SelectItem::new("1", t_owned("Standard")),
+                                            SelectItem::new("2", t_owned("Large")),
+                                            SelectItem::new("3", t_owned("Extra Large")),
                                         ],
                                         move || SharedString::from(gs_s().bar_size.to_string()),
-                                        move || t_owned("工具条大小"),
+                                        move || t_owned("Toolbar size"),
                                         false,
                                         Some(140.0),
                                         move |next| ch_s("barSize", next, true),
@@ -1376,7 +1349,7 @@ where
                         .justify_between()
                         .py_3()
                         .child(
-                            text(|| t_owned("最大显示数量"))
+                            text(|| t_owned("Max toolbar items"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
@@ -1390,18 +1363,18 @@ where
                                 untracked(move || {
                                     apple_select(
                                         vec![
-                                            SelectItem::new("0", t_owned("不限制")),
-                                            SelectItem::new("6", t_owned("6 个")),
-                                            SelectItem::new("8", t_owned("8 个")),
-                                            SelectItem::new("10", t_owned("10 个")),
-                                            SelectItem::new("12", t_owned("12 个")),
-                                            SelectItem::new("15", t_owned("15 个")),
-                                            SelectItem::new("20", t_owned("20 个")),
+                                            SelectItem::new("0", t_owned("Unlimited")),
+                                            SelectItem::new("6", t_owned("6")),
+                                            SelectItem::new("8", t_owned("8")),
+                                            SelectItem::new("10", t_owned("10")),
+                                            SelectItem::new("12", t_owned("12")),
+                                            SelectItem::new("15", t_owned("15")),
+                                            SelectItem::new("20", t_owned("20")),
                                         ],
                                         move || {
                                             SharedString::from(gs_m().bar_max_items.to_string())
                                         },
-                                        move || t_owned("最大显示数量"),
+                                        move || t_owned("Max toolbar items"),
                                         false,
                                         Some(140.0),
                                         move |next| ch_m("barMaxItems", next, true),
@@ -1418,7 +1391,7 @@ where
                         .justify_between()
                         .py_3()
                         .child(
-                            text(|| t_owned("点击反馈"))
+                            text(|| t_owned("Click feedback"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
@@ -1432,13 +1405,13 @@ where
                                 untracked(move || {
                                     apple_select(
                                         vec![
-                                            SelectItem::new("1", t_owned("确认胶囊")),
-                                            SelectItem::new("0", t_owned("关闭")),
+                                            SelectItem::new("1", t_owned("Confirmation pill")),
+                                            SelectItem::new("0", t_owned("Close")),
                                         ],
                                         move || {
                                             SharedString::from(gs_c().click_feedback.to_string())
                                         },
-                                        move || t_owned("点击反馈"),
+                                        move || t_owned("Click feedback"),
                                         false,
                                         Some(140.0),
                                         move |next| ch_c("clickFeedback", next, true),
@@ -1455,7 +1428,7 @@ where
                         .justify_between()
                         .py_3()
                         .child(
-                            text(|| t_owned("按钮提示速度"))
+                            text(|| t_owned("Tooltip speed"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
@@ -1466,13 +1439,13 @@ where
                             untracked(move || {
                                 apple_select(
                                     vec![
-                                        SelectItem::new("1", t_owned("快速")),
-                                        SelectItem::new("2", t_owned("普通")),
-                                        SelectItem::new("3", t_owned("慢速")),
-                                        SelectItem::new("0", t_owned("关闭")),
+                                        SelectItem::new("1", t_owned("Fast")),
+                                        SelectItem::new("2", t_owned("Normal")),
+                                        SelectItem::new("3", t_owned("Slow")),
+                                        SelectItem::new("0", t_owned("Close")),
                                     ],
                                     move || SharedString::from(gs_t().tooltip_speed.to_string()),
-                                    move || t_owned("按钮提示速度"),
+                                    move || t_owned("Tooltip speed"),
                                     false,
                                     Some(140.0),
                                     move |next| ch_t("tooltipSpeed", next, true),
@@ -1496,10 +1469,10 @@ where
                         apple_segmented_auto(
                             false,
                             vec![
-                                SegmentedOption::new("general", t_owned("常规")),
-                                SegmentedOption::new("trigger", t_owned("触发与位置")),
-                                SegmentedOption::new("backup", t_owned("备份与同步")),
-                                SegmentedOption::new("about", t_owned("关于")).with_dot(
+                                SegmentedOption::new("general", t_owned("General")),
+                                SegmentedOption::new("trigger", t_owned("Trigger & Bar")),
+                                SegmentedOption::new("backup", t_owned("Backup & Sync")),
+                                SegmentedOption::new("about", t_owned("About")).with_dot(
                                     "about-tab-update-dot",
                                     {
                                         let hu_dot = hu.clone();

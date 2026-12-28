@@ -10,7 +10,7 @@ use nsh_core::{element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, ExtensionItem},
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::{apple_switch, button_tooltip, choice, icon_button, modal_dialog},
         icons::{IconName, icon},
@@ -156,12 +156,12 @@ fn source_items_for(exts: &[ExtensionItem]) -> Vec<(SharedString, SharedString, 
     let mut out = Vec::with_capacity(ext_entries.len() + 2);
     out.push((
         SharedString::from("all"),
-        t_owned("全部来源"),
+        t_owned("All sources"),
         String::new(),
     ));
     out.push((
         SharedString::from("mioclip"),
-        t_owned("系统核心"),
+        t_owned("System core"),
         "mioclip".to_owned(),
     ));
     out.extend(ext_entries);
@@ -185,7 +185,7 @@ where
 
     let trigger_view = button()
         .test_id("diag-log-source-trigger")
-        .accessibility_label(|| Some(t_owned("来源筛选")))
+        .accessibility_label(|| Some(t_owned("Source filter")))
         .w(px(176.0))
         .h(px(28.0))
         .px(px(10.0))
@@ -289,7 +289,7 @@ where
                                 .min_w(px(0.0))
                                 .text_size(px(12.0))
                                 .text_color(text_primary)
-                                .placeholder(t_owned("搜索来源或扩展…").to_string())
+                                .placeholder(t_owned("Search sources or extensions…").to_string())
                                 .value(move || search_sig.get())
                                 .on_change(move |v: &str| {
                                     search_sig.set(v.to_owned());
@@ -334,7 +334,7 @@ where
                                     .items_center()
                                     .justify_center()
                                     .child(
-                                        text(|| t_owned("未找到匹配来源"))
+                                        text(|| t_owned("No matching sources"))
                                             .text_size(px(12.0))
                                             .text_color(text_muted),
                                     ),
@@ -537,7 +537,7 @@ where
                         .min_w(px(0.0))
                         .gap(px(2.0))
                         .child(
-                            text(|| t_owned("诊断日志"))
+                            text(|| t_owned("Diagnostic Log"))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_primary),
@@ -548,9 +548,7 @@ where
                                     let p = &s.0;
                                     let loaded = format_bytes(p.loaded_bytes);
                                     let total = format_bytes(p.total_bytes);
-                                    SharedString::from(tf(
-                                        "共 %{count} 行 · 已加载 %{loaded} / %{total}",
-                                        "%{count} lines · %{loaded} / %{total}",
+                                    SharedString::from(tf("%{count} lines · %{loaded} / %{total}",
                                         &[
                                             ("count", &p.lines.len()),
                                             ("loaded", &loaded),
@@ -580,11 +578,9 @@ where
                                 .mr(px(2.0))
                                 .border_r_1()
                                 .border_color(move || theme().border)
-                                .tooltip(button_tooltip(t_owned(
-                                    "开启后记录 Info/Debug、console.log、脚本 stderr 与耗时；关闭时仅记录警告与错误",
-                                )))
+                                .tooltip(button_tooltip(t_owned("Record Info/Debug, console.log, script stderr, and timings; otherwise warnings and errors only")))
                                 .child(
-                                    text(|| t_owned("详细日志"))
+                                    text(|| t_owned("Verbose"))
                                         .text_size(px(12.0))
                                         .text_color(text_muted),
                                 )
@@ -593,7 +589,7 @@ where
                                         .test_id("diag-log-verbose-switch")
                                         .child(apple_switch(
                                             true,
-                                            || t_owned("详细日志"),
+                                            || t_owned("Verbose"),
                                             get_verb,
                                             false,
                                             move |next| on_verb("verboseDiagLog", "", next),
@@ -603,7 +599,7 @@ where
                         .child(
                             icon_button(
                                 IconName::RotateCw,
-                                || t_owned("刷新"),
+                                || t_owned("Refresh"),
                                 false,
                                 false,
                                 false,
@@ -618,9 +614,9 @@ where
                                 Some(IconName::Copy),
                                 move || {
                                     if copied.get() {
-                                        t_owned("已复制")
+                                        t_owned("Copied")
                                     } else {
-                                        t_owned("复制")
+                                        t_owned("Copy")
                                     }
                                 },
                                 false,
@@ -659,7 +655,7 @@ where
                         .child(
                             icon_button(
                                 IconName::ExternalLink,
-                                || t_owned("打开文件"),
+                                || t_owned("Open file"),
                                 false,
                                 false,
                                 false,
@@ -672,7 +668,7 @@ where
                         .child(
                             icon_button(
                                 IconName::Trash,
-                                || t_owned("清空"),
+                                || t_owned("Clear"),
                                 false,
                                 true,
                                 false,
@@ -688,7 +684,7 @@ where
                         .child(
                             icon_button(
                                 IconName::X,
-                                || t_owned("关闭"),
+                                || t_owned("Close"),
                                 false,
                                 false,
                                 false,
@@ -715,19 +711,19 @@ where
                         .flex_shrink_0()
                         .child(level_pill(
                             "diag-log-level-all",
-                            || t_owned("全部"),
+                            || t_owned("All"),
                             move || min_level.get() == "all",
                             move || min_level.set(SharedString::from("all")),
                         ))
                         .child(level_pill(
                             "diag-log-level-warn",
-                            || t_owned("警告+"),
+                            || t_owned("Warn+"),
                             move || min_level.get() == "warn",
                             move || min_level.set(SharedString::from("warn")),
                         ))
                         .child(level_pill(
                             "diag-log-level-error",
-                            || t_owned("仅错误"),
+                            || t_owned("Errors"),
                             move || min_level.get() == "error",
                             move || min_level.set(SharedString::from("error")),
                         )),
@@ -746,7 +742,7 @@ where
                         .bg(move || theme().background)
                         .text_size(px(12.0))
                         .text_color(text_primary)
-                        .placeholder(t_owned("搜索关键词…").to_string())
+                        .placeholder(t_owned("Filter logs…").to_string())
                         .value(move || query.get())
                         .on_change(move |v: &str| {
                             let next = v.to_owned();
@@ -813,7 +809,7 @@ where
                                 max_bytes.set(next);
                             })
                             .child(
-                                text(|| t_owned("加载更早日志"))
+                                text(|| t_owned("Load earlier entries"))
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(move || theme().primary),
@@ -844,10 +840,10 @@ where
                                                 if let Some(err) = log_state.with(|s| s.1.clone()) {
                                                     SharedString::from(format!(
                                                         "{}: {err}",
-                                                        tr("读取失败", "Failed to load")
+                                                        t("Failed to load")
                                                     ))
                                                 } else {
-                                                    t_owned("暂无日志记录")
+                                                    t_owned("No diagnostic logs yet")
                                                 }
                                             })
                                             .text_size(px(12.5))

@@ -10,7 +10,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, ExtensionAppFilterView, ExtensionItem, ExtensionSourceView},
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::{
             SegmentedOption, apple_segmented_auto, apple_switch, button_tooltip, choice,
@@ -324,7 +324,7 @@ fn render_extension_modal_card(
     let desc_help_btn = desc_tooltip.map(|desc| {
         button()
             .test_id("modal-desc-help")
-            .accessibility_label(move || Some(SharedString::from(tr("扩展说明", "Description"))))
+            .accessibility_label(move || Some(SharedString::from(t("Description"))))
             .tooltip(wrapping_tooltip(desc))
             .w_8()
             .h_8()
@@ -371,8 +371,8 @@ fn render_extension_modal_card(
         .child(
             button()
                 .test_id("modal-icon-btn")
-                .accessibility_label(move || Some(t_owned("更换图标")))
-                .tooltip(button_tooltip(t_owned("更换图标")))
+                .accessibility_label(move || Some(t_owned("Change icon")))
+                .tooltip(button_tooltip(t_owned("Change icon")))
                 .w(px(32.0))
                 .h(px(32.0))
                 .flex_shrink_0()
@@ -445,7 +445,7 @@ fn render_extension_modal_card(
                 .child((!ext.builtin).then(|| {
                     icon_button(
                         IconName::Trash,
-                        t_owned("删除扩展"),
+                        t_owned("Delete extension"),
                         false,
                         true,
                         false,
@@ -470,7 +470,7 @@ fn render_extension_modal_card(
                 .child(
                     icon_button(
                         IconName::X,
-                        t_owned("关闭"),
+                        t_owned("Close"),
                         false,
                         false,
                         false,
@@ -502,7 +502,7 @@ fn render_extension_modal_card(
                 ))
                 .child(icon(IconName::Clipboard, 13.0, 1.8, text_muted))
                 .child(
-                    text(|| t_owned("权限：剪贴板监听"))
+                    text(|| t_owned("Permission: Clipboard monitor"))
                         .text_size(px(11.5))
                         .text_color(text_muted),
                 ),
@@ -580,7 +580,7 @@ fn render_extension_modal_card(
                     view()
                         .gap_1()
                         .child(
-                            text(|| t_owned("确认清除本地数据"))
+                            text(|| t_owned("Clear Local Data?"))
                                 .text_size(px(15.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_primary),
@@ -594,7 +594,7 @@ fn render_extension_modal_card(
                 )
                 .child(
                     text(|| {
-                        t_owned("将永久删除该扩展保存在本机的所有数据与文件（如历史记录、收藏和图片），不会影响云同步数据与密钥。")
+                        t_owned("Permanently removes all machine-local data and files saved by this extension (such as history, favorites, and images). Synced data and secrets are not affected.")
                     })
                     .text_size(px(13.0))
                     .text_color(text_muted),
@@ -607,7 +607,7 @@ fn render_extension_modal_card(
                         .gap_2()
                         .child(choice(
                             None,
-                            || t_owned("取消"),
+                            || t_owned("Cancel"),
                             false,
                             false,
                             move || confirm_clear_local.set(None),
@@ -615,7 +615,7 @@ fn render_extension_modal_card(
                         .child(
                             button()
                                 .test_id("confirm-clear-local-data")
-                                .accessibility_label(move || Some(t_owned("确认清除")))
+                                .accessibility_label(move || Some(t_owned("Clear")))
                                 .h(px(30.0))
                                 .px_3()
                                 .rounded(px(8.0))
@@ -628,17 +628,17 @@ fn render_extension_modal_card(
                                     confirm_clear_local.set(None);
                                     match b_do.clear_extension_local_data(&cid) {
                                         Ok(0) => inst_do
-                                            .set_info(t_owned("暂无本地数据").to_string()),
+                                            .set_info(t_owned("No local data").to_string()),
                                         Ok(freed) => inst_do.set_info(format!(
                                             "{} ({})",
-                                            t_owned("已清除本地数据"),
+                                            t_owned("Local data cleared"),
                                             format_cache_bytes(freed)
                                         )),
                                         Err(err) => inst_do.set_error(err),
                                     }
                                 })
                                 .child(
-                                    text(|| t_owned("确认清除"))
+                                    text(|| t_owned("Clear"))
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(0xFFFFFF)),
@@ -808,12 +808,10 @@ fn render_host_settings_section(
                                     ext_hk_rec_open.set(true);
                                 })
                                 .child(if cur_hk.trim().is_empty() {
-                                    text(|| {
-                                        SharedString::from(tr("点击设置快捷键", "Click to record"))
-                                    })
-                                    .text_size(px(11.5))
-                                    .text_color(text_muted)
-                                    .into_element()
+                                    text(|| SharedString::from(t("Click to record")))
+                                        .text_size(px(11.5))
+                                        .text_color(text_muted)
+                                        .into_element()
                                 } else {
                                     keycap_badges(&cur_hk, false).into_element()
                                 }),
@@ -831,7 +829,7 @@ fn render_host_settings_section(
                                 } else {
                                     IconName::ExternalLink
                                 }),
-                                move || t_owned(if is_silent { "运行" } else { "打开" }),
+                                move || t_owned(if is_silent { "Run" } else { "Open" }),
                                 false,
                                 !cmd.enabled,
                                 move || {
@@ -850,7 +848,7 @@ fn render_host_settings_section(
                         )
                         .child(view().test_id(&toggle_tid).child(apple_switch(
                             true,
-                            move || t_owned("启用命令"),
+                            move || t_owned("Enable command"),
                             move || cmd_enabled_sig.get(),
                             false,
                             move |next| {
@@ -868,25 +866,25 @@ fn render_host_settings_section(
     if has_panel_cmd && !ext.lock_position_mode {
         let cur_mode_sig = signal(ext.position_mode.clone().unwrap_or_default());
         let default_label = match ext.default_position_mode.as_deref() {
-            Some("remember") => "默认: 记住位置",
-            Some("perScreen") => "默认: 按屏幕记住",
-            _ => "默认: 跟随鼠标",
+            Some("remember") => "Default: Remember",
+            Some("perScreen") => "Default: Per Screen",
+            _ => "Default: Near Cursor",
         };
         let choices: [(&str, &str, &str); 4] = [
-            ("", "跟随默认", "ext-pos-mode-default"),
-            ("cursor", "跟随鼠标", "ext-pos-mode-cursor"),
-            ("remember", "记住位置", "ext-pos-mode-remember"),
-            ("perScreen", "按屏幕记住", "ext-pos-mode-perscreen"),
+            ("", "Default", "ext-pos-mode-default"),
+            ("cursor", "Near Cursor", "ext-pos-mode-cursor"),
+            ("remember", "Remember", "ext-pos-mode-remember"),
+            ("perScreen", "Per Screen", "ext-pos-mode-perscreen"),
         ];
         let mut pills = view().flex_row().items_center().gap(px(4.0)).flex_wrap();
-        for (val, label_zh, tid) in choices {
+        for (val, label_key, tid) in choices {
             let val_owned = val.to_owned();
             let ext_id_pm = ext.id.clone();
             let ch_pm = on_change.clone();
             pills = pills.child(
                 choice(
                     None,
-                    move || t_owned(label_zh),
+                    move || t_owned(label_key),
                     move || cur_mode_sig.get() == val_owned,
                     false,
                     {
@@ -923,7 +921,7 @@ fn render_host_settings_section(
                     view()
                         .gap(px(2.0))
                         .child(
-                            text(|| t_owned("弹窗位置"))
+                            text(|| t_owned("Popup Position"))
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(text_primary),
@@ -1008,17 +1006,17 @@ fn render_more_menu_popover(
             }
             let n = f.apps.len();
             Some(SharedString::from(if f.mode == "exclude" {
-                tf("排除 %{n}", "Excl. %{n}", &[("n", &n)])
+                tf("Excl. %{n}", &[("n", &n)])
             } else {
-                tf("仅 %{n}", "Only %{n}", &[("n", &n)])
+                tf("Only %{n}", &[("n", &n)])
             }))
         })
     });
 
     let trigger_btn = button()
         .test_id("modal-more-btn")
-        .accessibility_label(move || Some(t_owned("更多")))
-        .tooltip(button_tooltip(t_owned("更多")))
+        .accessibility_label(move || Some(t_owned("More")))
+        .tooltip(button_tooltip(t_owned("More")))
         .w_8()
         .h_8()
         .items_center()
@@ -1065,7 +1063,7 @@ fn render_more_menu_popover(
                 }
             }))
             .child(
-                text(|| t_owned("生效应用"))
+                text(|| t_owned("Active apps"))
                     .flex_1()
                     .min_w(px(0.0))
                     .text_size(px(12.5))
@@ -1117,7 +1115,7 @@ fn render_more_menu_popover(
                     theme().muted_foreground
                 }))
                 .child(
-                    text(|| SharedString::from(tr("检查更新", "Check for updates")))
+                    text(|| SharedString::from(t("Check for updates")))
                         .flex_1()
                         .min_w(px(0.0))
                         .text_size(px(12.5))
@@ -1152,7 +1150,7 @@ fn render_more_menu_popover(
                         theme().muted_foreground
                     }))
                     .child(
-                        text(|| t_owned("查看源码"))
+                        text(|| t_owned("View source"))
                             .flex_1()
                             .min_w(px(0.0))
                             .text_size(px(12.5))
@@ -1179,7 +1177,7 @@ fn render_more_menu_popover(
                             Ok(new_id) => {
                                 refresh_dup();
                                 settings_modal_id.set(Some(new_id));
-                                inst_dup.set_info(t_owned("已创建扩展副本").to_string());
+                                inst_dup.set_info(t_owned("Extension duplicated").to_string());
                             }
                             Err(err) => inst_dup.set_error(err),
                         }
@@ -1188,7 +1186,7 @@ fn render_more_menu_popover(
                         theme().muted_foreground
                     }))
                     .child(
-                        text(|| t_owned("创建副本"))
+                        text(|| t_owned("Duplicate"))
                             .flex_1()
                             .min_w(px(0.0))
                             .text_size(px(12.5))
@@ -1215,12 +1213,12 @@ fn render_more_menu_popover(
                         .on_press(move || {
                             more_open.set(false);
                             match backend_clear.clear_extension_data(&id_clear) {
-                                Ok(0) => inst_clear.set_info(t_owned("暂无缓存数据").to_string()),
+                                Ok(0) => inst_clear.set_info(t_owned("No cached data").to_string()),
                                 Ok(freed) => {
                                     data_bytes.set(0);
                                     inst_clear.set_info(format!(
                                         "{} ({})",
-                                        t_owned("已清除缓存数据"),
+                                        t_owned("Cache cleared"),
                                         format_cache_bytes(freed)
                                     ));
                                 }
@@ -1231,7 +1229,7 @@ fn render_more_menu_popover(
                             theme().muted_foreground
                         }))
                         .child(
-                            text(|| t_owned("清除缓存数据"))
+                            text(|| t_owned("Clear cache"))
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .text_size(px(12.5))
@@ -1280,7 +1278,7 @@ fn render_more_menu_popover(
                                 backend_local_check.extension_local_data_bytes(&id_clear_local);
                             local_bytes.set(cur);
                             if cur == 0 {
-                                inst_clear_local.set_info(t_owned("暂无本地数据").to_string());
+                                inst_clear_local.set_info(t_owned("No local data").to_string());
                             } else {
                                 confirm_clear_local.set(Some((
                                     id_clear_local.clone(),
@@ -1293,7 +1291,7 @@ fn render_more_menu_popover(
                             theme().muted_foreground
                         }))
                         .child(
-                            text(|| t_owned("清除本地数据"))
+                            text(|| t_owned("Clear local data"))
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .text_size(px(12.5))
@@ -1407,7 +1405,7 @@ fn render_app_filter_card(
                         .child(
                             choice(
                                 Some(IconName::ChevronLeft),
-                                || t_owned("返回"),
+                                || t_owned("Back"),
                                 false,
                                 false,
                                 move || subview.set(ModalSubView::Main),
@@ -1418,7 +1416,7 @@ fn render_app_filter_card(
                         .child(
                             text(SharedString::from(format!(
                                 "{} · {}",
-                                t_owned("生效应用"),
+                                t_owned("Active apps"),
                                 t_owned(&ext.name)
                             )))
                             .text_size(px(14.0))
@@ -1428,7 +1426,7 @@ fn render_app_filter_card(
                         ),
                 )
                 .child(
-                    icon_button(IconName::X, t_owned("关闭"), false, false, false, move || {
+                    icon_button(IconName::X, t_owned("Close"), false, false, false, move || {
                         settings_modal_id.set(None);
                         subview.set(ModalSubView::Main);
                         active_source_file.set(None);
@@ -1447,10 +1445,7 @@ fn render_app_filter_card(
                     .gap_3()
                     .child(
                         text(|| {
-                            SharedString::from(tr(
-                                "限制此扩展仅在指定应用中生效，或在某些应用中隐藏。",
-                                "Limit this extension to specific apps, or exclude apps where it shouldn't appear.",
-                            ))
+                            SharedString::from(t("Limit this extension to specific apps, or exclude apps where it shouldn't appear."))
                         })
                         .text_size(px(12.0))
                         .text_color(text_muted),
@@ -1632,7 +1627,7 @@ fn render_custom_settings_ui(
                             })
                             .child(icon(IconName::ChevronLeft, 13.0, 1.9, text_primary))
                             .child(
-                                text(t_owned("返回"))
+                                text(t_owned("Back"))
                                     .text_size(px(12.0))
                                     .text_color(text_primary),
                             ),
@@ -1747,7 +1742,7 @@ fn render_app_filter_section(
                 .justify_between()
                 .gap_2()
                 .child(
-                    text(|| t_owned("生效应用"))
+                    text(|| t_owned("Active apps"))
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(text_primary),
@@ -1759,9 +1754,9 @@ fn render_app_filter_section(
                         apple_segmented_auto(
                             true,
                             vec![
-                                SegmentedOption::new("all", t_owned("全部")),
-                                SegmentedOption::new("only", t_owned("仅限以下")),
-                                SegmentedOption::new("exclude", t_owned("排除以下")),
+                                SegmentedOption::new("all", t_owned("All")),
+                                SegmentedOption::new("only", t_owned("Only in")),
+                                SegmentedOption::new("exclude", t_owned("Hide in")),
                             ],
                             move || SharedString::from(mode.get()),
                             || false,
@@ -1830,7 +1825,7 @@ fn render_app_filter_section(
                     .items_center()
                     .justify_center()
                     .gap(px(5.0))
-                    .accessibility_label(move || Some(t_owned("选择运行中")))
+                    .accessibility_label(move || Some(t_owned("Running apps")))
                     .on_press(move || {
                         let next = !pick_open.get_untracked();
                         if next {
@@ -1846,7 +1841,7 @@ fn render_app_filter_section(
                         }
                     }))
                     .child(
-                        text(|| t_owned("选择运行中"))
+                        text(|| t_owned("Running apps"))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(move || {
@@ -1884,7 +1879,7 @@ fn render_app_filter_section(
                                     })
                                     .collect();
                                 if available.is_empty() {
-                                    return text(|| t_owned("暂无运行中的可见应用"))
+                                    return text(|| t_owned("No visible running apps"))
                                         .text_size(px(11.5))
                                         .text_color(text_muted)
                                         .into_element();
@@ -1950,14 +1945,11 @@ fn render_app_filter_section(
                                     .placeholder(|| {
                                         #[cfg(target_os = "macos")]
                                         {
-                                            crate::i18n::tr(
-                                                "例如 safari / code",
-                                                "e.g. safari / code",
-                                            )
+                                            crate::i18n::t("e.g. safari / code")
                                         }
                                         #[cfg(not(target_os = "macos"))]
                                         {
-                                            t_owned("例如 code.exe").to_string()
+                                            t_owned("e.g. code.exe").to_string()
                                         }
                                     })
                                     .value(move || draft.get())
@@ -1969,7 +1961,7 @@ fn render_app_filter_section(
                             .child(
                                 choice(
                                     None,
-                                    || t_owned("添加"),
+                                    || t_owned("Add"),
                                     false,
                                     false,
                                     move || add_app_btn(&draft.get_untracked()),
@@ -1982,7 +1974,7 @@ fn render_app_filter_section(
                     .child(when(
                         move || apps.with(Vec::is_empty),
                         || {
-                            text(|| t_owned("添加至少一个应用后生效"))
+                            text(|| t_owned("Add at least one app to take effect"))
                                 .text_size(px(11.5))
                                 .text_color(text_muted)
                         },
@@ -2117,7 +2109,7 @@ fn render_source_viewer_card(
                         .child(
                             choice(
                                 Some(IconName::ChevronLeft),
-                                || t_owned("返回"),
+                                || t_owned("Back"),
                                 false,
                                 false,
                                 move || {
@@ -2131,7 +2123,7 @@ fn render_source_viewer_card(
                         .child(
                             text(SharedString::from(format!(
                                 "{} · {}",
-                                t_owned("查看源码"),
+                                t_owned("View source"),
                                 t_owned(&src.name)
                             )))
                             .text_size(px(14.0))
@@ -2149,7 +2141,7 @@ fn render_source_viewer_card(
                         .child(
                             icon_button(
                                 IconName::RotateCcw,
-                                || t_owned("重新加载"),
+                                || t_owned("Reload"),
                                 false,
                                 false,
                                 false,
@@ -2158,7 +2150,7 @@ fn render_source_viewer_card(
                                     match backend_reload.extension_source(&ext_id_reload) {
                                         Ok(fresh) => {
                                             subview.set(ModalSubView::Source(fresh));
-                                            inst_reload.set_info(t_owned("已重新加载").to_string());
+                                            inst_reload.set_info(t_owned("Reloaded").to_string());
                                         }
                                         Err(err) => inst_reload.set_error(err),
                                     }
@@ -2169,7 +2161,7 @@ fn render_source_viewer_card(
                         .child(
                             choice(
                                 Some(IconName::Folder),
-                                || t_owned("打开目录"),
+                                || t_owned("Open folder"),
                                 false,
                                 false,
                                 move || {
@@ -2215,7 +2207,7 @@ fn render_source_viewer_card(
                 .border_t_1()
                 .border_color(move || theme().border)
                 .child(
-                    text(|| t_owned("外部编辑后点击右上角刷新即可生效"))
+                    text(|| t_owned("Click reload after editing externally to apply"))
                         .text_size(px(11.0))
                         .text_color(text_muted)
                         .number_of_lines(1),
@@ -2229,19 +2221,19 @@ fn render_source_viewer_card(
                         .child(snippet_opt.map(|snip| {
                             choice(
                                 Some(IconName::Copy),
-                                || t_owned("复制为 Snippet"),
+                                || t_owned("Copy as Snippet"),
                                 false,
                                 false,
                                 move || {
                                     if backend_snip.copy_text(&snip) {
-                                        inst_snip.set_info(t_owned("已复制").to_string());
+                                        inst_snip.set_info(t_owned("Copied").to_string());
                                     }
                                 },
                             )
                         }))
                         .child(choice(
                             Some(IconName::Copy),
-                            || t_owned("复制源码"),
+                            || t_owned("Copy source"),
                             true,
                             false,
                             move || {
@@ -2249,7 +2241,7 @@ fn render_source_viewer_card(
                                 if let Some(f) = files_cp.get(i)
                                     && backend_cp.copy_text(&f.content)
                                 {
-                                    inst_cp.set_info(t_owned("已复制").to_string());
+                                    inst_cp.set_info(t_owned("Copied").to_string());
                                 }
                             },
                         )),
@@ -2283,9 +2275,9 @@ fn render_folder_modal_card(
     let id_del = folder_id.clone();
     let on_del = on_change.clone();
     let count_lbl = if item_count == 1 {
-        tf("%{count} 项", "%{count} item", &[("count", &item_count)])
+        tf("%{count} item", &[("count", &item_count)])
     } else {
-        tf("%{count} 项", "%{count} items", &[("count", &item_count)])
+        tf("%{count} items", &[("count", &item_count)])
     };
 
     let header = view()
@@ -2299,8 +2291,8 @@ fn render_folder_modal_card(
         .child(
             button()
                 .test_id("modal-icon-btn")
-                .accessibility_label(move || Some(t_owned("更换图标")))
-                .tooltip(button_tooltip(t_owned("更换图标")))
+                .accessibility_label(move || Some(t_owned("Change icon")))
+                .tooltip(button_tooltip(t_owned("Change icon")))
                 .w(px(32.0))
                 .h(px(32.0))
                 .flex_shrink_0()
@@ -2328,7 +2320,7 @@ fn render_folder_modal_card(
                         .number_of_lines(1),
                 )
                 .child(
-                    text(format!("{} · {count_lbl}", tr("文件夹", "Folder")))
+                    text(format!("{} · {count_lbl}", t("Folder")))
                         .text_size(px(11.0))
                         .text_color(text_muted),
                 ),
@@ -2336,7 +2328,7 @@ fn render_folder_modal_card(
         .child(
             icon_button(
                 IconName::Trash,
-                SharedString::from(tr("删除文件夹", "Delete folder")),
+                SharedString::from(t("Delete folder")),
                 false,
                 true,
                 false,
@@ -2370,13 +2362,13 @@ fn render_folder_modal_card(
                     .px(px(10.0))
                     .text_size(px(12.5))
                     .text_color(move || theme().foreground)
-                    .placeholder(tr("文件夹名称", "Folder name"))
+                    .placeholder(t("Folder name"))
                     .value(move || draft_name.get())
                     .on_change(move |v: &str| draft_name.set(v.to_owned())),
             )
             .child(choice(
                 None,
-                || SharedString::from(tr("保存名称", "Save name")),
+                || SharedString::from(t("Save name")),
                 false,
                 false,
                 move || {
@@ -2400,7 +2392,7 @@ fn render_folder_modal_card(
         .child(
             choice(
                 None,
-                || t_owned("关闭"),
+                || t_owned("Close"),
                 false,
                 false,
                 move || {

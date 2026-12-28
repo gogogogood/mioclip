@@ -38,7 +38,7 @@ pub fn startup_hud_surface(
     view()
         .role(AccessibilityRole::Button)
         .accessible(true)
-        .label(|| format!("MioClip — {}", t_owned("已在后台就绪")))
+        .label(|| format!("MioClip — {}", t_owned("Ready in background")))
         .on_press(on_press)
         .w(px(HUD_CARD_WIDTH))
         .rounded(px(20.0))
@@ -98,7 +98,7 @@ pub fn startup_hud_surface(
                                                 .bg(AdaptiveColor::rgb(0x248A3D, 0x30D158)),
                                         )
                                         .child(
-                                            text(|| t_owned("已在后台就绪"))
+                                            text(|| t_owned("Ready in background"))
                                                 .text_size(px(11.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(AdaptiveColor::rgb(0x248A3D, 0x30D158)),

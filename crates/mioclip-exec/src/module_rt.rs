@@ -513,15 +513,36 @@ globalThis.console = {{ log: noop, debug: noop, info: noop, warn: noop, error: n
 function resolveTitle(v) {{
     if (typeof v === "string") return v.trim();
     if (v && typeof v === "object" && !Array.isArray(v)) {{
-        var lang = (__mioclip_context && typeof __mioclip_context.language === "string") ? __mioclip_context.language : "";
-        if (lang && typeof v[lang] === "string" && v[lang].trim()) return v[lang].trim();
+        var rawLang = (__mioclip_context && typeof __mioclip_context.language === "string") ? __mioclip_context.language : "";
+        var lang = rawLang.trim().replace(/_/g, "-").toLowerCase();
         var prefix = lang ? lang.split("-")[0] : "";
-        if (prefix && typeof v[prefix] === "string" && v[prefix].trim()) return v[prefix].trim();
-        if (typeof v["zh-CN"] === "string" && v["zh-CN"].trim()) return v["zh-CN"].trim();
-        if (typeof v.en === "string" && v.en.trim()) return v.en.trim();
         var keys = Object.keys(v);
-        for (var ki = 0; ki < keys.length; ki++) {{
-            if (typeof v[keys[ki]] === "string" && v[keys[ki]].trim()) return v[keys[ki]].trim();
+        var ki, k, norm, val;
+        if (lang) {{
+            for (ki = 0; ki < keys.length; ki++) {{
+                k = keys[ki];
+                norm = k.trim().replace(/_/g, "-").toLowerCase();
+                val = v[k];
+                if (norm === lang && typeof val === "string" && val.trim()) return val.trim();
+            }}
+        }}
+        if (prefix) {{
+            for (ki = 0; ki < keys.length; ki++) {{
+                k = keys[ki];
+                norm = k.trim().replace(/_/g, "-").toLowerCase().split("-")[0];
+                val = v[k];
+                if (norm === prefix && typeof val === "string" && val.trim()) return val.trim();
+            }}
+        }}
+        for (ki = 0; ki < keys.length; ki++) {{
+            k = keys[ki];
+            norm = k.trim().replace(/_/g, "-").toLowerCase().split("-")[0];
+            val = v[k];
+            if (norm === "en" && typeof val === "string" && val.trim()) return val.trim();
+        }}
+        for (ki = 0; ki < keys.length; ki++) {{
+            val = v[keys[ki]];
+            if (typeof val === "string" && val.trim()) return val.trim();
         }}
     }}
     return "";
@@ -955,15 +976,36 @@ globalThis.console = {{ log: noop, debug: noop, info: noop, warn: noop, error: n
 function resolveTitle(v) {{
     if (typeof v === "string") return v.trim();
     if (v && typeof v === "object" && !Array.isArray(v)) {{
-        var lang = (__mioclip_context && typeof __mioclip_context.language === "string") ? __mioclip_context.language : "";
-        if (lang && typeof v[lang] === "string" && v[lang].trim()) return v[lang].trim();
+        var rawLang = (__mioclip_context && typeof __mioclip_context.language === "string") ? __mioclip_context.language : "";
+        var lang = rawLang.trim().replace(/_/g, "-").toLowerCase();
         var prefix = lang ? lang.split("-")[0] : "";
-        if (prefix && typeof v[prefix] === "string" && v[prefix].trim()) return v[prefix].trim();
-        if (typeof v["zh-CN"] === "string" && v["zh-CN"].trim()) return v["zh-CN"].trim();
-        if (typeof v.en === "string" && v.en.trim()) return v.en.trim();
         var keys = Object.keys(v);
-        for (var ki = 0; ki < keys.length; ki++) {{
-            if (typeof v[keys[ki]] === "string" && v[keys[ki]].trim()) return v[keys[ki]].trim();
+        var ki, k, norm, val;
+        if (lang) {{
+            for (ki = 0; ki < keys.length; ki++) {{
+                k = keys[ki];
+                norm = k.trim().replace(/_/g, "-").toLowerCase();
+                val = v[k];
+                if (norm === lang && typeof val === "string" && val.trim()) return val.trim();
+            }}
+        }}
+        if (prefix) {{
+            for (ki = 0; ki < keys.length; ki++) {{
+                k = keys[ki];
+                norm = k.trim().replace(/_/g, "-").toLowerCase().split("-")[0];
+                val = v[k];
+                if (norm === prefix && typeof val === "string" && val.trim()) return val.trim();
+            }}
+        }}
+        for (ki = 0; ki < keys.length; ki++) {{
+            k = keys[ki];
+            norm = k.trim().replace(/_/g, "-").toLowerCase().split("-")[0];
+            val = v[k];
+            if (norm === "en" && typeof val === "string" && val.trim()) return val.trim();
+        }}
+        for (ki = 0; ki < keys.length; ki++) {{
+            val = v[keys[ki]];
+            if (typeof val === "string" && val.trim()) return val.trim();
         }}
     }}
     return "";
@@ -2544,13 +2586,23 @@ exports.actions = function() {
 "#;
         let opts = HashMap::new();
         let inv = test_inv("hello", &opts);
-        let actions = populate_module(&ScriptSource::Inline(code.into()), None, &inv, 300).unwrap();
-        assert_eq!(actions.len(), 1);
-        assert_ne!(actions[0].title, "Action");
-        assert!(
-            actions[0].title == "多引擎翻译" || actions[0].title == "Multi-Engine Translate",
-            "unexpected localized title: {:?}",
-            actions[0].title
+
+        mioclip_ext::set_preferred_language("de");
+        let actions_de =
+            populate_module(&ScriptSource::Inline(code.into()), None, &inv, 300).unwrap();
+        assert_eq!(actions_de.len(), 1);
+        assert_eq!(
+            actions_de[0].title, "Multi-Engine Translate",
+            "non-Chinese locale without own translation must fall back to English"
+        );
+
+        mioclip_ext::set_preferred_language("zh-tw");
+        let actions_tw =
+            populate_module(&ScriptSource::Inline(code.into()), None, &inv, 300).unwrap();
+        assert_eq!(actions_tw.len(), 1);
+        assert_eq!(
+            actions_tw[0].title, "多引擎翻译",
+            "zh-TW without own entry must fall back to zh base language"
         );
     }
 

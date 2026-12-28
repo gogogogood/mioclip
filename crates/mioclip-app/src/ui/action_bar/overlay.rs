@@ -139,7 +139,7 @@ pub(super) fn dropdown_menu_panel(
         let is_pure_submenu = has_children && !is_primary;
         let entry_id = entry.id;
         let w = menu_entry_width_for(entry, metrics);
-        let title: SharedString = t_owned(&entry.title);
+        let title: SharedString = SharedString::from(entry.title.clone());
         let (inner_icon, labeled_prefix) = split_labeled_icon(entry.icon.as_deref());
         let has_vis = entry_has_visual_icon(entry.icon.as_deref());
         let cap = menu_entry_caption(entry);

@@ -1232,9 +1232,7 @@ impl Settings {
                 } else if let Some(valid) = validate_language_code(trimmed) {
                     settings.language_code = Some(valid);
                 } else {
-                    warnings.push(format!(
-                        "\"language code\" is invalid ({s:?}); ignoring"
-                    ));
+                    warnings.push(format!("\"language code\" is invalid ({s:?}); ignoring"));
                     settings.language_code = None;
                 }
             }

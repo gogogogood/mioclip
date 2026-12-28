@@ -284,16 +284,14 @@ pub(super) fn accessibility_permission_banner(
                         .min_w(px(0.0))
                         .gap(px(2.0))
                         .child(
-                            text(move || t_owned("需要辅助功能权限才能划词"))
+                            text(move || t_owned("Accessibility permission required"))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_primary),
                         )
                         .child(
                             text(move || {
-                                t_owned(
-                                    "授权后即可在任意应用中选中文字弹出工具条，开启后会自动生效。",
-                                )
+                                t_owned("Allow MioClip in System Settings to detect text selections. Takes effect automatically once enabled.")
                             })
                             .text_size(px(12.0))
                             .text_color(text_muted),
@@ -302,7 +300,7 @@ pub(super) fn accessibility_permission_banner(
                 .child(
                     button()
                         .test_id("ax-permission-open-btn")
-                        .accessibility_label(move || Some(t_owned("前往授权")))
+                        .accessibility_label(move || Some(t_owned("Open Settings")))
                         .flex_shrink_0()
                         .h(px(30.0))
                         .px(px(12.0))
@@ -316,7 +314,7 @@ pub(super) fn accessibility_permission_banner(
                         .focus_visible(|s| s.border_1().border_color(move || theme().ring))
                         .on_press(move || on_open())
                         .child(
-                            text(move || t_owned("前往授权"))
+                            text(move || t_owned("Open Settings"))
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || theme().primary_foreground),

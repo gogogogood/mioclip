@@ -221,7 +221,7 @@ pub fn StartupHudFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> impl IntoEl
         .p(px(16.0))
         .gap(px(8.0))
         .child(startup_hud_surface(
-            t_owned("选中文本即刻弹出工具条"),
+            t_owned("Select text anywhere to show actions"),
             None,
             move || opened.set(true),
         ))
@@ -530,7 +530,7 @@ pub fn TooltipFixture(_props: EmptyProps, _cx: Scope<NoEvent>) -> impl IntoEleme
     view().p(px(24.0)).child(
         nsh_base::button()
             .test_id("tip-target")
-            .tooltip(button_tooltip(t_owned("复制")))
+            .tooltip(button_tooltip(t_owned("Copy")))
             .child(icon(IconName::Copy, 15.0, 1.8, text_primary))
             .child(text("TooltipTarget")),
     )

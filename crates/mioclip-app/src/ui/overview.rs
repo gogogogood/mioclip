@@ -65,15 +65,12 @@ where
                     .unwrap_or(sub_rules + apps_n + sites_n);
 
                 let active_count = active.len();
-                let ext_right = SharedString::from(tf(
-                    "%{count} 已启用",
-                    "%{count} active",
-                    &[("count", &active_count)],
-                ));
+                let ext_right =
+                    SharedString::from(tf("%{count} active", &[("count", &active_count)]));
                 let ext_sub = SharedString::from(format!(
                     "{} {builtin_n}  ·  {} {local_n}",
-                    t_owned("内置"),
-                    t_owned("本地"),
+                    t_owned("Built-in"),
+                    t_owned("Local"),
                 ));
 
                 let en = english();
@@ -83,7 +80,6 @@ where
                     format!("{total_rules} 条")
                 });
                 let rules_sub = SharedString::from(tf(
-                    "订阅 %{subs}  ·  应用 %{apps}  ·  网址 %{sites}",
                     "Subscriptions %{subs}  ·  Apps %{apps}  ·  Sites %{sites}",
                     &[("subs", &sub_rules), ("apps", &apps_n), ("sites", &sites_n)],
                 ));
@@ -93,7 +89,7 @@ where
                     .gap(px(14.0))
                     .child(
                         apple_card(
-                            move || t_owned("扩展"),
+                            move || t_owned("Extensions"),
                             None::<SharedString>,
                             Some(IconName::Layers),
                             None,
@@ -112,7 +108,7 @@ where
                     )
                     .child(
                         apple_card(
-                            move || t_owned("划词规则"),
+                            move || t_owned("Selection rules"),
                             None::<SharedString>,
                             Some(IconName::Filter),
                             None,
@@ -136,7 +132,7 @@ where
             let open_btn = open_exts_btn;
             let manage_btn = choice(
                 Some(IconName::Layers),
-                move || t_owned("管理扩展"),
+                move || t_owned("Manage"),
                 false,
                 false,
                 move || open_btn(),
@@ -149,8 +145,8 @@ where
                         apple_segmented_auto(
                             true,
                             vec![
-                                SegmentedOption::new("selection", t_owned("划词动作条")),
-                                SegmentedOption::new("tools", t_owned("快捷工具条")),
+                                SegmentedOption::new("selection", t_owned("Selection bar")),
+                                SegmentedOption::new("tools", t_owned("Tools bar")),
                             ],
                             move || preview_mode.get(),
                             || false,
@@ -161,12 +157,12 @@ where
                     })
                 }));
             apple_card(
-                move || t_owned("工具条动作"),
+                move || t_owned("Toolbar actions"),
                 Some(move || {
                     if preview_mode.get() == "tools" {
-                        t_owned("预览快捷工具条中的扩展命令。多命令扩展会自动折叠为子菜单。")
+                        t_owned("Preview tools bar commands. Multi-command tools use submenus.")
                     } else {
-                        t_owned("实时预览工具条样式与顺序。实际弹出的动作随选区内容变化。")
+                        t_owned("Preview toolbar style and order. Actions adapt to selection.")
                     }
                 }),
                 Some(IconName::AppWindow),
@@ -216,9 +212,9 @@ where
                             );
                             if actions.is_empty() {
                                 let empty_label = if is_tools {
-                                    "暂无已启用的扩展命令"
+                                    "No enabled extension commands"
                                 } else {
-                                    "暂无已启用的工具条动作"
+                                    "No active toolbar actions"
                                 };
                                 return view()
                                     .items_center()
@@ -230,7 +226,7 @@ where
                                     )
                                     .child(choice(
                                         None,
-                                        move || t_owned("选择要启用的扩展"),
+                                        move || t_owned("Choose extensions"),
                                         false,
                                         false,
                                         move || open_empty(),
@@ -262,14 +258,14 @@ where
         .child({
             let detail_btn = choice(
                 Some(IconName::BarChart),
-                move || t_owned("详细统计"),
+                move || t_owned("Details"),
                 false,
                 false,
                 move || open_stats(),
             );
 
             apple_card_spaced(
-                move || t_owned("今日统计"),
+                move || t_owned("Today's usage"),
                 None::<SharedString>,
                 Some(IconName::Activity),
                 None,
@@ -301,7 +297,7 @@ where
                         let top_name = top
                             .first()
                             .map(|(e, _)| t_owned(&e.name))
-                            .unwrap_or_else(|| t_owned("暂无"));
+                            .unwrap_or_else(|| t_owned("No"));
 
                         let strip = view()
                             .flex_row()
@@ -315,14 +311,14 @@ where
                             ))
                             .child(kpi_metric(
                                 "today-popups",
-                                t_owned("今日弹出"),
+                                t_owned("Popups today"),
                                 today.popups.to_string(),
                                 if en { None } else { Some("次") },
                             ))
                             .child(kpi_sep())
                             .child(kpi_metric(
                                 "today-runs",
-                                t_owned("动作执行"),
+                                t_owned("Actions today"),
                                 total_runs.to_string(),
                                 if en { None } else { Some("次") },
                             ))
@@ -334,7 +330,7 @@ where
                                     .min_w(px(0.0))
                                     .gap(px(2.0))
                                     .child(
-                                        text(|| t_owned("最常使用"))
+                                        text(|| t_owned("Top action"))
                                             .text_size(px(11.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(text_muted),
@@ -411,26 +407,9 @@ where
         })
 }
 
-fn localize_menu_entry(entry: &mut crate::backend::MenuEntry) {
-    entry.title = t_owned(&entry.title).to_string();
-    for child in &mut entry.children {
-        localize_menu_entry(child);
-    }
-}
-
 fn preview_actions_from(snap: &AppSnapshot) -> Vec<ActionOffer> {
     if let Some(raw) = &snap.preview {
-        return raw
-            .iter()
-            .cloned()
-            .map(|mut a| {
-                a.title = t_owned(&a.title).to_string();
-                for child in &mut a.submenu {
-                    localize_menu_entry(child);
-                }
-                a
-            })
-            .collect();
+        return raw.clone();
     }
     let mut out = Vec::new();
     let mut separator = false;

@@ -9,9 +9,9 @@ use nsh_core::{element::input, prelude::*};
 use crate::{
     backend::{
         AppBackend, StoreSourceStatus,
-        store::{OFFICIAL_SOURCE_ID, OFFICIAL_SOURCE_NAME, OFFICIAL_STORE_INDEX_URL},
+        store::{OFFICIAL_SOURCE_ID, OFFICIAL_STORE_INDEX_URL},
     },
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::{apple_switch, choice, icon_button, modal_dialog},
         icons::IconName,
@@ -72,13 +72,13 @@ pub(super) fn store_sources_modal(
                         .min_w(px(0.0))
                         .gap(px(2.0))
                         .child(
-                            text(|| t_owned("管理扩展商店源"))
+                            text(|| t_owned("Manage Store Sources"))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_primary),
                         )
                         .child(
-                            text(|| t_owned("官方源始终启用；自定义源支持 HTTPS 或本地 127.0.0.1 / localhost 调试地址。"))
+                            text(|| t_owned("Official source stays enabled. Custom sources allow HTTPS or local 127.0.0.1 / localhost."))
                                 .text_size(px(11.5))
                                 .text_color(text_muted)
                                 .number_of_lines(2),
@@ -87,7 +87,7 @@ pub(super) fn store_sources_modal(
                 .child(
                     icon_button(
                         IconName::X,
-                        || t_owned("关闭"),
+                        || t_owned("Close"),
                         false,
                         false,
                         false,
@@ -123,7 +123,7 @@ pub(super) fn store_sources_modal(
                                 Some(st) if st.error.is_none() => format!(
                                     "{} {}",
                                     st.item_count,
-                                    tr("个扩展", "extensions")
+                                    t("extensions")
                                 ),
                                 Some(st) => st.error.clone().unwrap_or_default(),
                                 None => String::new(),
@@ -148,7 +148,7 @@ pub(super) fn store_sources_modal(
                                                     .items_center()
                                                     .gap(px(6.0))
                                                     .child(
-                                                        text(|| t_owned(OFFICIAL_SOURCE_NAME))
+                                                        text(|| t_owned("MioClip Official"))
                                                             .text_size(px(13.0))
                                                             .font_weight(FontWeight::SEMIBOLD)
                                                             .text_color(text_primary)
@@ -163,7 +163,7 @@ pub(super) fn store_sources_modal(
                                                                 theme().primary.opacity(0.14)
                                                             })
                                                             .child(
-                                                                text(|| t_owned("官方"))
+                                                                text(|| t_owned("Official"))
                                                                     .text_size(px(10.0))
                                                                     .font_weight(
                                                                         FontWeight::SEMIBOLD,
@@ -192,20 +192,20 @@ pub(super) fn store_sources_modal(
                             for src in sources {
                                 let st = status_for(&src.id);
                                 let status_line = match st.as_ref() {
-                                    _ if !src.enabled => tr("已停用", "Disabled"),
+                                    _ if !src.enabled => t("Disabled"),
                                     Some(s) if s.error.is_some() => {
                                         format!(
                                             "{}: {}",
-                                            tr("加载失败", "Failed"),
+                                            t("Load failed"),
                                             s.error.as_deref().unwrap_or("")
                                         )
                                     }
                                     Some(s) => format!(
                                         "{} {}",
                                         s.item_count,
-                                        tr("个扩展", "extensions")
+                                        t("extensions")
                                     ),
-                                    None => tr("未同步", "Not synced"),
+                                    None => t("Not synced"),
                                 };
                                 let has_err = src.enabled
                                     && st.as_ref().is_some_and(|s| s.error.is_some());
@@ -294,7 +294,7 @@ pub(super) fn store_sources_modal(
                                                 .child(
                                                     icon_button(
                                                         IconName::Edit,
-                                                        || t_owned("编辑"),
+                                                        || t_owned("Edit"),
                                                         false,
                                                         false,
                                                         false,
@@ -310,7 +310,7 @@ pub(super) fn store_sources_modal(
                                                 .child(
                                                     icon_button(
                                                         IconName::Trash,
-                                                        || t_owned("删除"),
+                                                        || t_owned("Delete"),
                                                         false,
                                                         true,
                                                         false,
@@ -365,9 +365,9 @@ pub(super) fn store_sources_modal(
                             .child(
                                 text(move || {
                                     if edit_id.get().is_some() {
-                                        t_owned("编辑自定义源")
+                                        t_owned("Edit custom source")
                                     } else {
-                                        t_owned("添加自定义源")
+                                        t_owned("Add custom source")
                                     }
                                 })
                                 .text_size(px(12.5))
@@ -386,7 +386,7 @@ pub(super) fn store_sources_modal(
                                     .bg(move || theme().background)
                                     .text_size(px(12.5))
                                     .text_color(text_primary)
-                                    .placeholder(t_owned("源名称，例如：团队扩展源").to_string())
+                                    .placeholder(t_owned("Source name, e.g. Team Store").to_string())
                                     .value(move || name_draft.get())
                                     .on_change(move |v: &str| name_draft.set(v.to_owned())),
                             )
@@ -403,7 +403,7 @@ pub(super) fn store_sources_modal(
                                     .text_size(px(12.0))
                                     .text_color(text_primary)
                                     .placeholder(
-                                        t_owned("https://example.com/index.json 或 http://127.0.0.1:8080/index.json")
+                                        t_owned("https://example.com/index.json or http://127.0.0.1:8080/index.json")
                                             .to_string(),
                                     )
                                     .value(move || url_draft.get())
@@ -445,9 +445,9 @@ pub(super) fn store_sources_modal(
                                             Some(IconName::Activity),
                                             move || {
                                                 if probing.get() {
-                                                    t_owned("测试中…")
+                                                    t_owned("Testing…")
                                                 } else {
-                                                    t_owned("测试连接")
+                                                    t_owned("Test")
                                                 }
                                             },
                                             false,
@@ -479,9 +479,7 @@ pub(super) fn store_sources_modal(
                                                                     let _ = name_draft
                                                                         .try_set(suggested);
                                                                 }
-                                                                let msg = tf(
-                                                                    "连接成功，共 %{n} 个扩展",
-                                                                    "Connected: %{n} extensions found",
+                                                                let msg = tf("Connected: %{n} extensions found",
                                                                     &[("n", &n)],
                                                                 );
                                                                 let _ = form_status
@@ -516,7 +514,7 @@ pub(super) fn store_sources_modal(
                                                         .justify_center()
                                                         .on_press(reset_form)
                                                         .child(
-                                                            text(|| t_owned("取消编辑"))
+                                                            text(|| t_owned("Cancel"))
                                                                 .text_size(px(12.0))
                                                                 .text_color(text_primary),
                                                         )
@@ -527,9 +525,9 @@ pub(super) fn store_sources_modal(
                                                     Some(IconName::Check),
                                                     move || {
                                                         if edit_id.get().is_some() {
-                                                            t_owned("保存")
+                                                            t_owned("Save")
                                                         } else {
-                                                            t_owned("添加")
+                                                            t_owned("Add")
                                                         }
                                                     },
                                                     true,

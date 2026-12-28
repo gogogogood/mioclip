@@ -17,7 +17,7 @@ use nsh_core::{
 
 use crate::{
     backend::ToolsLayoutItem,
-    i18n::{t_owned, tr},
+    i18n::{t, t_owned},
     ui::{
         controls::{apple_switch, button_tooltip, choice, icon_button, style_toolbar_button},
         icon_picker::{IconPickerState, IconPickerTarget},
@@ -489,7 +489,7 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
                     .on_press(move || sel_sep.set(Some(id_sep_sel.clone())))
                     .child(view().flex_1().h(px(1.0)).bg(move || theme().border))
                     .child(
-                        text(|| t_owned("分隔线"))
+                        text(|| t_owned("Divider"))
                             .text_size(px(10.5))
                             .text_color(text_muted),
                     )
@@ -498,7 +498,7 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
             .child(
                 icon_button(
                     IconName::Trash,
-                    move || t_owned("移除"),
+                    move || t_owned("Remove"),
                     false,
                     true,
                     false,
@@ -521,9 +521,9 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
                     .test_id(&toggle_tid)
                     .accessibility_label(move || {
                         Some(SharedString::from(if row_sig.with(|r| r.collapsed) {
-                            tr("展开文件夹", "Expand folder")
+                            t("Expand folder")
                         } else {
-                            tr("折叠文件夹", "Collapse folder")
+                            t("Collapse folder")
                         }))
                     })
                     .w(px(18.0))
@@ -567,11 +567,11 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
         .accessibility_label(move || {
             Some(SharedString::from(format!(
                 "{} {}",
-                t_owned("自定义图标"),
+                t_owned("Custom icon"),
                 row_sig.with(|r| r.item.title.clone())
             )))
         })
-        .tooltip(button_tooltip(move || t_owned("自定义图标")))
+        .tooltip(button_tooltip(move || t_owned("Custom icon")))
         .w(px(22.0))
         .h(px(22.0))
         .flex_shrink_0()
@@ -715,7 +715,7 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
                     .child(
                         icon_button(
                             IconName::Edit,
-                            move || t_owned("重命名文件夹"),
+                            move || t_owned("Rename folder"),
                             false,
                             false,
                             false,
@@ -731,7 +731,7 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
                     .child(
                         icon_button(
                             IconName::Trash,
-                            move || t_owned("删除"),
+                            move || t_owned("Delete"),
                             false,
                             true,
                             false,
@@ -841,7 +841,7 @@ fn render_tools_row(ctx: ToolsRowCtx) -> View {
                             let _ = crate::i18n::language();
                             untracked(|| {
                                 if hk_cur.trim().is_empty() {
-                                    text(|| SharedString::from(tr("设置快捷键", "Set shortcut")))
+                                    text(|| SharedString::from(t("Set shortcut")))
                                         .text_size(px(11.0))
                                         .text_color(text_muted)
                                         .into_element()
@@ -1003,10 +1003,8 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                 .flex_row()
                 .gap(px(2.0))
                 .px_2()
-                .accessibility_label(move || Some(SharedString::from(tr("新建", "New"))))
-                .tooltip(button_tooltip(move || {
-                    SharedString::from(tr("新建", "New"))
-                }))
+                .accessibility_label(move || Some(SharedString::from(t("New"))))
+                .tooltip(button_tooltip(move || SharedString::from(t("New"))))
                 .child(icon(IconName::Plus, 15.0, 2.0, move || theme().foreground))
                 .child(icon(IconName::ChevronDown, 11.0, 1.8, move || {
                     theme().muted_foreground
@@ -1018,7 +1016,7 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                 .child(
                     choice(
                         Some(IconName::FolderPlus),
-                        move || SharedString::from(tr("新建文件夹", "New folder")),
+                        move || SharedString::from(t("New folder")),
                         false,
                         false,
                         move || {
@@ -1055,7 +1053,7 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                 .child(
                     choice(
                         Some(IconName::SeparatorVertical),
-                        move || SharedString::from(tr("新建分隔符", "New divider")),
+                        move || SharedString::from(t("New divider")),
                         false,
                         false,
                         move || {
@@ -1117,7 +1115,7 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                     .text_size(px(13.0))
                     .text_color(move || theme().foreground)
                     .placeholder_color(Hsla::from(rgb(0x8E8E93)))
-                    .placeholder(|| t_owned("搜索工具命令…").to_string())
+                    .placeholder(|| t_owned("Search tool commands…").to_string())
                     .value(move || search.get())
                     .on_change(move |v: &str| search.set(v.to_string())),
             ),
@@ -1141,16 +1139,14 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                         .flex_wrap()
                         .px_1()
                         .child(
-                            text(|| t_owned("工具栏命令"))
+                            text(|| t_owned("Tools Bar commands"))
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || theme().muted_foreground),
                         )
                         .child(
                             text(|| {
-                                t_owned(
-                                    "拖动调整顺序或拖入文件夹；与扩展详情中的开关和快捷键实时同步",
-                                )
+                                t_owned("Drag to reorder or nest into folders; stays synced with extension settings")
                             })
                             .min_w(px(0.0))
                             .text_size(px(11.0))
@@ -1173,7 +1169,7 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                                     when(
                                         move || search_rows.with(|r| r.is_empty()),
                                         || {
-                                            text(|| t_owned("没有匹配的工具命令"))
+                                            text(|| t_owned("No matching tool commands"))
                                                 .py_6()
                                                 .px_2()
                                                 .text_size(px(13.0))
@@ -1230,7 +1226,7 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
                                     when(
                                         move || tree_rows.with(|r| r.is_empty()),
                                         || {
-                                            text(|| t_owned("暂无已启用的工具命令扩展"))
+                                            text(|| t_owned("No enabled extensions with commands"))
                                                 .py_6()
                                                 .px_2()
                                                 .text_size(px(13.0))

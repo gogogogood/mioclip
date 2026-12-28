@@ -574,12 +574,12 @@ pub(super) fn build_open_detached_bubble(
                                     let card_cbs = crate::ui::ui_engine::UiCallbacks {
                                         on_copy: Rc::new(move |txt| {
                                             if b_card_cp.copy_text(&txt) {
-                                                flash(t_owned("已复制"));
+                                                flash(t_owned("Copied"));
                                             }
                                         }),
                                         on_paste: Rc::new(move |txt| {
                                             if b_card_ps.paste_text(&txt) {
-                                                flash(t_owned("已粘贴"));
+                                                flash(t_owned("Pasted"));
                                             }
                                         }),
                                         on_speak: Rc::new(move |txt, lang| {
@@ -657,12 +657,12 @@ pub(super) fn build_open_detached_bubble(
                                                 ),
                                             };
                                             if ok {
-                                                flash(t_owned("已复制"));
+                                                flash(t_owned("Copied"));
                                             }
                                         },
                                         move |txt| {
                                             if b_ps.paste_text(&txt) {
-                                                flash(t_owned("已粘贴"));
+                                                flash(t_owned("Pasted"));
                                             }
                                         },
                                         close_self,
@@ -696,12 +696,12 @@ pub(super) fn build_open_detached_bubble(
                                                     ),
                                                 };
                                                 if ok {
-                                                    flash(t_owned("已复制"));
+                                                    flash(t_owned("Copied"));
                                                 }
                                             },
                                             move |txt| {
                                                 if b_ps_d.paste_text(&txt) {
-                                                    flash(t_owned("已粘贴"));
+                                                    flash(t_owned("Pasted"));
                                                 }
                                             },
                                             close_self,

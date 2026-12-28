@@ -4,7 +4,7 @@ use nsh_base::{button, theme};
 use nsh_core::{element::input, prelude::*};
 
 use crate::{
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::{choice, modal_dialog},
         icons::{IconName, icon},
@@ -54,17 +54,14 @@ impl RuleSubscriptionController {
                     .p_5()
                     .gap_3()
                     .child(
-                        text(|| SharedString::from(tr("从链接订阅规则集", "Subscribe via URL")))
+                        text(|| SharedString::from(t("Subscribe via URL")))
                             .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(text_primary),
                     )
                     .child(
                         text(|| {
-                            SharedString::from(tr(
-                                "输入 https:// 规则清单直链或 mioclip://subscribe-rules 链接。",
-                                "Enter an https:// rules JSON URL or mioclip://subscribe-rules link.",
-                            ))
+                            SharedString::from(t("Enter an https:// rules JSON URL or mioclip://subscribe-rules link."))
                         })
                         .text_size(px(12.5))
                         .text_color(text_muted),
@@ -79,7 +76,7 @@ impl RuleSubscriptionController {
                             .text_color(text_primary)
                             .placeholder_color(Hsla::from(rgb(0x8E8E93)))
                             .placeholder("https://raw.githubusercontent.com/.../rules.json")
-                            .label(move || SharedString::from(tr("订阅链接", "Subscription URL")))
+                            .label(move || SharedString::from(t("Subscription URL")))
                             .value(move || m.add_url.get())
                             .on_change(move |v: &str| {
                                 m.add_url.set(v.to_owned());
@@ -123,7 +120,7 @@ impl RuleSubscriptionController {
                                         let m = m_ua.clone();
                                         view().flex_row().justify_end().child(choice(
                                             None,
-                                            || t_owned("检查应用更新"),
+                                            || t_owned("Check for updates"),
                                             true,
                                             false,
                                             move || {
@@ -143,7 +140,7 @@ impl RuleSubscriptionController {
                             .gap_2()
                             .child(choice(
                                 None,
-                                || t_owned("取消"),
+                                || t_owned("Cancel"),
                                 false,
                                 false,
                                 move || m_can.add_open.set(false),
@@ -152,9 +149,9 @@ impl RuleSubscriptionController {
                                 None,
                                 move || {
                                     if m_lbl.busy.get() {
-                                        SharedString::from(tr("正在解析…", "Checking…"))
+                                        SharedString::from(t("Checking…"))
                                     } else {
-                                        SharedString::from(tr("下一步", "Inspect"))
+                                        SharedString::from(t("Inspect"))
                                     }
                                 },
                                 true,
@@ -286,7 +283,7 @@ impl RuleSubscriptionController {
                 } else if let Some(u) = &sub.url {
                     u.clone()
                 } else {
-                    tr("本地规则文件", "Local rule file")
+                    t("Local rule file")
                 };
                 let incomp_count = sub.incompatible_count;
                 let is_existing = prev.existing;
@@ -331,9 +328,7 @@ impl RuleSubscriptionController {
                     )
                     .child((incomp_count > 0).then(|| {
                         let m_u = m_upd.clone();
-                        let banner_msg = tf(
-                            "有 %{count} 条规则需要更新 MioClip 后才可启用，其余规则可正常安装。",
-                            "%{count} rule(s) require a newer MioClip; other rules can be installed normally.",
+                        let banner_msg = tf("%{count} rule(s) require a newer MioClip; other rules can be installed normally.",
                             &[("count", &incomp_count)],
                         );
                         view()
@@ -354,7 +349,7 @@ impl RuleSubscriptionController {
                             )
                             .child(choice(
                                 None,
-                                || t_owned("检查应用更新"),
+                                || t_owned("Check for updates"),
                                 false,
                                 false,
                                 move || {
@@ -372,7 +367,7 @@ impl RuleSubscriptionController {
                             .gap_2()
                             .child(choice(
                                 None,
-                                || t_owned("取消"),
+                                || t_owned("Cancel"),
                                 false,
                                 false,
                                 move || m_no.confirm_preview(false),
@@ -381,9 +376,9 @@ impl RuleSubscriptionController {
                                 None,
                                 move || {
                                     if is_existing {
-                                        SharedString::from(tr("确认更新订阅", "Update subscription"))
+                                        SharedString::from(t("Update subscription"))
                                     } else {
-                                        SharedString::from(tr("确认订阅", "Subscribe"))
+                                        SharedString::from(t("Subscribe"))
                                     }
                                 },
                                 true,
@@ -433,7 +428,7 @@ impl RuleSubscriptionController {
                     .p_5()
                     .gap_3()
                     .child(
-                        text(|| SharedString::from(tr("修改订阅地址", "Edit subscription URL")))
+                        text(|| SharedString::from(t("Edit subscription URL")))
                             .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(text_primary),
@@ -445,7 +440,7 @@ impl RuleSubscriptionController {
                             .rounded_lg()
                             .text_size(px(13.0))
                             .text_color(text_primary)
-                            .label(move || SharedString::from(tr("订阅地址", "Subscription URL")))
+                            .label(move || SharedString::from(t("Subscription URL")))
                             .value(move || draft.get())
                             .on_change(move |v: &str| {
                                 draft.set(v.to_owned());
@@ -486,7 +481,7 @@ impl RuleSubscriptionController {
                                         let m = m_ua.clone();
                                         view().flex_row().justify_end().child(choice(
                                             None,
-                                            || t_owned("检查应用更新"),
+                                            || t_owned("Check for updates"),
                                             true,
                                             false,
                                             move || {
@@ -507,7 +502,7 @@ impl RuleSubscriptionController {
                             .gap_2()
                             .child(choice(
                                 None,
-                                || t_owned("取消"),
+                                || t_owned("Cancel"),
                                 false,
                                 false,
                                 move || {
@@ -519,9 +514,9 @@ impl RuleSubscriptionController {
                                 None,
                                 move || {
                                     if m_busy_lbl.edit_busy.get() {
-                                        SharedString::from(tr("保存中…", "Saving…"))
+                                        SharedString::from(t("Saving…"))
                                     } else {
-                                        SharedString::from(tr("保存并同步", "Save & sync"))
+                                        SharedString::from(t("Save & sync"))
                                     }
                                 },
                                 true,
@@ -564,9 +559,11 @@ impl RuleSubscriptionController {
                                     .text_color(text_primary),
                             )
                             .child(
-                                text(r.compat_reason.clone().unwrap_or_else(|| {
-                                    tr("需升级应用版本", "Requires newer MioClip")
-                                }))
+                                text(
+                                    r.compat_reason
+                                        .clone()
+                                        .unwrap_or_else(|| t("Requires newer MioClip")),
+                                )
                                 .text_size(px(11.5))
                                 .text_color(warning_color),
                             ),
@@ -580,8 +577,7 @@ impl RuleSubscriptionController {
                 {
                     parse_error_info(err).1
                 } else {
-                    tr(
-                        "此订阅包含使用新版本规则能力的条目。升级 MioClip 前，其余已兼容规则仍可继续使用。",
+                    t(
                         "This subscription includes rules targeting a newer MioClip release. Compatible rules continue working normally.",
                     )
                 };
@@ -603,17 +599,12 @@ impl RuleSubscriptionController {
                             .gap(px(10.0))
                             .child(icon(IconName::ShieldAlert, 20.0, 1.8, warning_color))
                             .child(
-                                text(|| {
-                                    SharedString::from(tr(
-                                        "需要升级 MioClip",
-                                        "MioClip update required",
-                                    ))
-                                })
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_size(px(16.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(text_primary),
+                                text(|| SharedString::from(t("MioClip update required")))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(text_primary),
                             ),
                     )
                     .child(text(desc_txt).text_size(px(12.5)).text_color(text_muted))
@@ -626,14 +617,14 @@ impl RuleSubscriptionController {
                             .gap_2()
                             .child(choice(
                                 None,
-                                || SharedString::from(tr("稍后再说", "Later")),
+                                || SharedString::from(t("Later")),
                                 false,
                                 false,
                                 move || m_close_btn.compat_target.set(None),
                             ))
                             .child(choice(
                                 None,
-                                || t_owned("检查应用更新"),
+                                || t_owned("Check for updates"),
                                 true,
                                 false,
                                 move || {
@@ -673,9 +664,7 @@ impl RuleSubscriptionController {
                     .p_5()
                     .gap_3()
                     .child(
-                        text(tf(
-                            "移除订阅 \"%{name}\"？",
-                            "Remove \"%{name}\"?",
+                        text(tf("Remove \"%{name}\"?",
                             &[("name", &sub_name)],
                         ))
                         .text_size(px(16.0))
@@ -684,10 +673,7 @@ impl RuleSubscriptionController {
                     )
                     .child(
                         text(|| {
-                            SharedString::from(tr(
-                                "移除后将停用该订阅包含的所有规则，您可以随时重新添加。",
-                                "All rules in this subscription will stop applying until subscribed again.",
-                            ))
+                            SharedString::from(t("All rules in this subscription will stop applying until subscribed again."))
                         })
                         .text_size(px(12.5))
                         .text_color(text_muted),
@@ -700,14 +686,14 @@ impl RuleSubscriptionController {
                             .gap_2()
                             .child(choice(
                                 None,
-                                || t_owned("取消"),
+                                || t_owned("Cancel"),
                                 false,
                                 false,
                                 move || m_no.delete_target.set(None),
                             ))
                             .child(choice(
                                 None,
-                                || t_owned("移除"),
+                                || t_owned("Remove"),
                                 true,
                                 false,
                                 move || {

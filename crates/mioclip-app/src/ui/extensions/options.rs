@@ -124,7 +124,7 @@ pub(super) fn render_options_panel(
                 .gap_2()
                 .child(choice(
                     None,
-                    || t_owned("保存设置"),
+                    || t_owned("Save settings"),
                     true,
                     false,
                     move || {
@@ -138,13 +138,14 @@ pub(super) fn render_options_panel(
                             }
                             on_save("options", &payload, true);
                         } else {
-                            let _ = option_error.try_set(Some(t_owned("保存失败").to_string()));
+                            let _ = option_error
+                                .try_set(Some(t_owned("Could not save settings").to_string()));
                         }
                     },
                 ))
                 .child(choice(
                     None,
-                    || t_owned("取消更改"),
+                    || t_owned("Cancel"),
                     false,
                     false,
                     move || {
@@ -530,7 +531,7 @@ fn render_option_field(
                     )
                     .child(choice(
                         Some(IconName::Folder),
-                        || t_owned("浏览"),
+                        || t_owned("Browse"),
                         false,
                         false,
                         move || {
@@ -572,9 +573,10 @@ fn render_option_field(
                     .masked(true)
                     .placeholder(move || {
                         if configured {
-                            t_owned("已配置（留空保持不变，输入新值覆盖）").to_string()
+                            t_owned("Configured (leave blank to keep, or enter new value)")
+                                .to_string()
                         } else {
-                            t_owned("输入密钥...").to_string()
+                            t_owned("Enter secret...").to_string()
                         }
                     })
                     .label(label_str)
@@ -593,7 +595,7 @@ fn render_option_field(
             if configured {
                 row = row.child(choice(
                     None,
-                    || t_owned("清除"),
+                    || t_owned("Clear"),
                     false,
                     false,
                     move || {
@@ -606,7 +608,7 @@ fn render_option_field(
             let clear_notice = when(
                 move || configured && drafts.get().get(&fid_hint).is_some_and(|v| v.is_empty()),
                 || {
-                    text(|| t_owned("已标记清除，保存设置后生效。"))
+                    text(|| t_owned("Marked to clear; save settings to apply."))
                         .text_size(px(11.5))
                         .text_color(text_muted)
                 },

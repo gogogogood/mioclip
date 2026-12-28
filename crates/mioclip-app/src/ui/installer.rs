@@ -13,7 +13,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, BatchUpdatePreview, InstallPreview},
-    i18n::{english, tf, tr},
+    i18n::{english, t, tf},
     ui::{
         controls::{choice, modal_dialog, style_toolbar_button},
         icons::{IconName, icon},
@@ -239,14 +239,11 @@ impl InstallerController {
                 return;
             };
             if file.status != PickedStatus::Read {
-                me.set_error(tr(
-                    "扩展包过大（最大 8 MB）",
-                    "Extension package exceeds 8 MB limit",
-                ));
+                me.set_error(t("Extension package exceeds 8 MB limit"));
                 return;
             }
             let b64 = STANDARD.encode(&*file.data);
-            me.prepare_with("bytes", b64, tr("正在检查扩展包…", "Inspecting package…"))
+            me.prepare_with("bytes", b64, t("Inspecting package…"))
                 .await;
         });
     }
@@ -258,20 +255,13 @@ impl InstallerController {
         let raw = self.url.get_untracked().trim().to_owned();
         let lower = raw.to_ascii_lowercase();
         if !lower.starts_with("http://") && !lower.starts_with("https://") {
-            self.set_error(tr(
-                "请输入以 http:// 或 https:// 开头的链接",
-                "Enter an http:// or https:// URL",
-            ));
+            self.set_error(t("Enter an http:// or https:// URL"));
             return;
         }
         let me = self.clone();
         self.spawn_task(async move {
             let ok = me
-                .prepare_with(
-                    "url",
-                    raw,
-                    tr("正在下载并检查扩展…", "Downloading and inspecting…"),
-                )
+                .prepare_with("url", raw, t("Downloading and inspecting…"))
                 .await;
             if ok {
                 let _ = me.link.try_set(false);
@@ -286,12 +276,8 @@ impl InstallerController {
         }
         let me = self.clone();
         self.spawn_task(async move {
-            me.prepare_with(
-                "url",
-                url,
-                tr("正在下载并检查扩展…", "Downloading and inspecting…"),
-            )
-            .await;
+            me.prepare_with("url", url, t("Downloading and inspecting…"))
+                .await;
         });
     }
 
@@ -301,8 +287,7 @@ impl InstallerController {
         }
         let me = self.clone();
         self.spawn_task(async move {
-            me.prepare_with("drop", uri, tr("正在检查扩展包…", "Inspecting package…"))
-                .await;
+            me.prepare_with("drop", uri, t("Inspecting package…")).await;
         });
     }
 
@@ -312,12 +297,8 @@ impl InstallerController {
         }
         let me = self.clone();
         self.spawn_task(async move {
-            me.prepare_with(
-                "snippet",
-                snippet,
-                tr("正在解析扩展片段…", "Inspecting snippet…"),
-            )
-            .await;
+            me.prepare_with("snippet", snippet, t("Inspecting snippet…"))
+                .await;
         });
     }
 
@@ -326,10 +307,7 @@ impl InstallerController {
             return;
         }
         let me = self.clone();
-        let label = format!(
-            "{} {ext_name}…",
-            tr("正在检查更新：", "Checking update for")
-        );
+        let label = format!("{} {ext_name}…", t("Checking update for"));
         self.spawn_task(async move {
             me.prepare_with("update", ext_id, label).await;
         });
@@ -373,9 +351,7 @@ impl InstallerController {
         self.spawn_task(async move {
             if accept {
                 let _ = me.busy.try_set(true);
-                let _ = me
-                    .busy_label
-                    .try_set(tr("正在安装扩展…", "Installing extension…"));
+                let _ = me.busy_label.try_set(t("Installing extension…"));
             }
             let res = me.backend.finish_install(prev.ticket, accept).await;
             if accept {
@@ -383,7 +359,7 @@ impl InstallerController {
                 let _ = me.busy_label.try_set(String::new());
                 match res {
                     Ok(()) => {
-                        me.set_info(format!("{} {}", tr("已安装", "Installed"), prev.name));
+                        me.set_info(format!("{} {}", t("Installed"), prev.name));
                         (me.on_refresh)();
                     }
                     Err(e) => me.set_error(e),
@@ -399,10 +375,9 @@ impl InstallerController {
         let me = self.clone();
         let _ = self.menu.try_set(false);
         let _ = self.busy.try_set(true);
-        let _ = self.busy_label.try_set(tr(
-            "正在检查所有云端扩展更新…",
-            "Checking all cloud extensions for updates…",
-        ));
+        let _ = self
+            .busy_label
+            .try_set(t("Checking all cloud extensions for updates…"));
         let _ = self.message.try_set(None);
         self.spawn_task(async move {
             let res = me.backend.prepare_update_all().await;
@@ -411,14 +386,10 @@ impl InstallerController {
             match res {
                 Ok(batch) => {
                     if batch.checked == 0 {
-                        me.set_info(tr(
-                            "暂无可在线更新的云端扩展。",
-                            "No cloud extensions to update.",
-                        ));
+                        me.set_info(t("No cloud extensions to update."));
                     } else if batch.updates.is_empty() {
                         if let Some(first_fail) = batch.failed.first() {
                             me.set_error(tf(
-                                "%{count} 个云端扩展检查失败：%{error}",
                                 "Failed to check %{count} extension(s): %{error}",
                                 &[
                                     ("count", &batch.failed.len()),
@@ -427,7 +398,6 @@ impl InstallerController {
                             ));
                         } else {
                             me.set_info(tf(
-                                "全部 %{count} 个云端扩展已是最新版本。",
                                 "All %{count} cloud extension(s) are up to date.",
                                 &[("count", &batch.checked)],
                             ));
@@ -458,9 +428,7 @@ impl InstallerController {
         self.spawn_task(async move {
             if accept {
                 let _ = me.busy.try_set(true);
-                let _ = me
-                    .busy_label
-                    .try_set(tr("正在更新云端扩展…", "Updating cloud extensions…"));
+                let _ = me.busy_label.try_set(t("Updating cloud extensions…"));
             }
             let res = me
                 .backend
@@ -474,16 +442,16 @@ impl InstallerController {
                         if done.failed.is_empty() {
                             me.set_info(format!(
                                 "{} {} {}",
-                                tr("已更新", "Updated"),
+                                t("Updated"),
                                 done.updated,
-                                tr("个扩展", "extension(s)")
+                                t("extension(s)")
                             ));
                         } else {
                             me.set_error(format!(
                                 "{} {}, {} {}",
-                                tr("已更新", "Updated"),
+                                t("Updated"),
                                 done.updated,
-                                tr("失败", "failed"),
+                                t("failed"),
                                 done.failed.len()
                             ));
                         }
@@ -501,10 +469,7 @@ impl InstallerController {
             return;
         }
         if uris.len() + links.len() != 1 {
-            self.set_error(tr(
-                "请一次拖入一个扩展包。",
-                "Drop one extension at a time.",
-            ));
+            self.set_error(t("Drop one extension at a time."));
             return;
         }
         if let Some(uri) = uris.first() {
@@ -515,10 +480,7 @@ impl InstallerController {
             {
                 self.prepare_drop_uri(uri.clone());
             } else {
-                self.set_error(tr(
-                    "请选择不超过 8 MB 的扩展压缩包。",
-                    "Choose an extension archive up to 8 MB.",
-                ));
+                self.set_error(t("Choose an extension archive up to 8 MB."));
             }
             return;
         }
@@ -527,10 +489,7 @@ impl InstallerController {
             if lower.starts_with("http://") || lower.starts_with("https://") {
                 self.prepare_url(link.clone());
             } else {
-                self.set_error(tr(
-                    "请输入以 http:// 或 https:// 开头的链接",
-                    "Enter an http:// or https:// URL",
-                ));
+                self.set_error(t("Enter an http:// or https:// URL"));
             }
         }
     }
@@ -545,12 +504,10 @@ impl InstallerController {
             .flex_row()
             .gap(px(4.0))
             .px(px(10.0))
-            .accessibility_label(move || {
-                Some(SharedString::from(tr("安装扩展", "Install extension")))
-            })
+            .accessibility_label(move || Some(SharedString::from(t("Install extension"))))
             .disabled(move || disabled_rx.get())
             .child(
-                text(move || SharedString::from(tr("安装扩展", "Install extension")))
+                text(move || SharedString::from(t("Install extension")))
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || theme().foreground),
@@ -584,14 +541,14 @@ impl InstallerController {
                     .gap(px(4.0))
                     .child(choice(
                         Some(IconName::Folder),
-                        move || SharedString::from(tr("从本地文件安装", "Install from file")),
+                        move || SharedString::from(t("Install from file")),
                         false,
                         false,
                         move || me_file.choose_file(),
                     ))
                     .child(choice(
                         Some(IconName::AppWindow),
-                        move || SharedString::from(tr("从链接安装", "Install from link")),
+                        move || SharedString::from(t("Install from link")),
                         false,
                         false,
                         move || me_link.open_link(None),
@@ -610,12 +567,12 @@ impl InstallerController {
                     let s = if m_txt.busy.get() {
                         let lbl = m_txt.busy_label.get();
                         if lbl.is_empty() {
-                            tr("正在处理扩展包…", "Processing package…")
+                            t("Processing package…")
                         } else {
                             lbl
                         }
                     } else if m_txt.hover.get() {
-                        tr("松开以检查扩展包", "Drop to inspect")
+                        t("Drop to inspect")
                     } else {
                         m_txt.message.get().map(|(_, m)| m).unwrap_or_default()
                     };
@@ -661,7 +618,6 @@ impl InstallerController {
                 let me_cancel = me_body.clone();
                 let me_go = me_body.clone();
                 let desc = tf(
-                    "该扩展需要 MioClip v%{req_ver} 或更高版本，当前主程序版本为 v%{cur_ver}，暂时无法安装或更新。请先更新 MioClip。",
                     "This extension requires MioClip v%{req_ver} or later, but you are currently running v%{cur_ver}. Update MioClip first to install or update it.",
                     &[("req_ver", &req_ver), ("cur_ver", &cur_ver)],
                 );
@@ -701,15 +657,10 @@ impl InstallerController {
                                 view()
                                     .gap(px(2.0))
                                     .child(
-                                        text(|| {
-                                            SharedString::from(tr(
-                                                "需要更新 MioClip",
-                                                "MioClip Update Required",
-                                            ))
-                                        })
-                                        .text_size(px(15.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(text_primary),
+                                        text(|| SharedString::from(t("MioClip Update Required")))
+                                            .text_size(px(15.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(text_primary),
                                     )
                                     .child(
                                         text(SharedString::from(format!(
@@ -735,7 +686,7 @@ impl InstallerController {
                             .child(
                                 choice(
                                     None,
-                                    move || SharedString::from(tr("关闭", "Close")),
+                                    move || SharedString::from(t("Close")),
                                     false,
                                     false,
                                     move || {
@@ -747,9 +698,7 @@ impl InstallerController {
                             .child(
                                 choice(
                                     Some(IconName::ArrowUp),
-                                    move || {
-                                        SharedString::from(tr("前往检查更新", "Check for updates"))
-                                    },
+                                    move || SharedString::from(t("Check for updates")),
                                     true,
                                     false,
                                     move || {
@@ -793,7 +742,7 @@ impl InstallerController {
                     .p_5()
                     .gap_3()
                     .child(
-                        text(|| SharedString::from(tr("从链接安装", "Install from link")))
+                        text(|| SharedString::from(t("Install from link")))
                             .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(text_primary),
@@ -811,7 +760,7 @@ impl InstallerController {
                             .text_color(text_primary)
                             .placeholder_color(Hsla::from(rgb(0x8E8E93)))
                             .placeholder("https://…/example.mioclipextz")
-                            .label(move || SharedString::from(tr("安装链接", "Install link")))
+                            .label(move || SharedString::from(t("Install link")))
                             .value(move || me.url.get())
                             .on_change(move |v: &str| me.url.set(v.to_owned()))
                             .on_submit(move |_: &str| me_sub.submit_link()),
@@ -819,7 +768,7 @@ impl InstallerController {
                     .child(when(
                         move || me_busy.busy.get(),
                         || {
-                            text(|| SharedString::from(tr("正在处理…", "Working…")))
+                            text(|| SharedString::from(t("Working…")))
                                 .text_size(px(12.0))
                                 .text_color(text_muted)
                         },
@@ -849,14 +798,14 @@ impl InstallerController {
                             .gap_2()
                             .child(choice(
                                 None,
-                                move || SharedString::from(tr("取消", "Cancel")),
+                                move || SharedString::from(t("Cancel")),
                                 false,
                                 false,
                                 move || me_cancel.link.set(false),
                             ))
                             .child(choice(
                                 None,
-                                move || SharedString::from(tr("检查扩展", "Inspect package")),
+                                move || SharedString::from(t("Inspect package")),
                                 true,
                                 false,
                                 {
@@ -893,7 +842,7 @@ impl InstallerController {
                     v.map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
-                        .unwrap_or_else(|| tr("版本未知", "Unknown version"))
+                        .unwrap_or_else(|| t("Unknown version"))
                 };
                 let ver_text = if !prev.existing {
                     fmt_ver(prev.version.as_deref())
@@ -904,16 +853,12 @@ impl InstallerController {
                         fmt_ver(prev.version.as_deref())
                     );
                     match replace_kind {
-                        PreviewReplaceKind::SameVersion => tf(
-                            "%{base}（同版本覆盖）",
-                            "%{base} (Overwrite same version)",
-                            &[("base", &base)],
-                        ),
-                        PreviewReplaceKind::Downgrade => tf(
-                            "%{base}（降级覆盖）",
-                            "%{base} (Downgrade overwrite)",
-                            &[("base", &base)],
-                        ),
+                        PreviewReplaceKind::SameVersion => {
+                            tf("%{base} (Overwrite same version)", &[("base", &base)])
+                        }
+                        PreviewReplaceKind::Downgrade => {
+                            tf("%{base} (Downgrade overwrite)", &[("base", &base)])
+                        }
                         PreviewReplaceKind::New | PreviewReplaceKind::Upgrade => base,
                     }
                 };
@@ -950,17 +895,14 @@ impl InstallerController {
                             .child(
                                 text(
                                     prev.source
-                                        .unwrap_or_else(|| tr("本地文件", "Local file")),
+                                        .unwrap_or_else(|| t("Local file")),
                                 )
                                 .text_size(px(12.0))
                                 .text_color(text_muted),
                             )
                             .child(
                                 text(|| {
-                                    SharedString::from(tr(
-                                        "扩展可以运行脚本和访问网络。请只安装信任的扩展。",
-                                        "Extensions can run scripts and access the network. Only install trusted packages.",
-                                    ))
+                                    SharedString::from(t("Extensions can run scripts and access the network. Only install trusted packages."))
                                 })
                                 .text_size(px(13.0))
                                 .text_color(text_primary),
@@ -969,7 +911,7 @@ impl InstallerController {
                     .child(when(
                         move || me_busy.busy.get(),
                         || {
-                            text(|| SharedString::from(tr("正在处理…", "Working…")))
+                            text(|| SharedString::from(t("Working…")))
                                 .text_size(px(12.0))
                                 .text_color(text_muted)
                         },
@@ -999,7 +941,7 @@ impl InstallerController {
                             .gap_2()
                             .child(choice(
                                 None,
-                                move || SharedString::from(tr("取消", "Cancel")),
+                                move || SharedString::from(t("Cancel")),
                                 false,
                                 false,
                                 move || me_no.confirm_install(false),
@@ -1008,12 +950,12 @@ impl InstallerController {
                                 None,
                                 move || {
                                     SharedString::from(match replace_kind {
-                                        PreviewReplaceKind::New => tr("确认安装", "Install"),
+                                        PreviewReplaceKind::New => t("Install"),
                                         PreviewReplaceKind::SameVersion
                                         | PreviewReplaceKind::Downgrade => {
-                                            tr("确认覆盖", "Overwrite")
+                                            t("Overwrite")
                                         }
-                                        PreviewReplaceKind::Upgrade => tr("确认替换", "Replace"),
+                                        PreviewReplaceKind::Upgrade => t("Replace"),
                                     })
                                 },
                                 true,
@@ -1053,7 +995,7 @@ impl InstallerController {
                 let format_batch_ver = |v: Option<&str>| -> String {
                     v.filter(|s| !s.is_empty())
                         .map(|s| format!("v{}", s.trim_start_matches(['v', 'V'])))
-                        .unwrap_or_else(|| tr("未知", "?"))
+                        .unwrap_or_else(|| t("?"))
                 };
                 let mut list = view().gap_2().pr_1();
                 for item in &batch.updates {
@@ -1199,7 +1141,6 @@ impl InstallerController {
                         text(move || {
                             let k = cnt_txt();
                             SharedString::from(tf(
-                                "已选 %{k} / %{total}",
                                 "%{k} of %{total} selected",
                                 &[("k", &k), ("total", &total)],
                             ))
@@ -1216,7 +1157,7 @@ impl InstallerController {
                             .child(
                                 choice(
                                     None,
-                                    move || SharedString::from(tr("全选", "Select all")),
+                                    move || SharedString::from(t("Select all")),
                                     false,
                                     move || cnt_all_dis() == total,
                                     move || {
@@ -1228,7 +1169,7 @@ impl InstallerController {
                             .child(
                                 choice(
                                     None,
-                                    move || SharedString::from(tr("反选", "Invert")),
+                                    move || SharedString::from(t("Invert")),
                                     false,
                                     false,
                                     move || {
@@ -1273,12 +1214,10 @@ impl InstallerController {
                 let updates_empty = batch.updates.is_empty();
                 let count = batch.updates.len();
                 let heading = tf(
-                    "发现 %{count} 个云端扩展更新",
                     "%{count} cloud extension update(s) available",
                     &[("count", &count)],
                 );
                 let subtitle = tf(
-                    "共检查 %{checked} 个云端扩展，%{up_to_date} 个已是最新",
                     "Checked %{checked} cloud extension(s), %{up_to_date} up to date",
                     &[
                         ("checked", &batch.checked),
@@ -1344,7 +1283,7 @@ impl InstallerController {
                             ))
                             .child(choice(
                                 None,
-                                move || SharedString::from(tr("取消", "Cancel")),
+                                move || SharedString::from(t("Cancel")),
                                 false,
                                 false,
                                 move || me_no.confirm_update_all(false),
@@ -1357,9 +1296,9 @@ impl InstallerController {
                                     move || {
                                         let k = cnt_lbl();
                                         SharedString::from(if k > 0 {
-                                            tf("更新 (%{k})", "Update (%{k})", &[("k", &k)])
+                                            tf("Update (%{k})", &[("k", &k)])
                                         } else {
-                                            tr("更新", "Update")
+                                            t("Update")
                                         })
                                     },
                                     true,

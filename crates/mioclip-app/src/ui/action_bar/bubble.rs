@@ -335,8 +335,8 @@ fn pin_toggle_btn(
     dark_surface: bool,
     on_toggle_top: Rc<dyn Fn()>,
 ) -> View {
-    let tip_pin: SharedString = tr("置顶窗口", "Always on top").into();
-    let tip_unpin: SharedString = tr("取消置顶", "Unpin (keep window)").into();
+    let tip_pin: SharedString = t("Always on top").into();
+    let tip_unpin: SharedString = t("Unpin (keep window)").into();
     let hover_bg = if dark_surface {
         AdaptiveColor::from(rgb(0xFFFFFF).opacity(0.14))
     } else {
@@ -571,13 +571,13 @@ fn render_result_bubble_inner(
     anim: Option<&Motion>,
 ) -> View {
     let (card_w, card_h) = result_bubble_size_for(&state, detached);
-    let copy_tip: SharedString = tr("复制", "Copy").into();
-    let paste_tip: SharedString = tr("点击直接粘贴", "Click to paste").into();
-    let pin_tip: SharedString = tr("钉住", "Pin").into();
-    let pinned_lbl: SharedString = tr("已置顶", "Pinned").into();
-    let detached_lbl: SharedString = tr("独立窗口", "Detached").into();
-    let result_lbl: SharedString = tr("结果", "Result").into();
-    let close_tip: SharedString = tr("关闭", "Close").into();
+    let copy_tip: SharedString = t("Copy").into();
+    let paste_tip: SharedString = t("Click to paste").into();
+    let pin_tip: SharedString = t("Pin").into();
+    let pinned_lbl: SharedString = t("Pinned").into();
+    let detached_lbl: SharedString = t("Detached").into();
+    let result_lbl: SharedString = t("Result").into();
+    let close_tip: SharedString = t("Close").into();
     let allow_pin_btn = state.window.allow_pin_button(detached);
     let is_fail_pill = !state.ok && state.text.trim().is_empty();
     let is_large = state.large && state.ok;
@@ -608,7 +608,7 @@ fn render_result_bubble_inner(
     }
 
     let mut v = if is_fail_pill {
-        let fail_lbl: SharedString = tr("操作失败", "Failed").into();
+        let fail_lbl: SharedString = t("Failed").into();
         view()
             .test_id("result-bubble")
             .h(px(35.0))
@@ -765,7 +765,7 @@ fn render_result_bubble_inner(
                     .unwrap_or_else(|| card_title_fallback.clone())
             }
         };
-        let back_tip: SharedString = tr("返回", "Back").into();
+        let back_tip: SharedString = t("Back").into();
         let back_btn_el = when(
             move || sess_for_back_vis.stack_depth_sig.get() > 1,
             move || {
@@ -796,9 +796,9 @@ fn render_result_bubble_inner(
             })
         };
         let show_settings_btn = state.window.allow_settings_button();
-        let settings_tip: SharedString = tr("设置", "Settings").into();
+        let settings_tip: SharedString = t("Settings").into();
         let sess_for_help = session.clone();
-        let help_label: SharedString = tr("帮助说明", "Help").into();
+        let help_label: SharedString = t("Help").into();
         let help_btn_el = dynamic(move || {
             let help_opt = sess_for_help
                 .top_meta_sig
@@ -1180,7 +1180,7 @@ fn render_result_bubble_inner(
         let copy_svg = image_svg.clone();
         let copy_data_uri = image_data_uri.clone();
         let copy_file_path = image_file_path.clone();
-        let copy_img_tip: SharedString = tr("复制图片", "Copy image").into();
+        let copy_img_tip: SharedString = t("Copy image").into();
         let caption_text = truncate_result_text(&text_to_copy, 120, 1);
         let on_copy_img = Rc::clone(&on_copy);
         let on_pin_img = on_pin.clone();

@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 
 use crate::backend::iconify::parse_iconify_id;
 use crate::backend::{ActionOffer, MenuEntry};
-use crate::i18n::{english, t_owned, tr};
+use crate::i18n::{english, t};
 use crate::ui::controls::{button_tooltip, button_tooltip_with_delay};
 use crate::ui::icons::{IconName, icon, render_resolved_icon, resolve_icon_name, valid_inline_svg};
 use crate::ui::surface::text_primary;

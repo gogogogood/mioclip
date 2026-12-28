@@ -12,7 +12,7 @@ use nsh_base::{
 use nsh_core::prelude::*;
 
 use crate::backend::TokenChoice;
-use crate::i18n::{t_owned, tr};
+use crate::i18n::{t, t_owned};
 use crate::ui::icons::{IconName, icon};
 use crate::ui::surface::{is_frosted_glass, text_muted, text_primary};
 
@@ -93,12 +93,12 @@ pub fn apple_token_picker(
         })
         .active(|s| s.opacity(0.72))
         .focus_visible(|s| s.border_color(move || theme().primary))
-        .accessibility_label(move || Some(SharedString::from(tr("插入变量", "Insert variable"))))
+        .accessibility_label(move || Some(SharedString::from(t("Insert variable"))))
         .child(icon(IconName::Plus, 11.0, 2.2, || {
             AdaptiveColor::rgb(0x007AFF, 0x64B5FF)
         }))
         .child(
-            text(move || SharedString::from(tr("插入变量", "Insert variable")))
+            text(move || SharedString::from(t("Insert variable")))
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .number_of_lines(1)
@@ -885,7 +885,15 @@ pub fn apple_segmented(
     disabled: impl Fn() -> bool + 'static,
     on_change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
-    apple_segmented_inner(small, width, false, options, selected_value, disabled, on_change)
+    apple_segmented_inner(
+        small,
+        width,
+        false,
+        options,
+        selected_value,
+        disabled,
+        on_change,
+    )
 }
 
 pub fn apple_segmented_auto(
@@ -895,7 +903,15 @@ pub fn apple_segmented_auto(
     disabled: impl Fn() -> bool + 'static,
     on_change: impl Fn(&str) + 'static,
 ) -> impl IntoElement {
-    apple_segmented_inner(small, None, true, options, selected_value, disabled, on_change)
+    apple_segmented_inner(
+        small,
+        None,
+        true,
+        options,
+        selected_value,
+        disabled,
+        on_change,
+    )
 }
 
 fn apple_segmented_inner(
@@ -1051,10 +1067,8 @@ fn apple_segmented_inner(
                         false
                     }
                 };
-                if changed {
-                    if let Some(rev) = untracked(|| layout_ready.try_get()) {
-                        let _ = layout_ready.try_set(rev.wrapping_add(1));
-                    }
+                if changed && let Some(rev) = untracked(|| layout_ready.try_get()) {
+                    let _ = layout_ready.try_set(rev.wrapping_add(1));
                 }
             })
             .style_when(
@@ -1108,7 +1122,7 @@ fn apple_segmented_inner(
                 move || {
                     let mut d = update_indicator_dot(5.5)
                         .accessible(true)
-                        .label(move || crate::i18n::t_owned("发现新版本"));
+                        .label(move || crate::i18n::t_owned("Update available"));
                     if let Some(tid) = dot_tid {
                         d = d.test_id(tid);
                     }

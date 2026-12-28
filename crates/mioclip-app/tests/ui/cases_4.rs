@@ -1749,7 +1749,12 @@ fn switching_language_de_to_auto_updates_all_settings_controls_immediately() -> 
     }
 
     // No stale German strings may remain in dynamic tabs or segmented rows.
-    for stale in ["Allgemein", "Auslöser & Leiste", "Erscheinungsbild", "Fenstermaterial"] {
+    for stale in [
+        "Allgemein",
+        "Auslöser & Leiste",
+        "Erscheinungsbild",
+        "Fenstermaterial",
+    ] {
         assert!(
             !app.shows(stale),
             "stale German label `{stale}` remained after switching back to auto"

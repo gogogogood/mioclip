@@ -609,7 +609,7 @@ pub(crate) fn render_control_node(
             let ctx_rc = ctx.clone();
             let a11y = placeholder
                 .clone()
-                .unwrap_or_else(|| t_owned("选择").to_string());
+                .unwrap_or_else(|| t_owned("Select").to_string());
             let opts_sig = computed({
                 let init_opts = options.clone();
                 move || {

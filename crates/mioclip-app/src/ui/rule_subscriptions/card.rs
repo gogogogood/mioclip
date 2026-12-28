@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     backend::{RuleItemView, RuleSubscriptionView},
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::{apple_switch, button_tooltip, icon_button},
         icons::{IconName, icon},
@@ -48,9 +48,9 @@ pub(super) fn render_sub_card(
     let exp_icon = is_expanded.clone();
     let exp_tip: Rc<dyn Fn() -> SharedString> = Rc::new(move || {
         if exp_lbl() {
-            t_owned("收起")
+            t_owned("Collapse")
         } else {
-            SharedString::from(tr("展开规则", "Expand rules"))
+            SharedString::from(t("Expand rules"))
         }
     });
     let exp_a11y = exp_tip.clone();
@@ -84,7 +84,7 @@ pub(super) fn render_sub_card(
         .child((!sub.is_local).then(|| {
             icon_button(
                 IconName::RotateCcw,
-                SharedString::from(tr("立即同步", "Sync now")),
+                SharedString::from(t("Sync now")),
                 false,
                 false,
                 move || m_sync.syncing_id.get().is_some(),
@@ -94,7 +94,7 @@ pub(super) fn render_sub_card(
         .child((!sub.is_local).then(|| {
             icon_button(
                 IconName::Edit,
-                SharedString::from(tr("修改订阅地址", "Edit URL")),
+                SharedString::from(t("Edit URL")),
                 false,
                 false,
                 false,
@@ -111,7 +111,7 @@ pub(super) fn render_sub_card(
         }))
         .child(icon_button(
             IconName::Trash,
-            SharedString::from(format!("{} {}", t_owned("移除"), sub.name)),
+            SharedString::from(format!("{} {}", t_owned("Remove"), sub.name)),
             false,
             true,
             false,
@@ -170,7 +170,7 @@ pub(super) fn render_sub_card(
     } else if let Some(u) = &sub.url {
         u.clone()
     } else {
-        tr("本地导入规则集", "Local rule file")
+        t("Local rule file")
     };
 
     let meta_row = view()
@@ -184,20 +184,16 @@ pub(super) fn render_sub_card(
                 .map(str::trim)
                 .filter(|a| !a.is_empty())
                 .map(|a| {
-                    text(format!("{} {a}", tr("作者", "By")))
+                    text(format!("{} {a}", t("By")))
                         .text_size(px(11.5))
                         .text_color(text_muted)
                 }),
         )
         .child(
             text(if let Some(ts) = sub.last_synced_ms {
-                format!(
-                    "· {} {}",
-                    tr("上次同步", "Last synced"),
-                    format_local_timestamp(ts)
-                )
+                format!("· {} {}", t("Last synced"), format_local_timestamp(ts))
             } else {
-                format!("· {}", tr("内置初始缓存", "Seed cache"))
+                format!("· {}", t("Seed cache"))
             })
             .text_size(px(11.5))
             .text_color(text_muted),
@@ -206,13 +202,9 @@ pub(super) fn render_sub_card(
     let sub_compat_click = sub_compat;
     let compat_banner = has_compat_issue.then(|| {
         let msg = if sub.last_error_code.as_deref() == Some("UPGRADE_REQUIRED") {
-            tr(
-                "新版本规则需要升级 MioClip（当前仍在使用旧版可用规则）",
-                "Updated ruleset requires a newer MioClip version (cached rules remain active)",
-            )
+            t("Updated ruleset requires a newer MioClip version (cached rules remain active)")
         } else {
             tf(
-                "有 %{count} 条规则需升级 MioClip 后启用",
                 "%{count} rule(s) require a newer MioClip version",
                 &[("count", &sub.incompatible_count)],
             )
@@ -223,7 +215,7 @@ pub(super) fn render_sub_card(
                 .unwrap_or_else(|| AdaptiveColor::new(rgb(0xB45309), rgb(0xFBBF24)))
         };
         button()
-            .accessibility_label(move || Some(t_owned("需升级应用")))
+            .accessibility_label(move || Some(t_owned("Upgrade app")))
             .on_press(move || m_compat.compat_target.set(Some(sub_compat_click.clone())))
             .flex_row()
             .items_center()
@@ -253,7 +245,7 @@ pub(super) fn render_sub_card(
                     ),
             )
             .child(
-                text(|| SharedString::from(tr("查看详情", "Details")))
+                text(|| SharedString::from(t("Details")))
                     .flex_shrink_0()
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -267,7 +259,7 @@ pub(super) fn render_sub_card(
         .filter(|_| sub.last_error_code.as_deref() != Some("UPGRADE_REQUIRED"))
         .map(|err| {
             let clean = parse_error_info(err).1;
-            text(format!("{}{clean}", tr("同步失败：", "Sync failed: ")))
+            text(format!("{}{clean}", t("Sync failed: ")))
                 .text_size(px(12.0))
                 .text_color(move || theme().destructive)
         });
@@ -326,9 +318,9 @@ fn render_sub_rule_row(
     let disabled = !sub_enabled || incompatible;
     let checked = sub_enabled && rule.enabled && !incompatible;
     let compat_lbl = if rule.status == "upgrade_required" {
-        t_owned("需升级应用")
+        t_owned("Upgrade app")
     } else {
-        SharedString::from(tr("不支持", "Unsupported"))
+        SharedString::from(t("Unsupported"))
     };
     let mode_badge = format_mode_label(rule.mode.as_deref());
 
@@ -435,7 +427,7 @@ pub(super) fn rule_item_help_popover(rule: &RuleItemView) -> View {
         .style_when(move || open.get(), |s| s.bg(move || theme().muted))
         .accessibility_label(SharedString::from(format!(
             "{}: {}",
-            tr("规则说明", "Rule details"),
+            t("Rule details"),
             r_name
         )))
         .child(icon(IconName::AlertCircle, 15.0, 1.8, move || {
@@ -517,7 +509,7 @@ pub(super) fn rule_item_help_popover(rule: &RuleItemView) -> View {
                             .gap_1()
                             .pt(px(2.0))
                             .child(
-                                text(|| SharedString::from(tr("匹配目标", "Matched targets")))
+                                text(|| SharedString::from(t("Matched targets")))
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(text_muted),
@@ -569,13 +561,13 @@ pub(super) fn rule_kind_badge(kind: &str) -> View {
 
 pub(super) fn rule_kind_badge_sized(kind: &str, text_px: f32) -> View {
     let lbl = if kind == "adapter" || kind == "deep_adapter" {
-        t_owned("深度适配")
+        t_owned("Adapter")
     } else if kind == "app" {
-        SharedString::from(tr("应用", "App"))
+        SharedString::from(t("App"))
     } else if kind == "website" || kind == "site" {
-        t_owned("网址")
+        t_owned("Website")
     } else {
-        SharedString::from(tr("扩展规则", "Future"))
+        SharedString::from(t("Future"))
     };
     view()
         .px(px(6.0))

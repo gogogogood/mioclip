@@ -53,7 +53,7 @@ pub struct AccentPreset {
 pub const ACCENT_PRESETS: &[AccentPreset] = &[
     AccentPreset {
         id: AccentPresetId::Blue,
-        label: "蓝色",
+        label: "Blue",
         swatch_light: 0x007AFF,
         swatch_dark: 0x0A84FF,
         primary_light: "#007AFF",
@@ -61,7 +61,7 @@ pub const ACCENT_PRESETS: &[AccentPreset] = &[
     },
     AccentPreset {
         id: AccentPresetId::Graphite,
-        label: "石墨灰",
+        label: "Graphite",
         swatch_light: 0x6E6E73,
         swatch_dark: 0x8E8E93,
         primary_light: "#636366",
@@ -69,7 +69,7 @@ pub const ACCENT_PRESETS: &[AccentPreset] = &[
     },
     AccentPreset {
         id: AccentPresetId::Purple,
-        label: "紫色",
+        label: "Purple",
         swatch_light: 0x8764B8,
         swatch_dark: 0xA183CB,
         primary_light: "#8764B8",
@@ -77,7 +77,7 @@ pub const ACCENT_PRESETS: &[AccentPreset] = &[
     },
     AccentPreset {
         id: AccentPresetId::Orange,
-        label: "橙色",
+        label: "Orange",
         swatch_light: 0xFF9500,
         swatch_dark: 0xFF9F0A,
         primary_light: "#D97706",
@@ -85,7 +85,7 @@ pub const ACCENT_PRESETS: &[AccentPreset] = &[
     },
     AccentPreset {
         id: AccentPresetId::Green,
-        label: "绿色",
+        label: "Green",
         swatch_light: 0x28A745,
         swatch_dark: 0x30D158,
         primary_light: "#248A3D",

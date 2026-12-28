@@ -11,7 +11,7 @@ use nsh_core::{
 
 use crate::{
     backend::{AppBackend, RuleSubscriptionView, SubProbePreview},
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::choice,
         icons::{IconName, icon},
@@ -44,9 +44,9 @@ pub fn parse_error_info(raw: &str) -> (Option<String>, String) {
 
 pub(super) fn format_mode_label(mode: Option<&str>) -> Option<SharedString> {
     match mode? {
-        "disabled" => Some(t_owned("完全静默")),
-        "pure_uia" => Some(t_owned("无感取词")),
-        "aggressive" => Some(t_owned("剪贴板增强")),
+        "disabled" => Some(t_owned("Disabled")),
+        "pure_uia" => Some(t_owned("Non-invasive")),
+        "aggressive" => Some(t_owned("Clipboard")),
         _ => None,
     }
 }
@@ -149,19 +149,17 @@ impl RuleSubscriptionController {
                 return;
             };
             if file.status != PickedStatus::Read || file.data.len() > MAX_RULE_FILE_BYTES {
-                let _ = me.message.try_set(Some((
-                    true,
-                    tr("规则文件过大", "Rule file is too large"),
-                )));
+                let _ = me
+                    .message
+                    .try_set(Some((true, t("Rule file is too large"))));
                 return;
             }
             match std::str::from_utf8(&file.data) {
                 Ok(raw_json) => me.probe_source("file", raw_json.to_owned()),
                 Err(_) => {
-                    let _ = me.message.try_set(Some((
-                        true,
-                        tr("规则文件必须为 UTF-8 文本", "Rule file must be UTF-8 text"),
-                    )));
+                    let _ = me
+                        .message
+                        .try_set(Some((true, t("Rule file must be UTF-8 text"))));
                 }
             }
         });
@@ -173,8 +171,7 @@ impl RuleSubscriptionController {
         }
         let url = self.add_url.get_untracked().trim().to_owned();
         if url.is_empty() {
-            self.add_error
-                .set(Some(tr("请输入订阅链接", "Enter a subscription URL")));
+            self.add_error.set(Some(t("Enter a subscription URL")));
             return;
         }
         let me = self.clone();
@@ -205,8 +202,7 @@ impl RuleSubscriptionController {
         }
         let next_url = raw_url.trim().to_owned();
         if next_url.is_empty() {
-            self.edit_error
-                .set(Some(tr("请输入订阅链接", "Enter a subscription URL")));
+            self.edit_error.set(Some(t("Enter a subscription URL")));
             return;
         }
         let me = self.clone();
@@ -275,7 +271,6 @@ impl RuleSubscriptionController {
             self.message.set(Some((
                 false,
                 tf(
-                    "已订阅 %{name}",
                     "Subscribed to %{name}",
                     &[("name", &prev.subscription.name)],
                 ),
@@ -340,13 +335,8 @@ impl RuleSubscriptionController {
             return;
         }
         if uris.len() + links.len() != 1 {
-            self.message.set(Some((
-                true,
-                tr(
-                    "请一次拖入一个规则文件或订阅链接。",
-                    "Drop one ruleset file or URL at a time.",
-                ),
-            )));
+            self.message
+                .set(Some((true, t("Drop one ruleset file or URL at a time."))));
             return;
         }
         if let Some(uri) = uris.first() {
@@ -354,13 +344,8 @@ impl RuleSubscriptionController {
             if clean.ends_with(".miocliprules") || clean.ends_with(".json") {
                 self.probe_source("drop", uri.clone());
             } else {
-                self.message.set(Some((
-                    true,
-                    tr(
-                        "请拖入 .json 或 .miocliprules 规则文件",
-                        "Drop a .json or .miocliprules rule file",
-                    ),
-                )));
+                self.message
+                    .set(Some((true, t("Drop a .json or .miocliprules rule file"))));
             }
             return;
         }
@@ -415,10 +400,10 @@ impl RuleSubscriptionController {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .accessibility_label(move || Some(t_owned("添加订阅")))
+                    .accessibility_label(move || Some(t_owned("Add subscription")))
                     .child(icon(IconName::Plus, 14.0, 1.8, move || theme().primary))
                     .child(
-                        text(|| t_owned("添加订阅"))
+                        text(|| t_owned("Add subscription"))
                             .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(text_primary),
@@ -430,19 +415,14 @@ impl RuleSubscriptionController {
                     .gap(px(4.0))
                     .child(choice(
                         Some(IconName::Globe),
-                        move || SharedString::from(tr("从链接订阅", "Subscribe from URL")),
+                        move || SharedString::from(t("Subscribe from URL")),
                         false,
                         false,
                         move || me_add.open_link_prompt(None),
                     ))
                     .child(choice(
                         Some(IconName::Folder),
-                        move || {
-                            SharedString::from(tr(
-                                "导入本地规则 (.json)",
-                                "Import local file (.json)",
-                            ))
-                        },
+                        move || SharedString::from(t("Import local file (.json)")),
                         false,
                         false,
                         move || me_file.choose_local_file(),
@@ -462,9 +442,9 @@ impl RuleSubscriptionController {
                 Some(IconName::RotateCcw),
                 move || {
                     if me_sync_lbl.syncing_id.get().is_some() {
-                        SharedString::from(tr("同步中…", "Syncing…"))
+                        SharedString::from(t("Syncing…"))
                     } else {
-                        t_owned("全部同步")
+                        t_owned("Sync all")
                     }
                 },
                 false,
@@ -485,7 +465,7 @@ impl RuleSubscriptionController {
                     let m_rest = me_restore_top.clone();
                     choice(
                         Some(IconName::Shield),
-                        move || SharedString::from(tr("恢复官方订阅", "Restore official rules")),
+                        move || SharedString::from(t("Restore official rules")),
                         false,
                         false,
                         move || m_rest.restore_official(),
@@ -504,13 +484,13 @@ impl RuleSubscriptionController {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .accessibility_label(move || Some(t_owned("官方规则库")))
+                    .accessibility_label(move || Some(t_owned("Official rules")))
                     .on_press(|| drop(open_url(OFFICIAL_RULES_REPO_URL)))
                     .child(icon(IconName::ExternalLink, 13.0, 1.8, move || {
                         theme().primary_foreground
                     }))
                     .child(
-                        text(|| t_owned("官方规则库"))
+                        text(|| t_owned("Official rules"))
                             .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(move || theme().primary_foreground),
@@ -557,10 +537,7 @@ impl RuleSubscriptionController {
                         .bg(move || theme().primary.opacity(0.10))
                         .child(
                             text(|| {
-                                SharedString::from(tr(
-                                    "松开以检查 .json 规则清单或订阅链接",
-                                    "Drop to inspect rule manifest or URL",
-                                ))
+                                SharedString::from(t("Drop to inspect rule manifest or URL"))
                             })
                             .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
@@ -624,7 +601,7 @@ impl RuleSubscriptionController {
                                 let m = m_upg_act.clone();
                                 choice(
                                     None,
-                                    || t_owned("检查应用更新"),
+                                    || t_owned("Check for updates"),
                                     true,
                                     false,
                                     move || (m.on_open_about)(),
@@ -642,16 +619,13 @@ impl RuleSubscriptionController {
                     untracked(|| {
                         if subs.is_empty() {
                             return apple_card(
-                                t_owned("规则订阅"),
+                                t_owned("Subscriptions"),
                                 None::<SharedString>,
                                 Some(IconName::Globe),
                                 None,
                                 None,
                                 text(|| {
-                                    SharedString::from(tr(
-                                        "暂无已订阅的规则集。你可以恢复官方规则集或通过链接导入社区规则。",
-                                        "No rule subscriptions yet. Restore the official ruleset or subscribe via URL.",
-                                    ))
+                                    SharedString::from(t("No rule subscriptions yet. Restore the official ruleset or subscribe via URL."))
                                 })
                                 .py_2()
                                 .text_size(px(13.0))
@@ -720,7 +694,7 @@ pub fn normalize_rule_app_pattern(raw: &str) -> String {
 }
 
 pub fn format_site_examples_note(ex: &SiteRuleHelpExample) -> SharedString {
-    SharedString::from(tr(ex.note_zh, ex.note_en))
+    t_owned(ex.note_en)
 }
 
 #[cfg(test)]

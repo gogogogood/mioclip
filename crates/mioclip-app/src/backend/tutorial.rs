@@ -216,8 +216,8 @@ pub(super) fn try_deliver_selection(m: &mut Model, s: &Selection) -> bool {
             sb.progress.select_shown = true;
             sb.progress.revision = sb.progress.revision.wrapping_add(1);
             vec![
-                label_json(&crate::i18n::tr("复制", "Copy"), "copy"),
-                label_json(&crate::i18n::tr("转大写", "Uppercase"), "type"),
+                label_json(&crate::i18n::t("Copy"), "copy"),
+                label_json(&crate::i18n::t("Uppercase"), "type"),
             ]
         }
         TutorialStage::Paste => {
@@ -229,7 +229,7 @@ pub(super) fn try_deliver_selection(m: &mut Model, s: &Selection) -> bool {
             let mut sb = lock_sandbox();
             sb.progress.paste_shown = true;
             sb.progress.revision = sb.progress.revision.wrapping_add(1);
-            vec![label_json(&crate::i18n::tr("粘贴", "Paste"), "paste")]
+            vec![label_json(&crate::i18n::t("Paste"), "paste")]
         }
         _ => return true,
     };
@@ -271,9 +271,9 @@ pub(super) fn try_deliver_tools_bar(
     }
     let _ = m.is_english();
     let labels = vec![
-        label_json(&crate::i18n::tr("快捷问候", "Quick Greet"), "sparkles"),
-        label_json(&crate::i18n::tr("当前时间", "Current Time"), "clock"),
-        label_json(&crate::i18n::tr("使用技巧", "Quick Tip"), "lightbulb"),
+        label_json(&crate::i18n::t("Quick Greet"), "sparkles"),
+        label_json(&crate::i18n::t("Current Time"), "clock"),
+        label_json(&crate::i18n::t("Quick Tip"), "lightbulb"),
     ];
     let bar_h = f64::from(m.prefs.bar_size.height_px() * m.prefs.ui_scale.factor());
     let (adj_y, place_str) = match work_area {

@@ -200,7 +200,10 @@ mod locale_tests {
 
     #[test]
     fn normalizes_locale_tags_and_skips_posix_defaults() {
-        assert_eq!(normalize_locale_tag("zh_CN.UTF-8").as_deref(), Some("zh-cn"));
+        assert_eq!(
+            normalize_locale_tag("zh_CN.UTF-8").as_deref(),
+            Some("zh-cn")
+        );
         assert_eq!(
             normalize_locale_tag("de_DE@calendar=gregorian").as_deref(),
             Some("de-de")

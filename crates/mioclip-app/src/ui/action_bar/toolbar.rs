@@ -7,7 +7,7 @@ pub fn loading_pill(
     on_cancel: impl Fn() + 'static,
     anim: Option<&Motion>,
 ) -> View {
-    let cancel_tip: SharedString = tr("取消", "Cancel").into();
+    let cancel_tip: SharedString = t("Cancel").into();
     let mut v = view()
         .test_id("loading-pill")
         .h(px(35.0))
@@ -193,7 +193,7 @@ pub fn action_button(
     let inner_owned = inner_icon.map(str::to_owned);
     let cap = action_caption(&action);
     let show_title = labeled_prefix && !cap.trim().is_empty();
-    let title: SharedString = t_owned(&action.title);
+    let title: SharedString = SharedString::from(action.title.clone());
     let check_size = (metrics.icon_size - 0.5).max(14.0);
 
     let pending_sig = pending_state.map(|(p, _)| p);

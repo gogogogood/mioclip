@@ -166,7 +166,7 @@ fn extensions_search_toggle_options_separator_icon_picker_install_and_delete() -
     assert!(!app.shows("保存设置"));
     app.press("DeepL")?;
     app.wait_for("保存设置")?;
-    assert!(app.shows("取消更改"));
+    assert!(app.shows("取消"));
     app.press("保存设置")?;
     app.wait_for_gone("保存设置", Duration::from_secs(1))?;
     app.press("id:settings-modal-close")?;
@@ -209,7 +209,7 @@ fn extensions_search_toggle_options_separator_icon_picker_install_and_delete() -
     app.press("SVG")?;
     app.type_text("id:icon-svg-input", "<bad>")?;
     app.wait_for("text:/SVG 格式无效/")?;
-    app.press("文字")?;
+    app.press("纯文字")?;
     app.type_text("id:icon-text-input", "AI")?;
     app.press("保存")?;
     app.wait_for_gone("自定义图标", Duration::from_secs(1))?;
@@ -230,7 +230,7 @@ fn extensions_search_toggle_options_separator_icon_picker_install_and_delete() -
 
     // Batch update all
     app.press("label:更新扩展")?;
-    app.wait_for("text:/发现 1 个云端扩展更新/")?;
+    app.wait_for("text:/发现 1 个云端扩展可更新/")?;
     app.press("id:batch-confirm-update")?;
     app.wait_for("text:/已更新 1 个扩展/")?;
     assert_eq!(state.lock().unwrap().batch_confirmed, 1);
@@ -246,15 +246,15 @@ fn extensions_search_toggle_options_separator_icon_picker_install_and_delete() -
     )?;
     app.press("检查扩展")?;
     app.wait_for("text:/DeepSeek/")?;
-    app.press("确认安装")?;
+    app.press("安装")?;
     app.wait_for("DeepSeek")?;
 
     // Delete non-builtin extension (LocalHelper) from inside its settings modal
     app.press("id:expand-local.helper")?;
     app.wait_for("id:ext-settings-modal")?;
     app.press("id:delete-local.helper")?;
-    app.wait_for("text:/删除「LocalHelper」/")?;
-    app.press("确认删除")?;
+    app.wait_for("text:/确认删除“LocalHelper”/")?;
+    app.press("id:confirm-delete-extension")?;
     app.wait(Duration::from_millis(30))?;
     assert_eq!(state.lock().unwrap().uninstalled, vec!["local.helper"]);
     Ok(())
@@ -309,12 +309,12 @@ fn rules_subscriptions_apps_and_sites_work() -> Result<(), String> {
     app.wait_for("notepad.exe")?;
 
     // Running apps dialog
-    app.press("从运行中的应用选择")?;
-    app.wait_for("选择运行中的应用")?;
+    app.press("选择运行中")?;
+    app.wait_for("显示全部")?;
     app.press("显示全部")?;
     app.wait_for("explorer.exe")?;
     app.press("explorer.exe")?;
-    app.wait_for_gone("选择运行中的应用", Duration::from_secs(1))?;
+    app.wait_for_gone("显示全部", Duration::from_secs(1))?;
 
     // Sites tab
     app.press("网址规则")?;
@@ -382,7 +382,7 @@ fn preferences_and_about_updater_full_flow() -> Result<(), String> {
     // Shortcut recorder dialog flow (open -> clear -> confirm empty)
     app.press("id:hotkey-recorder-trigger")?;
     app.wait_for("id:hotkey-recorder-pad")?;
-    app.press("清理")?;
+    app.press("清除")?;
     app.wait_for("等待按键输入…")?;
     app.press("确认")?;
     app.wait_for_gone("id:hotkey-recorder-pad", Duration::from_secs(1))?;
@@ -440,8 +440,8 @@ fn preferences_and_about_updater_full_flow() -> Result<(), String> {
     assert!(!app.screen().matches("id:update-dot")?);
     assert!(!app.screen().matches("id:about-tab-update-dot")?);
     app.press("关于")?;
-    app.wait_for("检查更新")?;
-    app.press("检查更新")?;
+    app.wait_for("检查应用更新")?;
+    app.press("检查应用更新")?;
     app.wait_for("text:/发现新版本/")?;
     app.wait_for("id:update-dot")?;
     app.wait_for("id:about-tab-update-dot")?;

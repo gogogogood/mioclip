@@ -11,7 +11,7 @@ use nsh_core::{element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, ExtensionItem},
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         action_bar::{custom_text_caption, split_labeled_icon},
         controls::{
@@ -217,18 +217,18 @@ pub fn extension_source_badge(ext: &ExtensionItem) -> impl IntoElement {
         IconName::Folder
     };
     let label_key = if is_builtin {
-        "内置"
+        "Built-in"
     } else if is_cloud {
-        "云端"
+        "Cloud"
     } else {
-        "本地"
+        "Local"
     };
     let a11y_key = if is_builtin {
-        "内置扩展"
+        "Built-in extension"
     } else if is_cloud {
-        "云端扩展"
+        "Cloud extension"
     } else {
-        "本地扩展"
+        "Local extension"
     };
 
     view()
@@ -372,9 +372,7 @@ where
                         .gap_1()
                         .child(
                             text(move || {
-                                SharedString::from(tf(
-                                    "删除「%{name}」？",
-                                    "Delete \"%{name}\"?",
+                                SharedString::from(tf("Delete \"%{name}\"?",
                                     &[("name", &t_owned(&del_name_hdr))],
                                 ))
                             })
@@ -391,7 +389,7 @@ where
                         ),
                 )
                 .child(
-                    text(|| t_owned("将移除该扩展的本地文件及全部个人配置，此操作无法撤销。"))
+                    text(|| t_owned("This will remove the extension files and its saved settings. This action cannot be undone."))
                         .text_size(px(13.0))
                         .text_color(text_muted),
                 )
@@ -411,7 +409,7 @@ where
                         .gap_2()
                         .child(choice(
                             None,
-                            || t_owned("取消"),
+                            || t_owned("Cancel"),
                             false,
                             move || deleting.get(),
                             move || {
@@ -421,7 +419,8 @@ where
                         ))
                         .child(
                             button()
-                                .accessibility_label(move || Some(t_owned("确认删除")))
+                                .test_id("confirm-delete-extension")
+                                .accessibility_label(move || Some(t_owned("Delete")))
                                 .h(px(30.0))
                                 .px_3()
                                 .rounded(px(8.0))
@@ -459,7 +458,7 @@ where
                                                 }
                                                 inst.set_info(format!(
                                                     "{} {name}",
-                                                    tr("已删除", "Deleted")
+                                                    t("Deleted")
                                                 ));
                                                 r();
                                             }
@@ -473,9 +472,9 @@ where
                                 .child(
                                     text(move || {
                                         if deleting.get() {
-                                            t_owned("正在删除…")
+                                            t_owned("Deleting…")
                                         } else {
-                                            t_owned("确认删除")
+                                            t_owned("Delete")
                                         }
                                     })
                                     .text_size(px(12.5))
@@ -538,10 +537,8 @@ where
                     .flex_row()
                     .gap(px(2.0))
                     .px_2()
-                    .accessibility_label(move || Some(SharedString::from(tr("新建", "New"))))
-                    .tooltip(button_tooltip(move || {
-                        SharedString::from(tr("新建", "New"))
-                    }))
+                    .accessibility_label(move || Some(SharedString::from(t("New"))))
+                    .tooltip(button_tooltip(move || SharedString::from(t("New"))))
                     .child(icon(IconName::Plus, 15.0, 2.0, move || theme().foreground))
                     .child(icon(IconName::ChevronDown, 11.0, 1.8, move || {
                         theme().muted_foreground
@@ -553,7 +550,7 @@ where
                     .child(
                         choice(
                             Some(IconName::FolderPlus),
-                            move || SharedString::from(tr("新建文件夹", "New folder")),
+                            move || SharedString::from(t("New folder")),
                             false,
                             false,
                             move || {
@@ -595,7 +592,7 @@ where
                     .child(
                         choice(
                             Some(IconName::SeparatorVertical),
-                            move || SharedString::from(tr("新建分隔符", "New divider")),
+                            move || SharedString::from(t("New divider")),
                             false,
                             false,
                             move || {
@@ -644,7 +641,7 @@ where
                     .child(add_menu)
                     .child(toolbar_icon_button(
                         IconName::Folder,
-                        move || SharedString::from(tr("打开扩展目录", "Open folder")),
+                        move || SharedString::from(t("Open folder")),
                         false,
                         move || {
                             backend_folder.open_folder();
@@ -658,7 +655,7 @@ where
                             .child(
                                 toolbar_icon_button(
                                     IconName::CloudDownload,
-                                    move || t_owned("更新扩展"),
+                                    move || t_owned("Update extensions"),
                                     move || !has_online.get() || inst_update_busy.is_busy(),
                                     move || inst_update_all.prepare_update_all(),
                                 )
@@ -668,12 +665,11 @@ where
                                         let n = tip_fn();
                                         if n > 0 {
                                             SharedString::from(tf(
-                                                "更新扩展（发现 %{n} 个新版本）",
                                                 "Update extensions (%{n} available)",
                                                 &[("n", &n)],
                                             ))
                                         } else {
-                                            t_owned("更新扩展")
+                                            t_owned("Update extensions")
                                         }
                                     }),
                                 ),
@@ -692,7 +688,7 @@ where
                     })
                     .child(toolbar_icon_button(
                         IconName::RotateCcw,
-                        move || t_owned("重新加载本地扩展"),
+                        move || t_owned("Reload local extensions"),
                         false,
                         move || on_change_reload("refresh", "", true),
                     ))
@@ -711,7 +707,7 @@ where
                             .items_center()
                             .gap(px(6.0))
                             .accessibility_label(move || {
-                                Some(SharedString::from(tr("获取扩展", "Get extensions")))
+                                Some(SharedString::from(t("Get extensions")))
                             })
                             .on_press(move || {
                                 active_tab.set(ExtensionsViewTab::Store);
@@ -721,7 +717,7 @@ where
                                 theme().primary_foreground
                             }))
                             .child(
-                                text(|| SharedString::from(tr("获取扩展", "Get extensions")))
+                                text(|| SharedString::from(t("Get extensions")))
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(move || theme().primary_foreground),
@@ -743,7 +739,7 @@ where
                         .text_size(px(13.0))
                         .text_color(move || theme().foreground)
                         .placeholder_color(Hsla::from(rgb(0x8E8E93)))
-                        .placeholder(|| t_owned("搜索名称或扩展 ID").to_string())
+                        .placeholder(|| t_owned("Search by name or ID").to_string())
                         .value(move || search.get())
                         .on_change(move |v: &str| {
                             let next = v.to_owned();
@@ -918,9 +914,9 @@ where
                 apple_segmented_auto(
                     false,
                     vec![
-                        SegmentedOption::new("installed", t_owned("已安装")),
-                        SegmentedOption::new("tools", t_owned("工具命令")),
-                        SegmentedOption::new("store", t_owned("发现扩展")),
+                        SegmentedOption::new("installed", t_owned("Installed")),
+                        SegmentedOption::new("tools", t_owned("Tools")),
+                        SegmentedOption::new("store", t_owned("Discover")),
                     ],
                     move || SharedString::from(active_tab.get().as_str()),
                     || false,
@@ -1028,7 +1024,7 @@ where
                                             when(
                                                 move || search_rows.with(|r| r.is_empty()),
                                                 || {
-                                                    text(|| t_owned("没有匹配的扩展"))
+                                                    text(|| t_owned("No matching extensions"))
                                                         .py_6()
                                                         .px_2()
                                                         .text_size(px(13.0))
@@ -1086,9 +1082,7 @@ where
                                                 move || enabled_rows.with(|r| r.is_empty()),
                                                 || {
                                                     text(|| {
-                                            t_owned(
-                                                "暂无已启用的扩展，开启下方开关即可在工具条中使用",
-                                            )
+                                            t_owned("No enabled extensions yet. Turn on an extension below to show it on the toolbar.")
                                         })
                                         .py_5()
                                         .px_2()
@@ -1164,7 +1158,7 @@ where
                                                 .accessibility_label(move || {
                                                     Some(SharedString::from(format!(
                                                         "{} · {}",
-                                                        t_owned("未启用"),
+                                                        t_owned("Disabled"),
                                                         inactive_count.get()
                                                     )))
                                                 })
@@ -1204,7 +1198,7 @@ where
                                                     text(move || {
                                                         SharedString::from(format!(
                                                             "{} · {}",
-                                                            t_owned("未启用"),
+                                                            t_owned("Disabled"),
                                                             inactive_count.get()
                                                         ))
                                                     })
@@ -1282,7 +1276,7 @@ where
                                                     text(move || {
                                                         SharedString::from(format!(
                                                             "{} · {}",
-                                                            t_owned("已启用"),
+                                                            t_owned("Enabled"),
                                                             active_count.get()
                                                         ))
                                                     })
@@ -1292,10 +1286,7 @@ where
                                                 )
                                                 .child(
                                                     text(|| {
-                                                        SharedString::from(tr(
-                                                            "拖动调整顺序或拖入文件夹",
-                                                            "Drag to reorder or nest into folders",
-                                                        ))
+                                                        SharedString::from(t("Drag to reorder or nest into folders"))
                                                     })
                                                     .text_size(px(11.0))
                                                     .text_color(move || {

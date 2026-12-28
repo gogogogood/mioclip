@@ -8,7 +8,7 @@ use nsh_core::{
 };
 
 use crate::{
-    i18n::{t_owned, tr},
+    i18n::{t, t_owned},
     ui::{
         controls::{choice, icon_button},
         icons::IconName,
@@ -363,10 +363,7 @@ pub fn shortcut_recorder_dialog(
                                             .gap(px(2.0))
                                             .child(
                                                 text(|| {
-                                                    SharedString::from(tr(
-                                                        "设置全局快捷键",
-                                                        "Set Global Shortcut",
-                                                    ))
+                                                    SharedString::from(t("Set Global Shortcut"))
                                                 })
                                                 .text_size(px(15.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
@@ -374,10 +371,7 @@ pub fn shortcut_recorder_dialog(
                                             )
                                             .child(
                                                 text(|| {
-                                                    SharedString::from(tr(
-                                                        "请直接按下组合键，按 Esc 清空",
-                                                        "Press a key combination, or Esc to clear",
-                                                    ))
+                                                    SharedString::from(t("Press a key combination, or Esc to clear"))
                                                 })
                                                 .text_size(px(12.0))
                                                 .text_color(text_muted),
@@ -385,7 +379,7 @@ pub fn shortcut_recorder_dialog(
                                     )
                                     .child(icon_button(
                                         IconName::X,
-                                        move || t_owned("取消"),
+                                        move || t_owned("Cancel"),
                                         false,
                                         false,
                                         false,
@@ -419,15 +413,9 @@ pub fn shortcut_recorder_dialog(
                                                     }
                                                     ShortcutCapture::NeedsModifier => {
                                                         #[cfg(target_os = "macos")]
-                                                        let msg = tr(
-                                                            "请至少包含 Command、Control 或 Option 修饰键",
-                                                            "Include Command, Control, or Option modifier",
-                                                        );
+                                                        let msg = t("Include Command, Control, or Option modifier");
                                                         #[cfg(not(target_os = "macos"))]
-                                                        let msg = tr(
-                                                            "请至少包含 Ctrl、Alt 或 Win 修饰键",
-                                                            "Include Ctrl, Alt, or Win modifier",
-                                                        );
+                                                        let msg = t("Include Ctrl, Alt, or Win modifier");
                                                         hint.set(Some(msg.to_owned()));
                                                     }
                                                     ShortcutCapture::Recorded(label) => {
@@ -458,10 +446,7 @@ pub fn shortcut_recorder_dialog(
                                                             .gap_1()
                                                             .child(
                                                                 text(|| {
-                                                                    SharedString::from(tr(
-                                                                        "等待按键输入…",
-                                                                        "Waiting for shortcut…",
-                                                                    ))
+                                                                    SharedString::from(t("Waiting for shortcut…"))
                                                                 })
                                                                 .text_size(px(14.0))
                                                                 .font_weight(FontWeight::MEDIUM)
@@ -470,15 +455,9 @@ pub fn shortcut_recorder_dialog(
                                                             .child(
                                                                 text(|| {
                                                                     #[cfg(target_os = "macos")]
-                                                                    let example = tr(
-                                                                        "例如 ⌘ + ⌥ + Q",
-                                                                        "e.g. ⌘ + ⌥ + Q",
-                                                                    );
+                                                                    let example = t("e.g. ⌘ + ⌥ + Q");
                                                                     #[cfg(not(target_os = "macos"))]
-                                                                    let example = tr(
-                                                                        "例如 Ctrl + Alt + Q",
-                                                                        "e.g. Ctrl + Alt + Q",
-                                                                    );
+                                                                    let example = t("e.g. Ctrl + Alt + Q");
                                                                     SharedString::from(example)
                                                                 })
                                                                 .text_size(px(12.0))
@@ -492,10 +471,7 @@ pub fn shortcut_recorder_dialog(
                                                             .child(keycap_badges(&cur, true))
                                                             .child(
                                                                 text(|| {
-                                                                    SharedString::from(tr(
-                                                                        "按下新组合键可替换，按 Esc 清空",
-                                                                        "Press another combo to replace, or Esc to clear",
-                                                                    ))
+                                                                    SharedString::from(t("Press another combo to replace, or Esc to clear"))
                                                                 })
                                                                 .text_size(px(11.5))
                                                                 .text_color(text_muted),
@@ -544,7 +520,7 @@ pub fn shortcut_recorder_dialog(
                                     .gap_2()
                                     .child(choice(
                                         Some(IconName::Trash),
-                                        move || SharedString::from(tr("清理", "Clear")),
+                                        move || SharedString::from(t("Clear")),
                                         false,
                                         move || recorded.get().is_empty(),
                                         move || {
@@ -561,14 +537,14 @@ pub fn shortcut_recorder_dialog(
                                             .gap_2()
                                             .child(choice(
                                                 None,
-                                                || t_owned("取消"),
+                                                || t_owned("Cancel"),
                                                 false,
                                                 false,
                                                 close_btn,
                                             ))
                                             .child(choice(
                                                 None,
-                                                move || SharedString::from(tr("确认", "Confirm")),
+                                                move || SharedString::from(t("Confirm")),
                                                 true,
                                                 move || hk_dis.pending.get(),
                                                 move || {

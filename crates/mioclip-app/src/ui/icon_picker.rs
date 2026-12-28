@@ -12,7 +12,7 @@ use crate::{
         icon_cache_revision, parse_iconify_id, prefetch_iconify_icon, resolve_cached_svg,
         search_icons, store_cached_svg,
     },
-    i18n::{t_owned, tf, tr},
+    i18n::{t_owned, tf},
     ui::{
         action_bar::{custom_text_caption, format_labeled_icon, split_labeled_icon},
         controls::{
@@ -352,7 +352,7 @@ pub fn icon_picker_dialog(
                                 .min_w(px(0.0))
                                 .gap(px(2.0))
                                 .child(
-                                    text(|| t_owned("自定义图标"))
+                                    text(|| t_owned("Custom icon"))
                                         .text_size(px(15.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(text_primary),
@@ -379,7 +379,7 @@ pub fn icon_picker_dialog(
                                 .child(
                                     view()
                                         .accessible(true)
-                                        .label(|| t_owned("工具条实时预览"))
+                                        .label(|| t_owned("Live toolbar preview"))
                                         .flex_row()
                                         .items_center()
                                         .gap_1()
@@ -542,7 +542,7 @@ pub fn icon_picker_dialog(
                                 )
                                 .child(icon_button(
                                     IconName::X,
-                                    move || t_owned("取消"),
+                                    move || t_owned("Cancel"),
                                     false,
                                     false,
                                     false,
@@ -567,9 +567,9 @@ pub fn icon_picker_dialog(
                                     true,
                                     None,
                                     vec![
-                                        SegmentedOption::new("icon", t_owned("图标库")),
-                                        SegmentedOption::new("online", t_owned("在线图标")),
-                                        SegmentedOption::new("text", t_owned("文字")),
+                                        SegmentedOption::new("icon", t_owned("Icons")),
+                                        SegmentedOption::new("online", t_owned("Online")),
+                                        SegmentedOption::new("text", t_owned("Text")),
                                         SegmentedOption::new("svg", "SVG"),
                                     ],
                                     move || SharedString::from(state.mode.get().as_str()),
@@ -611,13 +611,13 @@ pub fn icon_picker_dialog(
                                     .justify_between()
                                     .gap_3()
                                     .child(
-                                        text(|| t_owned("同时显示名称"))
+                                        text(|| t_owned("Show name with icon"))
                                             .text_size(px(12.5))
                                             .text_color(text_primary),
                                     )
                                     .child(apple_switch(
                                         true,
-                                        move || t_owned("同时显示名称"),
+                                        move || t_owned("Show name with icon"),
                                         move || state.show_label.get(),
                                         false,
                                         move |v| state.show_label.set(v),
@@ -645,7 +645,7 @@ pub fn icon_picker_dialog(
                         ))
                         .child(choice(
                             Some(IconName::RotateCcw),
-                            || t_owned("恢复默认"),
+                            || t_owned("Restore default"),
                             false,
                             move || !can_reset(),
                             move || {
@@ -671,14 +671,14 @@ pub fn icon_picker_dialog(
                                 .gap_2()
                                 .child(choice(
                                     None,
-                                    || t_owned("取消"),
+                                    || t_owned("Cancel"),
                                     false,
                                     false,
                                     move || state.close(),
                                 ))
                                 .child(choice(
                                     None,
-                                    || t_owned("保存"),
+                                    || t_owned("Save"),
                                     can_save,
                                     move || !can_save(),
                                     move || {
@@ -771,8 +771,8 @@ fn render_icon_mode(state: IconPickerState) -> View {
                 .text_size(px(12.5))
                 .text_color(text_primary)
                 .placeholder_color(Hsla::from(rgb(0x8E8E93)))
-                .placeholder(move || t_owned("搜索图标…").to_string())
-                .label(move || t_owned("搜索图标…"))
+                .placeholder(move || t_owned("Search icons…").to_string())
+                .label(move || t_owned("Search icons…"))
                 .value(move || state.icon_query.get())
                 .on_change(move |v: &str| state.icon_query.set(v.to_owned())),
         )
@@ -801,7 +801,7 @@ fn render_icon_mode(state: IconPickerState) -> View {
                         continue;
                     }
                     total_matches += matching.len();
-                    let cat_title = SharedString::from(tr(cat.zh, cat.en));
+                    let cat_title = t_owned(cat.en);
                     let mut grid = view().flex_row().flex_wrap().gap(px(6.0));
                     for name in matching {
                         let is_sel = move || state.selected_icon.get() == Some(name);
@@ -865,7 +865,7 @@ fn render_icon_mode(state: IconPickerState) -> View {
                 if total_matches == 0 {
                     cats_col = cats_col.child(
                         view().h(px(200.0)).items_center().justify_center().child(
-                            text(|| t_owned("无匹配图标"))
+                            text(|| t_owned("No matching icons"))
                                 .text_size(px(12.5))
                                 .text_color(text_muted),
                         ),
@@ -969,9 +969,10 @@ fn render_online_mode(state: IconPickerState) -> View {
                 .text_color(text_primary)
                 .placeholder_color(Hsla::from(rgb(0x8E8E93)))
                 .placeholder(move || {
-                    t_owned("输入英文关键词搜索 Iconify（如 translate、github、ai）…").to_string()
+                    t_owned("Search Iconify with English keywords (e.g. translate, github, ai)…")
+                        .to_string()
                 })
-                .label(move || t_owned("在线图标"))
+                .label(move || t_owned("Online"))
                 .value(move || state.online_query.get())
                 .on_change(move |v: &str| {
                     let q = v.to_owned();
@@ -982,14 +983,13 @@ fn render_online_mode(state: IconPickerState) -> View {
         )
         .child({
             let mut row = view().flex_row().flex_wrap().gap(px(5.0));
-            for (prefix, zh_lbl, en_lbl) in ICONIFY_COLLECTIONS {
+            for (prefix, _zh_lbl, en_lbl) in ICONIFY_COLLECTIONS {
                 let pref_sel = (*prefix).to_owned();
                 let pref_click = (*prefix).to_owned();
-                let zh = *zh_lbl;
                 let en_s = *en_lbl;
                 row = row.child(choice(
                     None,
-                    move || SharedString::from(tr(zh, en_s)),
+                    move || t_owned(en_s),
                     move || state.online_prefix.get() == pref_sel,
                     false,
                     move || {
@@ -1015,7 +1015,7 @@ fn render_online_mode(state: IconPickerState) -> View {
                         .items_center()
                         .justify_center()
                         .child(
-                            text(|| t_owned("正在搜索 Iconify 图标库…"))
+                            text(|| t_owned("Searching Iconify…"))
                                 .text_size(px(12.5))
                                 .text_color(text_muted),
                         )
@@ -1035,7 +1035,7 @@ fn render_online_mode(state: IconPickerState) -> View {
                         )
                         .child(choice(
                             Some(IconName::RotateCcw),
-                            || t_owned("重试"),
+                            || t_owned("Retry"),
                             false,
                             false,
                             move || {
@@ -1070,7 +1070,7 @@ fn render_online_mode(state: IconPickerState) -> View {
                         .items_center()
                         .justify_center()
                         .child(
-                            text(|| t_owned("快速试试："))
+                            text(|| t_owned("Quick tries:"))
                                 .text_size(px(12.0))
                                 .text_color(text_muted),
                         )
@@ -1083,9 +1083,11 @@ fn render_online_mode(state: IconPickerState) -> View {
                         .items_center()
                         .justify_center()
                         .child(
-                            text(|| t_owned("未找到匹配的在线图标，可尝试更简短的英文关键词"))
-                                .text_size(px(12.0))
-                                .text_color(text_muted),
+                            text(|| {
+                                t_owned("No matching online icons — try a shorter English keyword")
+                            })
+                            .text_size(px(12.0))
+                            .text_color(text_muted),
                         )
                         .into_element();
                 }
@@ -1160,14 +1162,13 @@ fn render_online_mode(state: IconPickerState) -> View {
                 .child(
                     text(move || {
                         if let Some(sel) = state.online_selected.get() {
-                            SharedString::from(tf("已选：%{id}", "Selected: %{id}", &[("id", &sel.id)]))
+                            SharedString::from(tf("Selected: %{id}", &[("id", &sel.id)]))
                         } else {
                             let count = state.online_results.get().len();
                             if count == 0 {
                                 SharedString::from("Iconify · 200k+ SVG")
                             } else {
                                 SharedString::from(tf(
-                                    "共 %{count} 个结果 · Iconify",
                                     "%{count} results · Iconify",
                                     &[("count", &count)],
                                 ))
@@ -1202,15 +1203,15 @@ fn render_text_mode(state: IconPickerState) -> View {
                 .text_color(text_primary)
                 .placeholder_color(Hsla::from(rgb(0x8E8E93)))
                 .placeholder(move || {
-                    t_owned("留空则显示扩展名称，或输入简短文字（如 译、AI）").to_string()
+                    t_owned("Leave blank to show the extension name, or enter short text (e.g. AI)").to_string()
                 })
-                .label(move || t_owned("自定义显示文字"))
+                .label(move || t_owned("Custom label text"))
                 .max_length(16)
                 .value(move || state.text_draft.get())
                 .on_change(move |v: &str| state.text_draft.set(v.to_owned())),
         )
         .child(
-            text(|| t_owned("留空将显示扩展完整名称，建议 1–4 个字符以保持工具条紧凑。"))
+            text(|| t_owned("Leave blank to show the full title. 1–4 characters work best on the floating bar."))
                 .text_size(px(12.0))
                 .text_color(text_muted),
         )
@@ -1226,7 +1227,7 @@ fn render_text_mode(state: IconPickerState) -> View {
                 let mut chips = view().flex_row().flex_wrap().gap(px(6.0));
                 chips = chips.child(choice(
                     None,
-                    || t_owned("使用扩展名称"),
+                    || t_owned("Use extension name"),
                     move || state.text_draft.get().trim().is_empty(),
                     false,
                     move || state.text_draft.set(String::new()),
@@ -1303,7 +1304,7 @@ fn render_svg_mode(state: IconPickerState) -> View {
                         }),
                 )
                 .child(when(invalid_svg, || {
-                    text(|| t_owned("SVG 格式无效或超过 4 KB"))
+                    text(|| t_owned("Invalid SVG or exceeds 4 KB"))
                         .text_size(px(11.5))
                         .text_color(move || theme().destructive)
                 })),

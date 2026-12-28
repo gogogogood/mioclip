@@ -1267,7 +1267,7 @@ fn detached_bubble_toggles_always_on_top_and_card_window_actions() -> Result<(),
     let c_win_close = Arc::clone(&counts);
 
     let fid = register_test_fixture(move || {
-        mioclip_app::i18n::set_language(0);
+        mioclip_app::i18n::set_language(2);
         let fb_txt = signal(None::<SharedString>);
         let top_txt = signal(false);
         let txt_state = ResultBubbleState {

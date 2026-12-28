@@ -6,7 +6,7 @@ use nsh_base::{SelectItem, progress, theme};
 use nsh_core::prelude::*;
 
 use crate::{
-    i18n::tr,
+    i18n::t,
     ui::{
         controls::{apple_select, choice, update_indicator_dot},
         icons::IconName,
@@ -32,7 +32,7 @@ pub fn update_card(
                 .justify_between()
                 .gap_2()
                 .child(
-                    text(|| SharedString::from(tr("更新来源", "Update source")))
+                    text(|| SharedString::from(t("Update source")))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(text_primary),
@@ -43,21 +43,15 @@ pub fn update_card(
                     let on_pri = Rc::clone(&on_priority);
                     untracked(move || {
                         let source_items = vec![
-                            SelectItem::new(
-                                "mirror",
-                                SharedString::from(tr("加速镜像优先", "Mirrors first")),
-                            ),
-                            SelectItem::new(
-                                "official",
-                                SharedString::from(tr("GitHub 直连优先", "GitHub first")),
-                            ),
+                            SelectItem::new("mirror", SharedString::from(t("Mirrors first"))),
+                            SelectItem::new("official", SharedString::from(t("GitHub first"))),
                         ];
                         apple_select(
                             source_items,
                             move || {
                                 SharedString::from(UpdatePriority::from_str_value(&p_v()).as_str())
                             },
-                            SharedString::from(tr("更新来源", "Update source")),
+                            SharedString::from(t("Update source")),
                             false,
                             Some(185.0),
                             move |next| on_pri(next),
@@ -75,27 +69,22 @@ pub fn update_card(
             let _ = crate::i18n::language();
             untracked(|| {
                 let status_txt = SharedString::from(match phase {
-                    UpdatePhase::Development => tr(
-                        "开发模式下不检查更新",
-                        "Updates are disabled in development builds",
-                    ),
-                    UpdatePhase::Idle => tr("等待检查", "Waiting to check"),
-                    UpdatePhase::Checking => tr("正在检查更新…", "Checking for updates…"),
-                    UpdatePhase::Current => tr("已是最新版本", "Up to date"),
-                    UpdatePhase::Available => tr("发现新版本", "Update available"),
-                    UpdatePhase::Downloading => tr("正在下载更新", "Downloading update"),
-                    UpdatePhase::Ready => {
-                        tr("更新已验证，重启后生效", "Verified and ready to install")
-                    }
-                    UpdatePhase::Installing => tr("正在安装并重启…", "Installing and restarting…"),
-                    UpdatePhase::Failed => tr("检查更新失败", "Could not check for updates"),
+                    UpdatePhase::Development => t("Updates are disabled in development builds"),
+                    UpdatePhase::Idle => t("Waiting to check"),
+                    UpdatePhase::Checking => t("Checking for updates…"),
+                    UpdatePhase::Current => t("Up to date"),
+                    UpdatePhase::Available => t("Update available"),
+                    UpdatePhase::Downloading => t("Downloading update"),
+                    UpdatePhase::Ready => t("Verified and ready to install"),
+                    UpdatePhase::Installing => t("Installing and restarting…"),
+                    UpdatePhase::Failed => t("Could not check for updates"),
                 });
 
                 let source_stamp = (!src.is_empty()).then(|| {
                     if let Some(ts) = last_chk {
                         format!(
                             "{src} · {} {}",
-                            tr("上次检查", "Last checked"),
+                            t("Last checked"),
                             format_local_timestamp(ts)
                         )
                     } else {
@@ -119,7 +108,7 @@ pub fn update_card(
                     .child(show_check.then(|| {
                         choice(
                             None,
-                            move || SharedString::from(tr("检查更新", "Check for updates")),
+                            move || SharedString::from(t("Check for updates")),
                             false,
                             false,
                             move || ctrl.check_in_background(true),
@@ -131,7 +120,7 @@ pub fn update_card(
                         .then(|| {
                             choice(
                                 None,
-                                move || SharedString::from(tr("下载更新", "Download update")),
+                                move || SharedString::from(t("Download update")),
                                 true,
                                 false,
                                 move || ctrl.download_in_background(),
@@ -141,7 +130,7 @@ pub fn update_card(
                     .child((phase == UpdatePhase::Downloading).then(|| {
                         choice(
                             None,
-                            move || SharedString::from(tr("取消下载", "Cancel download")),
+                            move || SharedString::from(t("Cancel download")),
                             false,
                             false,
                             move || ctrl.cancel(),
@@ -150,7 +139,7 @@ pub fn update_card(
                     .child((phase == UpdatePhase::Ready).then(|| {
                         choice(
                             None,
-                            move || SharedString::from(tr("安装并重启", "Install and restart")),
+                            move || SharedString::from(t("Install and restart")),
                             true,
                             false,
                             move || ctrl.install_in_background(),
@@ -199,8 +188,7 @@ pub fn update_card(
                     )
                     .child(avail.as_ref().filter(|a| !a.can_install).map(|_| {
                         text(|| {
-                            SharedString::from(tr(
-                                "当前目录不可写。请将应用放在当前用户可写的独立目录后重试。",
+                            SharedString::from(t(
                                 "Move the app to its own writable folder and try again.",
                             ))
                         })
@@ -224,8 +212,7 @@ pub fn update_card(
                                             0.0
                                         }
                                     })
-                                    .accessibility_label(Some(SharedString::from(tr(
-                                        "更新下载进度",
+                                    .accessibility_label(Some(SharedString::from(t(
                                         "Update progress",
                                     ))))
                                     .track_style(|s| {
@@ -252,7 +239,7 @@ pub fn update_card(
                                     } else if prog.received > 0 {
                                         mb(prog.received)
                                     } else {
-                                        tr("正在连接…", "Connecting…")
+                                        t("Connecting…")
                                     })
                                 })
                                 .text_size(px(12.0))
@@ -281,12 +268,10 @@ pub fn update_card(
                                     .p_3()
                                     .gap(px(6.0))
                                     .child(
-                                        text(|| {
-                                            SharedString::from(tr("更新日志", "Release notes"))
-                                        })
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(text_muted),
+                                        text(|| SharedString::from(t("Release notes")))
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(text_muted),
                                     )
                                     .child(
                                         text(notes.clone())
@@ -300,7 +285,7 @@ pub fn update_card(
         }));
 
     apple_card_spaced(
-        move || SharedString::from(tr("软件更新", "Software update")),
+        move || SharedString::from(t("Software update")),
         None::<SharedString>,
         Some(IconName::RotateCcw),
         None,

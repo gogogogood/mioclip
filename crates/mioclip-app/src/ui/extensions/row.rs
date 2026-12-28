@@ -14,7 +14,7 @@ use nsh_core::{
 
 use crate::{
     backend::ExtensionItem,
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::{apple_switch, button_tooltip, icon_button, wrapping_tooltip},
         icon_picker::{IconPickerState, IconPickerTarget},
@@ -429,7 +429,7 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
                     .on_press(move || sel_sep_sig.set(Some(id_sep_sel.clone())))
                     .child(view().flex_1().h(px(1.0)).bg(move || theme().border))
                     .child(
-                        text(|| t_owned("分隔线"))
+                        text(|| t_owned("Divider"))
                             .text_size(px(10.5))
                             .text_color(text_muted),
                     )
@@ -438,7 +438,7 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
             .child(
                 icon_button(
                     IconName::Trash,
-                    move || t_owned("移除"),
+                    move || t_owned("Remove"),
                     false,
                     true,
                     false,
@@ -461,9 +461,9 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
                         .test_id(&toggle_test_id)
                         .accessibility_label(move || {
                             Some(SharedString::from(if row_sig.with(|r| r.collapsed) {
-                                tr("展开文件夹", "Expand folder")
+                                t("Expand folder")
                             } else {
-                                tr("折叠文件夹", "Collapse folder")
+                                t("Collapse folder")
                             }))
                         })
                         .w(px(18.0))
@@ -530,11 +530,11 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
                 .accessibility_label(move || {
                     Some(SharedString::from(format!(
                         "{} {}",
-                        t_owned("自定义图标"),
+                        t_owned("Custom icon"),
                         row_sig.with(|r| t_owned(&r.item.name))
                     )))
                 })
-                .tooltip(button_tooltip(move || t_owned("自定义图标")))
+                .tooltip(button_tooltip(move || t_owned("Custom icon")))
                 .w(px(22.0))
                 .h(px(22.0))
                 .flex_shrink_0()
@@ -656,18 +656,14 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
                                     let n = f.apps.len();
                                     SharedString::from(if f.mode == "exclude" {
                                         if n == 1 {
-                                            tf("排除 %{n} 个应用", "Excludes %{n} app", &[("n", &n)])
+                                            tf("Excludes %{n} app", &[("n", &n)])
                                         } else {
-                                            tf(
-                                                "排除 %{n} 个应用",
-                                                "Excludes %{n} apps",
-                                                &[("n", &n)],
-                                            )
+                                            tf("Excludes %{n} apps", &[("n", &n)])
                                         }
                                     } else if n == 1 {
-                                        tf("仅 %{n} 个应用", "Only %{n} app", &[("n", &n)])
+                                        tf("Only %{n} app", &[("n", &n)])
                                     } else {
-                                        tf("仅 %{n} 个应用", "Only %{n} apps", &[("n", &n)])
+                                        tf("Only %{n} apps", &[("n", &n)])
                                     })
                                 })
                             })
@@ -725,13 +721,13 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
                     gear_icon,
                     move || {
                         if is_folder {
-                            SharedString::from(tr("管理文件夹", "Manage folder"))
+                            SharedString::from(t("Manage folder"))
                         } else if row_sig.with(|r| r.item.has_settings_ui) {
-                            SharedString::from(tr("自定义设置", "Custom settings"))
+                            SharedString::from(t("Custom settings"))
                         } else if row_sig.with(|r| r.item.fields.is_empty()) {
-                            t_owned("说明")
+                            t_owned("Info")
                         } else {
-                            t_owned("说明与设置")
+                            t_owned("Details and options")
                         }
                     },
                     false,
@@ -784,7 +780,7 @@ pub(super) fn render_extension_row(ctx: RowCtx) -> View {
                 let id_del_err = id_del_err.clone();
                 icon_button(
                     IconName::Trash,
-                    move || t_owned("删除扩展"),
+                    move || t_owned("Delete extension"),
                     false,
                     true,
                     false,

@@ -1115,7 +1115,14 @@ fn language_code_validates_syncs_and_omits_when_empty() {
     assert!(w_empty.is_empty());
     assert_eq!(empty.language_code, None);
 
-    for bad in ["../de", "a/b", r"a\b", "de..ch", "de fr", "x".repeat(65).as_str()] {
+    for bad in [
+        "../de",
+        "a/b",
+        r"a\b",
+        "de..ch",
+        "de fr",
+        "x".repeat(65).as_str(),
+    ] {
         let (s, w) = Settings::from_value(&json!({ "language code": bad }));
         assert_eq!(s.language_code, None, "should reject {bad:?}");
         assert_eq!(w.len(), 1, "should warn for {bad:?}");

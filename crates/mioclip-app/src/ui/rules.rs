@@ -7,11 +7,10 @@ use nsh_core::{element::input, prelude::*};
 
 use crate::{
     backend::{AppBackend, AppRuleItem, ToolsBarRuleItem},
-    i18n::{t_owned, tr},
+    i18n::{t, t_owned},
     ui::{
         controls::{
-            SegmentedOption, apple_segmented_auto, apple_select, choice, icon_button,
-            modal_dialog,
+            SegmentedOption, apple_segmented_auto, apple_select, choice, icon_button, modal_dialog,
         },
         icons::{IconName, icon},
         rule_subscriptions::{
@@ -94,10 +93,10 @@ where
                         apple_segmented_auto(
                             false,
                             vec![
-                                SegmentedOption::new("subs", t_owned("规则订阅")),
-                                SegmentedOption::new("apps", t_owned("应用规则")),
-                                SegmentedOption::new("sites", t_owned("网址规则")),
-                                SegmentedOption::new("tools", t_owned("工具条规则")),
+                                SegmentedOption::new("subs", t_owned("Subscriptions")),
+                                SegmentedOption::new("apps", t_owned("Apps")),
+                                SegmentedOption::new("sites", t_owned("Websites")),
+                                SegmentedOption::new("tools", t_owned("Tools Bar")),
                             ],
                             move || SharedString::from(active_tab.get().as_str()),
                             || false,
@@ -219,7 +218,7 @@ where
             .iter()
             .any(|a| a.pattern.eq_ignore_ascii_case(&pattern))
         {
-            let _ = local_err.try_set(Some(tr("该规则已存在", "Rule already exists")));
+            let _ = local_err.try_set(Some(t("Rule already exists")));
             return;
         }
         let _ = local_err.try_set(None);
@@ -275,15 +274,15 @@ where
                         .placeholder(move || {
                             #[cfg(target_os = "macos")]
                             {
-                                tr("例如 Safari", "e.g. Safari")
+                                t("e.g. Safari")
                             }
                             #[cfg(target_os = "linux")]
                             {
-                                tr("例如 firefox", "e.g. firefox")
+                                t("e.g. firefox")
                             }
                             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                             {
-                                t_owned("例如 notepad.exe").to_string()
+                                t_owned("e.g. notepad.exe").to_string()
                             }
                         })
                         .value(move || draft.get())
@@ -311,7 +310,7 @@ where
                             theme().primary_foreground
                         }))
                         .child(
-                            text(|| t_owned("添加规则"))
+                            text(|| t_owned("Add rule"))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || theme().primary_foreground),
@@ -327,11 +326,11 @@ where
                     move || {
                         #[cfg(target_os = "macos")]
                         {
-                            SharedString::from(tr("选择应用…", "Choose app…"))
+                            SharedString::from(t("Choose app…"))
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
-                            SharedString::from(tr("选择 .exe 文件…", "Choose .exe…"))
+                            SharedString::from(t("Choose .exe…"))
                         }
                     },
                     false,
@@ -395,7 +394,7 @@ where
                 ))
                 .child(choice(
                     Some(IconName::AppWindow),
-                    move || SharedString::from(tr("从运行中的应用选择", "Running apps")),
+                    move || SharedString::from(t("Running apps")),
                     move || picker_open.get(),
                     false,
                     move || {
@@ -423,7 +422,7 @@ where
                 let _ = crate::i18n::language();
                 untracked(|| {
                     if apps.is_empty() {
-                        return text(|| SharedString::from(tr("还没有规则", "No rules yet")))
+                        return text(|| SharedString::from(t("No rules yet")))
                             .py_5()
                             .text_size(px(13.0))
                             .text_color(text_muted)
@@ -432,14 +431,14 @@ where
 
                     let mode_items = match kind {
                         RuleListKind::App => vec![
-                            SelectItem::new("disabled", t_owned("完全静默")),
-                            SelectItem::new("pure_uia", t_owned("无感取词")),
-                            SelectItem::new("aggressive", t_owned("剪贴板增强")),
+                            SelectItem::new("disabled", t_owned("Disabled")),
+                            SelectItem::new("pure_uia", t_owned("Non-invasive")),
+                            SelectItem::new("aggressive", t_owned("Clipboard")),
                         ],
                         RuleListKind::Tools => vec![
-                            SelectItem::new("1", t_owned("屏蔽额外触发")),
-                            SelectItem::new("2", t_owned("屏蔽快捷键")),
-                            SelectItem::new("3", t_owned("全部屏蔽")),
+                            SelectItem::new("1", t_owned("Block extra trigger")),
+                            SelectItem::new("2", t_owned("Block shortcut")),
+                            SelectItem::new("3", t_owned("Block all")),
                         ],
                     };
                     let mut col = view().flex_col().gap(px(6.0));
@@ -517,7 +516,7 @@ where
                                             IconName::Trash,
                                             SharedString::from(format!(
                                                 "{} {}",
-                                                t_owned("移除"),
+                                                t_owned("Remove"),
                                                 rule.pattern
                                             )),
                                             false,
@@ -563,14 +562,14 @@ where
                             .items_center()
                             .justify_between()
                             .child(
-                                text(|| SharedString::from(tr("选择运行中的应用", "Running apps")))
+                                text(|| SharedString::from(t("Running apps")))
                                     .text_size(px(15.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(text_primary),
                             )
                             .child(icon_button(
                                 IconName::X,
-                                t_owned("取消"),
+                                t_owned("Cancel"),
                                 false,
                                 false,
                                 false,
@@ -592,14 +591,14 @@ where
                                     .text_color(text_primary)
                                     .placeholder_color(Hsla::from(rgb(0x8E8E93)))
                                     .placeholder(move || {
-                                        tr("搜索进程名", "Filter processes")
+                                        t("Filter processes")
                                     })
                                     .value(move || running_filter.get())
                                     .on_change(move |v: &str| running_filter.set(v.to_owned())),
                             )
                             .child(choice(
                                 None,
-                                move || SharedString::from(tr("显示全部", "Show all")),
+                                move || SharedString::from(t("Show all")),
                                 move || show_all_running.get(),
                                 false,
                                 move || {
@@ -610,7 +609,7 @@ where
                             ))
                             .child(icon_button(
                                 IconName::RotateCcw,
-                                SharedString::from(tr("刷新", "Refresh")),
+                                SharedString::from(t("Refresh")),
                                 false,
                                 false,
                                 false,
@@ -633,10 +632,7 @@ where
                                     .collect();
                                 if filtered.is_empty() {
                                     return text(|| {
-                                        SharedString::from(tr(
-                                            "没有匹配的进程",
-                                            "No matching processes",
-                                        ))
+                                        SharedString::from(t("No matching processes"))
                                     })
                                     .py_4()
                                     .text_size(px(13.0))
@@ -698,17 +694,16 @@ where
     let get_cnt = get_apps_cnt;
     let (card_title, card_sub, card_icon) = match kind {
         RuleListKind::App => (
-            t_owned("应用规则"),
-            SharedString::from(tr(
-                "新添加的应用默认静默。可为每个应用单独选择取词方式。",
+            t_owned("Apps"),
+            SharedString::from(t(
                 "New rules silence the toolbar. Select a capture mode for each app.",
             )),
             IconName::AppWindow,
         ),
         RuleListKind::Tools => (
-            t_owned("工具条规则"),
+            t_owned("Tools Bar"),
             t_owned(
-                "全屏或游戏中会自动暂停鼠标触发；在应用规则中设为「完全静默」的应用也会默认屏蔽额外触发。",
+                "Mouse triggers auto-pause in fullscreen/games; apps set to Silent also block extra triggers by default.",
             ),
             IconName::Sparkles,
         ),
@@ -745,7 +740,7 @@ where
             return;
         }
         if get_sites_sub().iter().any(|s| s == &pat) {
-            local_err.set(Some(tr("该规则已存在", "Rule already exists")));
+            local_err.set(Some(t("Rule already exists")));
             return;
         }
         local_err.set(None);
@@ -763,16 +758,14 @@ where
             .justify_center()
             .rounded_full()
             .hover(|s| s.bg(move || theme().muted))
-            .accessibility_label(move || {
-                Some(SharedString::from(tr("匹配示例", "Matching examples")))
-            })
+            .accessibility_label(move || Some(SharedString::from(t("Matching examples"))))
             .child(icon(IconName::AlertCircle, 17.0, 1.8, move || {
                 theme().primary
             }));
 
         let mut list = view().gap(px(12.0));
         list = list.child(
-            text(|| SharedString::from(tr("匹配示例", "Matching examples")))
+            text(|| SharedString::from(t("Matching examples")))
                 .text_size(px(14.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(text_primary),
@@ -840,7 +833,7 @@ where
                         .text_size(px(13.0))
                         .text_color(text_primary)
                         .placeholder_color(Hsla::from(rgb(0x8E8E93)))
-                        .placeholder(move || t_owned("例如 figma.com").to_string())
+                        .placeholder(move || t_owned("e.g. figma.com").to_string())
                         .value(move || draft.get())
                         .on_change(move |v: &str| {
                             local_err.set(None);
@@ -866,7 +859,7 @@ where
                             theme().primary_foreground
                         }))
                         .child(
-                            text(|| t_owned("添加规则"))
+                            text(|| t_owned("Add rule"))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || theme().primary_foreground),
@@ -886,7 +879,7 @@ where
             let _ = crate::i18n::language();
             untracked(|| {
                 if sites.is_empty() {
-                    return text(|| SharedString::from(tr("还没有规则", "No rules yet")))
+                    return text(|| SharedString::from(t("No rules yet")))
                         .py_5()
                         .text_size(px(13.0))
                         .text_color(text_muted)
@@ -921,7 +914,7 @@ where
                                     )
                                     .child(icon_button(
                                         IconName::Trash,
-                                        SharedString::from(format!("{} {site}", t_owned("移除"))),
+                                        SharedString::from(format!("{} {site}", t_owned("Remove"))),
                                         false,
                                         true,
                                         false,
@@ -935,9 +928,9 @@ where
         }));
 
     apple_card_spaced(
-        t_owned("网址规则"),
+        t_owned("Websites"),
         Some(t_owned(
-            "在匹配的网页中暂停划词。使用 *.example.com 包含子域名。",
+            "Pause on matching websites. Use *.example.com to include subdomains.",
         )),
         Some(IconName::Shield),
         None,

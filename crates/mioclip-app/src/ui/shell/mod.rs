@@ -339,13 +339,13 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 .join("+");
             #[cfg(not(target_os = "macos"))]
             let display_hotkey = hotkey.clone();
-            format!("{} {}", t("划词即刻弹出，或按"), display_hotkey)
+            format!("{} {}", t("Select text or press"), display_hotkey)
         } else if auto_on {
-            t("选中文本即刻弹出工具条")
+            t("Select text anywhere to show actions")
         } else if hold_on {
-            t("长按输入区即可弹出粘贴")
+            t("Hold in any text field to paste")
         } else {
-            t("点击托盘图标打开主界面")
+            t("Click the tray icon to open MioClip")
         };
         hud.show(SharedString::from(sub_text));
     });
@@ -550,7 +550,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                             && (trimmed.is_empty()
                                 || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err())
                         {
-                            error.set(Some(t("快捷键已被占用或格式无效")));
+                            error.set(Some(t("Shortcut unavailable or invalid")));
                             if let Some(cb) = on_done {
                                 cb(false);
                             }
@@ -585,7 +585,8 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 if trimmed.is_empty()
                                     || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
                                 {
-                                    let _ = error.try_set(Some(t("快捷键已被占用或格式无效")));
+                                    let _ =
+                                        error.try_set(Some(t("Shortcut unavailable or invalid")));
                                     let _ = pending.try_set(false);
                                     if let Some(cb) = on_done {
                                         cb(false);
@@ -600,7 +601,8 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                     })
                                 });
                                 if !ans.await {
-                                    let _ = error.try_set(Some(t("快捷键已被占用或格式无效")));
+                                    let _ =
+                                        error.try_set(Some(t("Shortcut unavailable or invalid")));
                                     let _ = pending.try_set(false);
                                     if let Some(cb) = on_done {
                                         cb(false);
@@ -677,7 +679,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         refresh_snapshot.clone(),
         Rc::new(move |b| {
             if !b.trigger() {
-                let _ = global_err.try_set(Some(t("快捷键尚未启用")));
+                let _ = global_err.try_set(Some(t("Shortcut inactive")));
             }
         }),
     );
@@ -868,13 +870,13 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             let recall_slot_tray = Rc::clone(&recall_slot_eff);
             let recall_slot_dock = Rc::clone(&recall_slot_eff);
             let tray_item = tray().icon(tray_icon()).tooltip("MioClip").menu([
-                MenuItem::new(t("显示主界面")).on_select(move || show_1()),
-                MenuItem::new(t("打开扩展中心")).on_select(move || {
+                MenuItem::new(t("Open MioClip")).on_select(move || show_1()),
+                MenuItem::new(t("Open Extensions")).on_select(move || {
                     tab.set(1);
                     global_err.set(None);
                     show_2();
                 }),
-                MenuItem::new(t("显示上次结果"))
+                MenuItem::new(t("Show Last Result"))
                     .disabled(!has_last_result)
                     .on_select(move || {
                         if let Some(mut res) = last_result.get_untracked() {
@@ -890,14 +892,14 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                         }
                     }),
                 MenuItem::separator(),
-                MenuItem::new(t("划词弹出"))
+                MenuItem::new(t("Selection"))
                     .checked(auto)
                     .on_select(move || ch_a("auto", "", !auto)),
-                MenuItem::new(t("长按粘贴"))
+                MenuItem::new(t("Long press"))
                     .checked(hold)
                     .on_select(move || ch_h("hold", "", !hold)),
                 MenuItem::separator(),
-                MenuItem::new(t("退出")).on_select(move || {
+                MenuItem::new(t("Quit")).on_select(move || {
                     let _ = pinned_windows.try_with(|wins| {
                         for entry in wins.drain(..) {
                             entry.win.close();
@@ -917,13 +919,13 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             set_tray(tray_item.on_click(move |_| show_clk()));
 
             set_dock_menu(vec![
-                MenuItem::new(t("显示主界面")).on_select(move || show_d1()),
-                MenuItem::new(t("打开扩展中心")).on_select(move || {
+                MenuItem::new(t("Open MioClip")).on_select(move || show_d1()),
+                MenuItem::new(t("Open Extensions")).on_select(move || {
                     tab.set(1);
                     global_err.set(None);
                     show_d2();
                 }),
-                MenuItem::new(t("显示上次结果"))
+                MenuItem::new(t("Show Last Result"))
                     .disabled(!has_last_result)
                     .on_select(move || {
                         if let Some(mut res) = last_result.get_untracked() {
@@ -940,10 +942,10 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                         }
                     }),
                 MenuItem::separator(),
-                MenuItem::new(t("划词弹出"))
+                MenuItem::new(t("Selection"))
                     .checked(auto)
                     .on_select(move || ch_da("auto", "", !auto)),
-                MenuItem::new(t("长按粘贴"))
+                MenuItem::new(t("Long press"))
                     .checked(hold)
                     .on_select(move || ch_dh("hold", "", !hold)),
             ]);

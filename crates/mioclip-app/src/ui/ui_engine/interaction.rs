@@ -409,13 +409,13 @@ pub(crate) fn render_confirm_overlay(session: UiSessionHandle) -> AnyElement {
                 .cancel_label
                 .clone()
                 .map(SharedString::from)
-                .unwrap_or_else(|| t_owned("取消"));
+                .unwrap_or_else(|| t_owned("Cancel"));
             let confirm_lbl = pending
                 .spec
                 .confirm_label
                 .clone()
                 .map(SharedString::from)
-                .unwrap_or_else(|| t_owned("确定"));
+                .unwrap_or_else(|| t_owned("OK"));
             let destructive = pending.spec.destructive;
             let s_cancel_dlg = session.clone();
             let s_cancel = session.clone();

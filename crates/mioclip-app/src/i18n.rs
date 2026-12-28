@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 use std::time::SystemTime;
 
 use mioclip_runtime::settings::validate_language_code;
@@ -61,13 +61,13 @@ struct AppLanguage {
     rev: u64,
 }
 
-static ACTIVE_SELECTION: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new("auto".to_owned()));
+static ACTIVE_SELECTION: LazyLock<RwLock<String>> =
+    LazyLock::new(|| RwLock::new("auto".to_owned()));
 static LANGUAGE_REV: AtomicU64 = AtomicU64::new(0);
-static ZH_TO_EN: OnceLock<HashMap<String, String>> = OnceLock::new();
 /// Single-slot cache: holds at most ONE parsed language pack in heap memory.
 /// Switching languages immediately drops and frees the previous pack.
-static ACTIVE_PACK: LazyLock<RwLock<Option<(String, Arc<LocalePack>)>>> =
-    LazyLock::new(|| RwLock::new(None));
+type ActivePackSlot = Option<(String, Arc<LocalePack>)>;
+static ACTIVE_PACK: LazyLock<RwLock<ActivePackSlot>> = LazyLock::new(|| RwLock::new(None));
 static EXTERNAL_INDEX: LazyLock<RwLock<Option<Vec<ExternalPackEntry>>>> =
     LazyLock::new(|| RwLock::new(None));
 
@@ -128,36 +128,6 @@ fn sync_nsh_locale(normalized: &str) {
     }
 }
 
-fn zh_to_en() -> &'static HashMap<String, String> {
-    ZH_TO_EN.get_or_init(|| {
-        let mut reverse = HashMap::new();
-        let Ok(value) = serde_json::from_str::<Value>(ZH_CN_JSON) else {
-            tracing::warn!("failed to parse embedded zh-CN.json");
-            return reverse;
-        };
-        let Some(root) = value.as_object() else {
-            tracing::warn!("embedded zh-CN.json root must be a JSON object");
-            return reverse;
-        };
-        if let Some(strings) = root.get("strings").and_then(Value::as_object) {
-            reverse.reserve(strings.len());
-            for (en_key, cn_val) in strings {
-                if let Some(cn) = cn_val.as_str() {
-                    reverse.entry(cn.to_owned()).or_insert_with(|| en_key.clone());
-                }
-            }
-        }
-        if let Some(aliases) = root.get("_aliases").and_then(Value::as_object) {
-            for (cn_alias, en_key_val) in aliases {
-                if let Some(en_key) = en_key_val.as_str() {
-                    reverse.insert(cn_alias.clone(), en_key.to_owned());
-                }
-            }
-        }
-        reverse
-    })
-}
-
 fn extract_meta_from_header(header: &str) -> Option<LocaleMeta> {
     let key_idx = header.find("\"_meta\"")?;
     let rest = &header[key_idx + "\"_meta\"".len()..];
@@ -200,16 +170,14 @@ fn extract_meta_from_header(header: &str) -> Option<LocaleMeta> {
 fn read_external_meta(path: &Path, stem: &str) -> ExternalPackEntry {
     let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
     let mut buf = Vec::new();
-    let header_meta = File::open(path)
-        .ok()
-        .and_then(|file| {
-            file.take(META_HEADER_BYTES).read_to_end(&mut buf).ok()?;
-            let text = match std::str::from_utf8(&buf) {
-                Ok(s) => s,
-                Err(e) => std::str::from_utf8(&buf[..e.valid_up_to()]).ok()?,
-            };
-            extract_meta_from_header(text)
-        });
+    let header_meta = File::open(path).ok().and_then(|file| {
+        file.take(META_HEADER_BYTES).read_to_end(&mut buf).ok()?;
+        let text = match std::str::from_utf8(&buf) {
+            Ok(s) => s,
+            Err(e) => std::str::from_utf8(&buf[..e.valid_up_to()]).ok()?,
+        };
+        extract_meta_from_header(text)
+    });
 
     let code = header_meta
         .as_ref()
@@ -258,7 +226,12 @@ fn scan_external_dir(dir: &Path) -> Vec<ExternalPackEntry> {
         };
         entries.push(read_external_meta(&path, &stem));
     }
-    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.code.cmp(&b.code)));
+    entries.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.code.cmp(&b.code))
+    });
     entries
 }
 
@@ -287,14 +260,20 @@ fn has_external_pack(code: &str) -> bool {
     if let Ok(guard) = EXTERNAL_INDEX.read()
         && let Some(cached) = guard.as_ref()
     {
-        return cached.iter().any(|entry| entry.code.eq_ignore_ascii_case(code));
+        return cached
+            .iter()
+            .any(|entry| entry.code.eq_ignore_ascii_case(code));
     }
     external_index()
         .iter()
         .any(|entry| entry.code.eq_ignore_ascii_case(code))
 }
 
-fn parse_pack_json(raw: &str, fallback_code: &str, fallback_name: &str) -> Result<LocalePack, String> {
+fn parse_pack_json(
+    raw: &str,
+    fallback_code: &str,
+    fallback_name: &str,
+) -> Result<LocalePack, String> {
     let value: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let Some(map) = value.as_object() else {
         return Err("language pack root must be a JSON object".to_owned());
@@ -524,20 +503,19 @@ pub fn set_language_code(code: &str) {
         Err(_) => false,
     };
 
-    // Release cached pack immediately when switching to built-in zh-CN / en (no pack needed).
+    // Release cached pack immediately when switching to built-in English (zero parsing needed).
     let resolved = if normalized == "auto" {
         resolve_locale_tag(&system_locale_tag(), &externals)
     } else {
         normalized.clone()
     };
     let resolved_lower = resolved.to_ascii_lowercase();
-    let needs_pack = (resolved_lower != "zh-cn" && resolved_lower != "en")
-        || has_external_pack(&resolved);
+    let needs_pack = resolved_lower != "en" || has_external_pack(&resolved);
     if !needs_pack {
         if let Ok(mut guard) = ACTIVE_PACK.write()
             && guard
                 .as_ref()
-                .is_some_and(|(k, _)| k.eq_ignore_ascii_case("zh-cn") || k.eq_ignore_ascii_case("en") || global_changed)
+                .is_some_and(|(k, _)| k.eq_ignore_ascii_case("en") || global_changed)
         {
             *guard = None;
         }
@@ -568,7 +546,7 @@ pub fn english() -> bool {
 /// Returns built-in languages plus any external JSON packs discovered under `languages_dir()`.
 /// Only lightweight `_meta` headers are inspected for external packs.
 pub fn available_languages() -> Vec<LanguageOption> {
-    let auto_label = tr("跟随系统", "Follow System");
+    let auto_label = t("Follow System");
     let mut list = vec![
         LanguageOption {
             code: "auto".to_owned(),
@@ -635,40 +613,18 @@ pub fn open_languages_dir() -> Result<(), String> {
     crate::backend::backup::open_dir_in_default_manager(dir)
 }
 
-fn clean_zh_cn_template() -> Result<String, String> {
-    let mut doc: Value = serde_json::from_str(ZH_CN_JSON).map_err(|e| e.to_string())?;
-    if let Some(obj) = doc.as_object_mut() {
-        obj.remove("_aliases");
-    }
-    serde_json::to_string_pretty(&doc)
-        .map(|mut s| {
-            s.push('\n');
-            s
-        })
-        .map_err(|e| e.to_string())
-}
-
 fn export_language_template_to_dir(dir: &Path, locale_code: &str) -> Result<PathBuf, String> {
     let lowered = locale_code.trim().replace('_', "-").to_ascii_lowercase();
-    let (filename, owned_json): (&str, Option<String>) = match lowered.as_str() {
-        "zh-cn" => ("zh-CN.json", Some(clean_zh_cn_template()?)),
-        "zh-tw" => ("zh-TW.json", None),
-        "de" => ("de.json", None),
-        "ja" => ("ja.json", None),
-        _ => ("en.json", None),
+    let (filename, content) = match lowered.as_str() {
+        "zh-cn" => ("zh-CN.json", ZH_CN_JSON),
+        "zh-tw" => ("zh-TW.json", ZH_TW_JSON),
+        "de" => ("de.json", DE_JSON),
+        "ja" => ("ja.json", JA_JSON),
+        _ => ("en.json", EN_JSON),
     };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let target = dir.join(filename);
     if !target.exists() {
-        let content = match owned_json.as_deref() {
-            Some(s) => s,
-            None => match filename {
-                "zh-TW.json" => ZH_TW_JSON,
-                "de.json" => DE_JSON,
-                "ja.json" => JA_JSON,
-                _ => EN_JSON,
-            },
-        };
         std::fs::write(&target, content).map_err(|e| e.to_string())?;
     }
     Ok(target)
@@ -687,70 +643,25 @@ pub fn export_language_template() -> Result<PathBuf, String> {
     Ok(target)
 }
 
-pub fn t_owned(text: &str) -> SharedString {
-    SharedString::from(t(text))
+pub fn t_owned(key: &str) -> SharedString {
+    SharedString::from(t(key))
 }
 
-pub fn t(text: &str) -> String {
+pub fn t(key: &str) -> String {
     let active = active_locale();
-    if active == "zh-CN" {
-        if has_external_pack("zh-CN")
-            && let Some(en_key) = zh_to_en().get(text)
-            && let Some(pack) = load_pack("zh-CN")
-            && let Some(val) = pack.strings.get(en_key.as_str())
-        {
-            return val.clone();
-        }
-        return text.to_owned();
-    }
-    let en = zh_to_en().get(text).map(String::as_str).unwrap_or(text);
-    if active == "en" {
-        if has_external_pack("en")
-            && let Some(pack) = load_pack("en")
-            && let Some(val) = pack.strings.get(en)
-        {
-            return val.clone();
-        }
-        return en.to_owned();
+    if active == "en" && !has_external_pack("en") {
+        return key.to_owned();
     }
     if let Some(pack) = load_pack(&active)
-        && let Some(val) = pack.strings.get(en)
+        && let Some(val) = pack.strings.get(key)
     {
         return val.clone();
     }
-    en.to_owned()
+    key.to_owned()
 }
 
-pub fn tr(cn: &str, en: &str) -> String {
-    let active = active_locale();
-    if active == "zh-CN" {
-        if has_external_pack("zh-CN")
-            && let Some(pack) = load_pack("zh-CN")
-            && let Some(val) = pack.strings.get(en)
-        {
-            return val.clone();
-        }
-        return cn.to_owned();
-    }
-    if active == "en" {
-        if has_external_pack("en")
-            && let Some(pack) = load_pack("en")
-            && let Some(val) = pack.strings.get(en)
-        {
-            return val.clone();
-        }
-        return en.to_owned();
-    }
-    if let Some(pack) = load_pack(&active)
-        && let Some(val) = pack.strings.get(en)
-    {
-        return val.clone();
-    }
-    en.to_owned()
-}
-
-pub fn tf(cn: &str, en: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
-    let mut out = tr(cn, en);
+pub fn tf(key: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let mut out = t(key);
     for (name, value) in args {
         let placeholder = format!("%{{{name}}}");
         if out.contains(&placeholder) {
@@ -823,38 +734,58 @@ mod tests {
     fn lazy_loads_packs_and_releases_previous_pack_on_switch() {
         let _guard = TestGuard::lock();
 
-        set_language_code("zh-CN");
-        assert_eq!(t("概览"), "概览");
-        assert_eq!(tr("设置", "Settings"), "设置");
+        set_language_code("en");
+        assert_eq!(t("Settings"), "Settings");
+        assert_eq!(t("Overview"), "Overview");
         assert!(ACTIVE_PACK.read().unwrap().is_none());
 
-        set_language_code("en");
-        assert_eq!(tr("设置", "Settings"), "Settings");
+        set_language_code("zh-CN");
         assert!(ACTIVE_PACK.read().unwrap().is_none());
+        assert_eq!(t("Overview"), "概览");
+        assert_eq!(
+            ACTIVE_PACK
+                .read()
+                .unwrap()
+                .as_ref()
+                .map(|(k, _)| k.as_str()),
+            Some("zh-cn")
+        );
 
         set_language_code("de");
         assert!(ACTIVE_PACK.read().unwrap().is_none());
-        let _ = tr("设置", "Settings");
+        assert_eq!(t("Settings"), "Einstellungen");
         assert_eq!(
-            ACTIVE_PACK.read().unwrap().as_ref().map(|(k, _)| k.as_str()),
+            ACTIVE_PACK
+                .read()
+                .unwrap()
+                .as_ref()
+                .map(|(k, _)| k.as_str()),
             Some("de")
         );
 
         set_language_code("ja");
-        assert_eq!(tr("设置", "Settings"), "設定");
+        assert_eq!(t("Settings"), "設定");
         assert_eq!(
-            ACTIVE_PACK.read().unwrap().as_ref().map(|(k, _)| k.as_str()),
+            ACTIVE_PACK
+                .read()
+                .unwrap()
+                .as_ref()
+                .map(|(k, _)| k.as_str()),
             Some("ja")
         );
 
         set_language_code("zh-TW");
-        assert_eq!(tr("剪贴板增强", "Clipboard"), "剪貼簿增強");
+        assert_eq!(t("Clipboard"), "剪貼簿增強");
         assert_eq!(
-            ACTIVE_PACK.read().unwrap().as_ref().map(|(k, _)| k.as_str()),
+            ACTIVE_PACK
+                .read()
+                .unwrap()
+                .as_ref()
+                .map(|(k, _)| k.as_str()),
             Some("zh-tw")
         );
 
-        set_language_code("zh-CN");
+        set_language_code("en");
         assert!(ACTIVE_PACK.read().unwrap().is_none());
     }
 
@@ -881,17 +812,21 @@ mod tests {
 
         let scanned = scan_external_dir(&dir);
         assert_eq!(scanned.len(), 2);
-        assert!(scanned.iter().any(|e| e.code == "fr" && e.name == "Français"));
+        assert!(
+            scanned
+                .iter()
+                .any(|e| e.code == "fr" && e.name == "Français")
+        );
         assert!(scanned.iter().any(|e| e.code == "es" && e.name == "es"));
 
         *EXTERNAL_INDEX.write().unwrap() = Some(scanned);
         set_language_code("fr");
-        assert_eq!(tr("设置", "Settings"), "Paramètres");
-        assert_eq!(tr("未知", "Untranslated"), "Untranslated");
+        assert_eq!(t("Settings"), "Paramètres");
+        assert_eq!(t("Untranslated"), "Untranslated");
 
         set_language_code("es");
-        assert_eq!(tr("设置", "Settings"), "Ajustes");
-        assert_eq!(tr("未知", "Untranslated"), "Untranslated");
+        assert_eq!(t("Settings"), "Ajustes");
+        assert_eq!(t("Untranslated"), "Untranslated");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -903,6 +838,11 @@ mod tests {
         let en: Value = serde_json::from_str(EN_JSON).expect("valid en.json");
         let de: Value = serde_json::from_str(DE_JSON).expect("valid de.json");
         let ja: Value = serde_json::from_str(JA_JSON).expect("valid ja.json");
+
+        assert!(
+            zh.get("_aliases").is_none(),
+            "zh-CN.json must use the same pure schema as other packs (no _aliases)"
+        );
 
         let zh_strings = zh["strings"].as_object().expect("zh-CN strings");
         let zh_tw_strings = zh_tw["strings"].as_object().expect("zh-TW strings");
@@ -916,22 +856,16 @@ mod tests {
         assert_eq!(ja_strings.len(), en_strings.len());
 
         for key in en_strings.keys() {
-            assert!(zh_strings.contains_key(key), "zh-CN.json missing key: {key:?}");
+            assert!(
+                zh_strings.contains_key(key),
+                "zh-CN.json missing key: {key:?}"
+            );
             assert!(
                 zh_tw_strings.contains_key(key),
                 "zh-TW.json missing key: {key:?}"
             );
             assert!(de_strings.contains_key(key), "de.json missing key: {key:?}");
             assert!(ja_strings.contains_key(key), "ja.json missing key: {key:?}");
-        }
-        if let Some(aliases) = zh.get("_aliases").and_then(Value::as_object) {
-            for (alias, target) in aliases {
-                let target_key = target.as_str().expect("alias target string");
-                assert!(
-                    en_strings.contains_key(target_key),
-                    "zh-CN.json alias {alias:?} points to missing key {target_key:?}"
-                );
-            }
         }
     }
 
@@ -941,7 +875,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let de_path = export_language_template_to_dir(&dir, "de").expect("export de template");
-        assert_eq!(de_path.file_name().and_then(|n| n.to_str()), Some("de.json"));
+        assert_eq!(
+            de_path.file_name().and_then(|n| n.to_str()),
+            Some("de.json")
+        );
         let de_raw = std::fs::read_to_string(&de_path).expect("read exported de.json");
         let de_val: Value = serde_json::from_str(&de_raw).expect("valid exported de.json");
         assert_eq!(de_val["_meta"]["code"], "de");
@@ -955,7 +892,6 @@ mod tests {
             r#"{"Settings":"Eigene"}"#
         );
 
-        // zh-CN export omits internal `_aliases`.
         let zh_path = export_language_template_to_dir(&dir, "zh-CN").expect("export zh-CN");
         let zh_raw = std::fs::read_to_string(&zh_path).expect("read exported zh-CN.json");
         let zh_val: Value = serde_json::from_str(&zh_raw).expect("valid exported zh-CN.json");
@@ -964,7 +900,10 @@ mod tests {
 
         // External / unknown codes fall back to en.json.
         let en_path = export_language_template_to_dir(&dir, "fr").expect("export fallback en");
-        assert_eq!(en_path.file_name().and_then(|n| n.to_str()), Some("en.json"));
+        assert_eq!(
+            en_path.file_name().and_then(|n| n.to_str()),
+            Some("en.json")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -975,13 +914,13 @@ mod tests {
 
         set_language_code("de");
         assert_eq!(active_locale(), "de");
-        assert_eq!(tr("常规", "General"), "Allgemein");
+        assert_eq!(t("General"), "Allgemein");
 
         set_language_code("auto");
         let expected = resolve_locale_tag(&mioclip_core::system_language(), &[]);
         assert_eq!(active_locale(), expected);
         assert_ne!(
-            tr("常规", "General"),
+            t("General"),
             "Allgemein",
             "stale German must not leak after switching back to auto"
         );
@@ -1007,15 +946,15 @@ mod tests {
     fn tf_replaces_placeholders() {
         let _guard = TestGuard::lock();
 
-        set_language_code("zh-CN");
-        assert_eq!(
-            tf("共 %{count} 个 %{kind}", "%{count} %{kind} total", &[("count", &3), ("kind", &"扩展")]),
-            "共 3 个 扩展"
-        );
         set_language_code("en");
         assert_eq!(
-            tf("共 %{count} 个 %{kind}", "%{count} %{kind} total", &[("count", &3), ("kind", &"extensions")]),
+            tf(
+                "%{count} %{kind} total",
+                &[("count", &3), ("kind", &"extensions")]
+            ),
             "3 extensions total"
         );
+        set_language_code("zh-CN");
+        assert_eq!(tf("%{total} extensions", &[("total", &5)]), "共 5 个扩展");
     }
 }

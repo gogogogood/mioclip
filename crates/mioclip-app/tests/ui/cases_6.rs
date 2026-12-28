@@ -2217,7 +2217,7 @@ fn preferences_process_clipboard_shortcut_records_and_updates_snapshot() -> Resu
     // Clear through the recorder modal.
     app.press("id:clipboard-hotkey-recorder-trigger")?;
     app.wait_for("id:hotkey-recorder-pad")?;
-    app.press("清理")?;
+    app.press("清除")?;
     app.press("确认")?;
     app.wait_for_gone("id:hotkey-recorder-pad", Duration::from_secs(1))?;
     let st = state.lock().unwrap();

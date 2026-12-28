@@ -46,7 +46,7 @@ pub fn tray_icon() -> ImageSrc {
     }
 }
 
-pub const PAGES: [&str; 5] = ["概览", "扩展中心", "规则管理", "使用统计", "常规设置"];
+pub const PAGES: [&str; 5] = ["Overview", "Extensions", "Rules", "Statistics", "Settings"];
 const GLYPHS: [NavGlyph; 5] = [
     NavGlyph::Gauge,
     NavGlyph::Layers,
@@ -106,11 +106,11 @@ pub fn sidebar(
     let is_active = move || auto_dot() || hold_dot();
     let status_label = move || {
         if auto_lbl() {
-            t_owned("正在监听划词")
+            t_owned("Selection active")
         } else if hold_lbl() {
-            t_owned("仅长按粘贴")
+            t_owned("Long-press only")
         } else {
-            t_owned("自动划词已暂停")
+            t_owned("Selection paused")
         }
     };
 
@@ -228,7 +228,7 @@ pub fn sidebar(
                     update_indicator_dot(6.0)
                         .test_id("update-dot")
                         .accessible(true)
-                        .label(move || t_owned("发现新版本"))
+                        .label(move || t_owned("Update available"))
                 },
             ));
         } else if index == 1 {
@@ -243,7 +243,7 @@ pub fn sidebar(
                             update_indicator_dot(6.0)
                                 .test_id("ext-update-dot")
                                 .accessible(true)
-                                .label(move || t_owned("有扩展可更新"))
+                                .label(move || t_owned("Extension updates available"))
                         },
                     ))
                     .child(
@@ -459,7 +459,7 @@ pub fn sidebar(
                                                 })),
                                         )
                                         .child(
-                                            text(|| t_owned("划词弹出"))
+                                            text(|| t_owned("Selection"))
                                                 .text_size(px(12.5))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(move || theme().foreground)
@@ -468,7 +468,7 @@ pub fn sidebar(
                                 )
                                 .child(apple_switch(
                                     true,
-                                    || SharedString::from(t("划词弹出")),
+                                    || SharedString::from(t("Selection")),
                                     move || auto_switch_val(),
                                     false,
                                     move |v| toggle_auto_sw("auto", v),
@@ -530,7 +530,7 @@ pub fn sidebar(
                                                 )),
                                         )
                                         .child(
-                                            text(|| t_owned("长按粘贴"))
+                                            text(|| t_owned("Long press"))
                                                 .text_size(px(12.5))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(move || theme().foreground)
@@ -539,7 +539,7 @@ pub fn sidebar(
                                 )
                                 .child(apple_switch(
                                     true,
-                                    || SharedString::from(t("长按粘贴")),
+                                    || SharedString::from(t("Long press")),
                                     move || hold_switch_val(),
                                     false,
                                     move |v| toggle_hold_sw("hold", v),

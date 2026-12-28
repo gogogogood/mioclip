@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     backend::{AppBackend, AppSnapshot, ExtensionItem, UsageReport},
-    i18n::{english, t_owned, tr},
+    i18n::{english, t, t_owned},
     ui::{
         controls::{SegmentedOption, apple_segmented_auto},
         extensions::extension_glyph,
@@ -67,10 +67,10 @@ where
                         apple_segmented_auto(
                             true,
                             vec![
-                                SegmentedOption::new("today", t_owned("今天")),
-                                SegmentedOption::new("7d", t_owned("近 7 天")),
-                                SegmentedOption::new("30d", t_owned("近 30 天")),
-                                SegmentedOption::new("6m", t_owned("近 6 个月")),
+                                SegmentedOption::new("today", t_owned("Today")),
+                                SegmentedOption::new("7d", t_owned("7 Days")),
+                                SegmentedOption::new("30d", t_owned("30 Days")),
+                                SegmentedOption::new("6m", t_owned("6 Months")),
                             ],
                             move || range.get(),
                             || false,
@@ -82,7 +82,7 @@ where
                     })
                 }))
                 .child(
-                    text(|| t_owned("自动保留近 6 个月"))
+                    text(|| t_owned("6-month auto retention"))
                         .text_size(px(11.5))
                         .text_color(text_muted),
                 ),
@@ -137,7 +137,7 @@ where
                     .first()
                     .filter(|(_, c)| *c > 0)
                     .map(|(e, _)| t_owned(&e.name).to_string())
-                    .unwrap_or_else(|| t_owned("暂无").to_string());
+                    .unwrap_or_else(|| t_owned("No").to_string());
 
                 let is_today = r.as_ref() == "today";
 
@@ -153,21 +153,21 @@ where
                     ))
                     .child(kpi_col(
                         "stats-popups",
-                        t_owned("弹出次数"),
+                        t_owned("Toolbar popups"),
                         report.popups.to_string(),
                         (!is_today)
-                            .then(|| format!("{} {}", t_owned("日均"), format_avg(report.popups))),
+                            .then(|| format!("{} {}", t_owned("Avg"), format_avg(report.popups))),
                     ))
                     .child(kpi_sep())
                     .child(kpi_col(
                         "stats-runs",
-                        t_owned("扩展调用"),
+                        t_owned("Action runs"),
                         report.runs.to_string(),
                         (!is_today)
-                            .then(|| format!("{} {}", t_owned("日均"), format_avg(report.runs))),
+                            .then(|| format!("{} {}", t_owned("Avg"), format_avg(report.runs))),
                     ))
                     .child(kpi_sep())
-                    .child(kpi_col("stats-rate", t_owned("动作转化率"), rate, None))
+                    .child(kpi_col("stats-rate", t_owned("Action rate"), rate, None))
                     .child(kpi_sep())
                     .child(
                         view()
@@ -176,7 +176,7 @@ where
                             .min_w(px(0.0))
                             .gap(px(2.0))
                             .child(
-                                text(|| t_owned("最常使用"))
+                                text(|| t_owned("Top action"))
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(text_muted),
@@ -201,18 +201,18 @@ where
                                 .justify_between()
                                 .px_1()
                                 .child(
-                                    text(|| t_owned("触发来源"))
+                                    text(|| t_owned("Triggers"))
                                         .text_size(px(11.5))
                                         .text_color(text_muted),
                                 )
                                 .child(
                                     text(format!(
                                         "{} {}  ·  {} {}  ·  {} {}",
-                                        t_owned("划词弹出"),
+                                        t_owned("Selection"),
                                         report.triggers.sel,
-                                        t_owned("长按粘贴"),
+                                        t_owned("Long press"),
                                         report.triggers.hold,
-                                        t_owned("快捷键"),
+                                        t_owned("Shortcut"),
                                         report.triggers.key,
                                     ))
                                     .text_size(px(11.5))
@@ -225,14 +225,14 @@ where
                     .child(apple_card_plain_spaced(12.0, summary_body))
                     .child(render_trend_card(&report, r.as_ref(), metric, hover_idx))
                     .child(apple_card(
-                        t_owned("扩展使用排行"),
+                        t_owned("Extension breakdown"),
                         None::<SharedString>,
                         Some(IconName::Layers),
                         None,
                         None,
                         {
                             if ranked.is_empty() {
-                                text(|| t_owned("暂无扩展使用记录"))
+                                text(|| t_owned("No extensions available"))
                                     .py_1()
                                     .text_size(px(12.5))
                                     .text_color(text_muted)
@@ -401,34 +401,25 @@ fn render_trend_card(
             return SharedString::from(format!(
                 "{}  ·  {} {}  ·  {} {}",
                 b.tooltip,
-                t_owned("弹出"),
+                t_owned("Popups"),
                 b.popups,
-                t_owned("调用"),
+                t_owned("Actions"),
                 b.runs,
             ));
         }
         SharedString::from(match range_owned.as_str() {
-            "today" => tr("今日 24 小时弹出与调用分布", "Hourly activity across today"),
-            "7d" => tr(
-                "最近 7 天每日弹出与调用趋势",
-                "Daily activity over the last 7 days",
-            ),
-            "30d" => tr(
-                "最近 30 天每日弹出与调用趋势",
-                "Daily activity over the last 30 days",
-            ),
-            _ => tr(
-                "最近 6 个月按周汇总（共 26 周）",
-                "Weekly activity over the last 6 months",
-            ),
+            "today" => t("Hourly activity across today"),
+            "7d" => t("Daily activity over the last 7 days"),
+            "30d" => t("Daily activity over the last 30 days"),
+            _ => t("Weekly activity over the last 6 months"),
         })
     };
 
     let right_switch = apple_segmented_auto(
         true,
         vec![
-            SegmentedOption::new("popups", t_owned("弹出")),
-            SegmentedOption::new("runs", t_owned("调用")),
+            SegmentedOption::new("popups", t_owned("Popups")),
+            SegmentedOption::new("runs", t_owned("Actions")),
         ],
         move || SharedString::from(metric.get().as_str()),
         || false,
@@ -476,7 +467,7 @@ fn render_trend_card(
             .items_center()
             .justify_center()
             .child(
-                text(|| t_owned("暂无扩展使用记录"))
+                text(|| t_owned("No extensions available"))
                     .text_size(px(12.5))
                     .text_color(text_muted),
             )
@@ -580,7 +571,7 @@ fn render_trend_card(
     };
 
     apple_card(
-        t_owned("趋势分析"),
+        t_owned("Activity trend"),
         Some(subtitle_fn),
         Some(IconName::BarChart),
         None,

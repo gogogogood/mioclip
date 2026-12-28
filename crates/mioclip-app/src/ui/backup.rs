@@ -13,7 +13,7 @@ use crate::{
         AppBackend, BackupPreview, CloudSyncPublicConfig, SaveCloudSyncInput,
         backup::archive::{default_backup_filename, format_utc_timestamps},
     },
-    i18n::{t_owned, tf, tr},
+    i18n::{t, t_owned, tf},
     ui::{
         controls::{SegmentedOption, apple_segmented_auto, apple_switch, modal_dialog},
         icons::IconName,
@@ -45,7 +45,7 @@ fn format_bytes(bytes: u64) -> String {
 
 fn format_sync_time(ms: u64) -> String {
     if ms == 0 {
-        return t_owned("未同步").to_string();
+        return t_owned("Never synced").to_string();
     }
     let (iso, _) = format_utc_timestamps(ms);
     iso.replace('T', " ").trim_end_matches('Z').to_owned()
@@ -169,13 +169,11 @@ pub fn backup_sync_section(
                             .unwrap_or_default();
                         let msg = if saved_name.is_empty() {
                             tf(
-                                "备份已导出 · %{size}",
                                 "Backup exported · %{size}",
                                 &[("size", &format_bytes(summary.bytes))],
                             )
                         } else {
                             tf(
-                                "备份已导出 · %{name} (%{size})",
                                 "Backup exported · %{name} (%{size})",
                                 &[
                                     ("name", &saved_name),
@@ -263,7 +261,7 @@ pub fn backup_sync_section(
                         apply_public_cfg(cfg);
                         let _ = cloud_status.try_set(Some(StatusBanner {
                             is_error: false,
-                            message: t_owned("配置已保存").to_string(),
+                            message: t_owned("Configuration saved").to_string(),
                         }));
                     }
                     Err(e) => {
@@ -372,9 +370,7 @@ pub fn backup_sync_section(
                             let _ = wd_last_sync.try_set(rep.synced_at_ms);
                             let _ = wd_last_bytes.try_set(Some(rep.summary.bytes));
                         }
-                        let msg = tf(
-                            "已上传至云端 · %{size} (%{ext_count} 扩展, %{rule_count} 规则)",
-                            "Uploaded to cloud · %{size} (%{ext_count} extensions, %{rule_count} rules)",
+                        let msg = tf("Uploaded to cloud · %{size} (%{ext_count} extensions, %{rule_count} rules)",
                             &[
                                 ("size", &format_bytes(rep.summary.bytes)),
                                 ("ext_count", &rep.summary.extension_count),
@@ -477,9 +473,7 @@ pub fn backup_sync_section(
                         });
                         let banner = StatusBanner {
                             is_error: false,
-                            message: tf(
-                                "恢复成功，配置已实时生效 (%{ext_count} 扩展, %{rule_count} 规则, %{sub_count} 订阅)",
-                                "Restored and applied (%{ext_count} extensions, %{rule_count} rules, %{sub_count} subscriptions)",
+                            message: tf("Restored and applied (%{ext_count} extensions, %{rule_count} rules, %{sub_count} subscriptions)",
                                 &[
                                     ("ext_count", &rep.extension_count),
                                     ("rule_count", &rep.rule_count),
@@ -545,7 +539,7 @@ pub fn backup_sync_section(
                         }
                         let _ = cloud_status.try_set(Some(StatusBanner {
                             is_error: false,
-                            message: tr("云端备份已清空", "Remote backup cleared"),
+                            message: t("Remote backup cleared"),
                         }));
                     }
                     Err(e) => {
@@ -600,7 +594,7 @@ pub fn backup_sync_section(
         .gap(px(10.0))
         // 1. Local Backup & Restore card
         .child(apple_card_spaced(
-            move || t_owned("本地备份与恢复"),
+            move || t_owned("Local Backup & Restore"),
             None::<SharedString>,
             Some(IconName::Archive),
             None,
@@ -609,7 +603,7 @@ pub fn backup_sync_section(
             view()
                 .gap(px(8.0))
                 .child(compact_toggle_row(
-                    move || t_owned("包含扩展密钥（API Key）"),
+                    move || t_owned("Include extension secrets (API keys)"),
                     move || local_include_secrets.get(),
                     move |next| local_include_secrets.set(next),
                 ))
@@ -621,19 +615,19 @@ pub fn backup_sync_section(
                         .gap_2()
                         .child(secondary_action_btn(
                             "backup-export-btn",
-                            move || t_owned("导出备份"),
+                            move || t_owned("Export Backup"),
                             move || local_busy.get(),
                             move || on_export_btn(),
                         ))
                         .child(secondary_action_btn(
                             "backup-import-btn",
-                            move || t_owned("导入备份"),
+                            move || t_owned("Import Backup"),
                             move || local_busy.get(),
                             move || on_import_btn(),
                         ))
                         .child(secondary_action_btn(
                             "backup-open-dir-btn",
-                            move || t_owned("打开数据目录"),
+                            move || t_owned("Open Data Folder"),
                             || false,
                             move || on_open_dir_btn(),
                         )),
@@ -642,7 +636,7 @@ pub fn backup_sync_section(
         ))
         // 2. Cloud Sync card (WebDAV / S3 SigV4)
         .child(apple_card_spaced(
-            move || t_owned("云端同步"),
+            move || t_owned("Cloud Sync"),
             None::<SharedString>,
             Some(IconName::Cloud),
             None,
@@ -660,7 +654,7 @@ pub fn backup_sync_section(
                                     .flex_row()
                                     .gap(px(10.0))
                                     .child(form_field(
-                                        move || t_owned("服务器地址"),
+                                        move || t_owned("Server URL"),
                                         1.0,
                                         text_input(
                                             "webdav-url-input",
@@ -671,7 +665,7 @@ pub fn backup_sync_section(
                                         ),
                                     ))
                                     .child(form_field(
-                                        move || t_owned("远程目录"),
+                                        move || t_owned("Remote Folder"),
                                         1.0,
                                         text_input(
                                             "webdav-dir-input",
@@ -687,7 +681,7 @@ pub fn backup_sync_section(
                                     .flex_row()
                                     .gap(px(10.0))
                                     .child(form_field(
-                                        move || t_owned("用户名"),
+                                        move || t_owned("Username"),
                                         1.0,
                                         text_input(
                                             "webdav-user-input",
@@ -698,7 +692,7 @@ pub fn backup_sync_section(
                                         ),
                                     ))
                                     .child(form_field(
-                                        move || t_owned("密码 / 应用专用密码"),
+                                        move || t_owned("Password / App Password"),
                                         1.0,
                                         secret_input(
                                             "webdav-pass-input",
@@ -710,7 +704,7 @@ pub fn backup_sync_section(
                             )
                             .child(hairline_divider())
                             .child(compact_toggle_row(
-                                move || t_owned("同步扩展密钥（API Key）"),
+                                move || t_owned("Sync extension secrets (API keys)"),
                                 move || wd_include_secrets.get(),
                                 move |next| wd_include_secrets.set(next),
                             ))
@@ -726,7 +720,7 @@ pub fn backup_sync_section(
                                     .flex_row()
                                     .gap(px(10.0))
                                     .child(form_field(
-                                        move || t_owned("服务端点"),
+                                        move || t_owned("Endpoint"),
                                         1.0,
                                         text_input(
                                             "s3-endpoint-input",
@@ -737,7 +731,7 @@ pub fn backup_sync_section(
                                         ),
                                     ))
                                     .child(form_field(
-                                        move || t_owned("区域"),
+                                        move || t_owned("Region"),
                                         1.0,
                                         text_input(
                                             "s3-region-input",
@@ -753,7 +747,7 @@ pub fn backup_sync_section(
                                     .flex_row()
                                     .gap(px(10.0))
                                     .child(form_field(
-                                        move || t_owned("存储桶"),
+                                        move || t_owned("Bucket"),
                                         1.0,
                                         text_input(
                                             "s3-bucket-input",
@@ -764,7 +758,7 @@ pub fn backup_sync_section(
                                         ),
                                     ))
                                     .child(form_field(
-                                        move || t_owned("路径前缀"),
+                                        move || t_owned("Key Prefix"),
                                         1.0,
                                         text_input(
                                             "s3-prefix-input",
@@ -810,7 +804,7 @@ pub fn backup_sync_section(
                                     .child(
                                         view().flex_grow(1.0).basis(px(0.0)).child(
                                             compact_toggle_row(
-                                                move || t_owned("Path-Style 访问"),
+                                                move || t_owned("Use Path-Style URLs"),
                                                 move || s3_path_style.get(),
                                                 move |next| s3_path_style.set(next),
                                             ),
@@ -819,7 +813,7 @@ pub fn backup_sync_section(
                                     .child(
                                         view().flex_grow(1.0).basis(px(0.0)).child(
                                             compact_toggle_row(
-                                                move || t_owned("同步扩展密钥（API Key）"),
+                                                move || t_owned("Sync extension secrets (API keys)"),
                                                 move || s3_include_secrets.get(),
                                                 move |next| s3_include_secrets.set(next),
                                             ),
@@ -844,25 +838,25 @@ pub fn backup_sync_section(
                                 .flex_wrap()
                                 .child(primary_action_btn(
                                     "cloud-upload-btn",
-                                    move || t_owned("上传到云端"),
+                                    move || t_owned("Upload"),
                                     move || cloud_busy.get(),
                                     move || on_upload_btn(),
                                 ))
                                 .child(secondary_action_btn(
                                     "cloud-restore-btn",
-                                    move || t_owned("从云端恢复"),
+                                    move || t_owned("Restore"),
                                     move || cloud_busy.get(),
                                     move || on_restore_btn(),
                                 ))
                                 .child(secondary_action_btn(
                                     "cloud-test-btn",
-                                    move || t_owned("测试连接"),
+                                    move || t_owned("Test"),
                                     move || cloud_busy.get(),
                                     move || on_test_btn(),
                                 ))
                                 .child(secondary_action_btn(
                                     "cloud-save-btn",
-                                    move || t_owned("保存配置"),
+                                    move || t_owned("Save"),
                                     move || cloud_busy.get(),
                                     move || on_save_btn(),
                                 )),
@@ -893,7 +887,7 @@ pub fn backup_sync_section(
                                 .active(|s| s.opacity(0.7))
                                 .on_press(move || clear_modal_open.set(true))
                                 .child(
-                                    text(|| t_owned("清空云端"))
+                                    text(|| t_owned("Clear Remote"))
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .number_of_lines(1)
@@ -916,7 +910,7 @@ pub fn backup_sync_section(
                                 };
                                 SharedString::from(format!(
                                     "{}: {}",
-                                    t_owned("上次同步"),
+                                    t_owned("Last sync"),
                                     format_sync_time(ts)
                                 ))
                             })
@@ -933,7 +927,7 @@ pub fn backup_sync_section(
                                 match sz {
                                     Some(b) => SharedString::from(format!(
                                         "{}: mioclip-sync.zip ({})",
-                                        t_owned("云端文件"),
+                                        t_owned("Remote file"),
                                         format_bytes(b)
                                     )),
                                     None => SharedString::from("mioclip-sync.zip"),
@@ -967,14 +961,14 @@ pub fn backup_sync_section(
                     .gap(px(12.0))
                     .shadow_lg()
                     .child(
-                        text(|| t_owned("确认恢复备份"))
+                        text(|| t_owned("Confirm Restore"))
                             .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(text_primary),
                     )
                     .child(
                         text(|| {
-                            t_owned("恢复将覆盖共享设置、扩展目录、扩展选项、应用/网站规则与规则订阅，但保留本机热键、启动项与云端凭据。")
+                            t_owned("Restoring replaces shared settings, extensions, options, rules, and subscriptions while keeping this device's hotkey, startup settings, and cloud credentials.")
                         })
                         .text_size(px(12.5))
                         .line_height(px(18.0))
@@ -987,13 +981,13 @@ pub fn backup_sync_section(
                             let source_label = match info.source.as_str() {
                                 "s3" => "S3".to_owned(),
                                 "webdav" => "WebDAV".to_owned(),
-                                _ => tr("本地文件", "Local file"),
+                                _ => t("Local file"),
                             };
                             let exported = info.created_at.replace('T', " ").trim_end_matches('Z').to_owned();
                             let secrets_lbl = if info.includes_secrets {
-                                t_owned("已包含密钥")
+                                t_owned("Includes secrets")
                             } else {
-                                t_owned("不含密钥（保留本机密钥）")
+                                t_owned("No secrets (keeps local keys)")
                             };
                             view()
                                 .rounded(px(10.0))
@@ -1008,10 +1002,10 @@ pub fn backup_sync_section(
                                 ))
                                 .p(px(12.0))
                                 .gap(px(6.0))
-                                .child(meta_row(t_owned("来源"), SharedString::from(source_label)))
-                                .child(meta_row(t_owned("导出时间"), SharedString::from(exported)))
+                                .child(meta_row(t_owned("Source"), SharedString::from(source_label)))
+                                .child(meta_row(t_owned("Exported"), SharedString::from(exported)))
                                 .child(meta_row(
-                                    t_owned("来源设备"),
+                                    t_owned("Device"),
                                     SharedString::from(if info.device_name.is_empty() {
                                         "-".into()
                                     } else {
@@ -1019,18 +1013,18 @@ pub fn backup_sync_section(
                                     }),
                                 ))
                                 .child(meta_row(
-                                    t_owned("扩展"),
+                                    t_owned("extensions"),
                                     SharedString::from(format!(
                                         "{} · {} {} · {} {}",
                                         info.extension_count,
                                         info.rule_count,
-                                        t_owned("规则"),
+                                        t_owned("Rules"),
                                         info.subscription_count,
-                                        t_owned("订阅"),
+                                        t_owned("Subscriptions"),
                                     )),
                                 ))
                                 .child(meta_row(
-                                    t_owned("包体积"),
+                                    t_owned("Size"),
                                     SharedString::from(format_bytes(info.bytes)),
                                 ))
                                 .child(
@@ -1049,7 +1043,7 @@ pub fn backup_sync_section(
                             .pt(px(4.0))
                             .child(secondary_action_btn(
                                 "restore-cancel-btn",
-                                move || SharedString::from(tr("取消", "Cancel")),
+                                move || SharedString::from(t("Cancel")),
                                 move || restore_running.get(),
                                 move || pending_restore.set(None),
                             ))
@@ -1057,9 +1051,9 @@ pub fn backup_sync_section(
                                 "restore-confirm-btn",
                                 move || {
                                     if restore_running.get() {
-                                        t_owned("正在处理…")
+                                        t_owned("Working…")
                                     } else {
-                                        t_owned("确认恢复")
+                                        t_owned("Restore")
                                     }
                                 },
                                 move || restore_running.get(),
@@ -1091,14 +1085,14 @@ pub fn backup_sync_section(
                     .gap(px(12.0))
                     .shadow_lg()
                     .child(
-                        text(|| t_owned("确认清空云端备份"))
+                        text(|| t_owned("Clear Remote Backup"))
                             .text_size(px(16.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(text_primary),
                     )
                     .child(
                         text(|| {
-                            t_owned("将删除云端存储中的 mioclip-sync.zip 文件，不影响本机当前数据。")
+                            t_owned("This deletes mioclip-sync.zip from your cloud storage. Local data will not be affected.")
                         })
                         .text_size(px(12.5))
                         .line_height(px(18.0))
@@ -1112,7 +1106,7 @@ pub fn backup_sync_section(
                             .pt(px(4.0))
                             .child(secondary_action_btn(
                                 "clear-cancel-btn",
-                                move || SharedString::from(tr("取消", "Cancel")),
+                                move || SharedString::from(t("Cancel")),
                                 move || clear_running.get(),
                                 move || clear_modal_open.set(false),
                             ))
@@ -1135,9 +1129,9 @@ pub fn backup_sync_section(
                                     .child(
                                         text(move || {
                                             if clear_running.get() {
-                                                t_owned("正在处理…")
+                                                t_owned("Working…")
                                             } else {
-                                                t_owned("确认清空")
+                                                t_owned("Clear")
                                             }
                                         })
                                         .text_size(px(12.5))
@@ -1217,7 +1211,7 @@ fn secret_input(
 ) -> impl IntoElement {
     let ph = move || {
         if has_saved() {
-            t_owned("已保存（留空保持不变）").to_string()
+            t_owned("Saved (leave blank to keep)").to_string()
         } else {
             "••••••••".to_owned()
         }

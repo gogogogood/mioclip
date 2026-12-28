@@ -870,7 +870,7 @@ impl Model {
                 }
             }
             "folderCreate" => {
-                let default_name = crate::i18n::tr("新建文件夹", "New Folder");
+                let default_name = crate::i18n::t("New Folder");
                 if value.trim_start().starts_with('{') {
                     let parsed: serde_json::Value =
                         serde_json::from_str(value).map_err(|_| "Invalid folder payload")?;
@@ -891,7 +891,7 @@ impl Model {
             "folderItems" => extensions::set_folder_items(&self.entries, &mut next, value)?,
             "treeMove" => extensions::tree_move(&self.entries, &mut next, value)?,
             "toolsFolderCreate" => {
-                let default_name = crate::i18n::tr("新建文件夹", "New Folder");
+                let default_name = crate::i18n::t("New Folder");
                 if value.trim_start().starts_with('{') {
                     let parsed: serde_json::Value =
                         serde_json::from_str(value).map_err(|_| "Invalid folder payload")?;

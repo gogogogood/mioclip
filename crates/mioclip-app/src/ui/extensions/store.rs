@@ -12,7 +12,7 @@ use crate::{
         AppBackend, ExtensionItem, StoreExtensionItem, StoreSourceStatus,
         store::{OFFICIAL_SOURCE_ID, StoreItemStatus, classify_store_item, is_catalog_expired},
     },
-    i18n::{english, t_owned, tf, tr},
+    i18n::{english, t, t_owned, tf},
     ui::{
         controls::{apple_select, choice, style_toolbar_button, toolbar_icon_button},
         extensions::{render_icon_glyph, store_sources_modal::store_sources_modal},
@@ -23,14 +23,14 @@ use crate::{
 };
 
 const CATEGORIES: &[(&str, &str)] = &[
-    ("all", "全部"),
-    ("featured", "作者精选"),
-    ("tools", "快捷工具条"),
-    ("translation", "翻译与词典"),
-    ("search_ai", "搜索与 AI"),
-    ("text_tools", "文本处理"),
-    ("developer", "开发工具"),
-    ("shopping", "购物与生活"),
+    ("all", "All"),
+    ("featured", "Editor's Picks"),
+    ("tools", "Tools bar"),
+    ("translation", "Translation"),
+    ("search_ai", "Search & AI"),
+    ("text_tools", "Text Tools"),
+    ("developer", "Developer"),
+    ("shopping", "Lifestyle"),
 ];
 
 #[derive(PartialEq, Eq)]
@@ -226,9 +226,9 @@ impl StoreViewState {
                 match res {
                     Ok(done) => {
                         let verb = if is_update || done.updated {
-                            tr("已更新", "Updated")
+                            t("Updated")
                         } else {
-                            tr("已安装", "Installed")
+                            t("Installed")
                         };
                         let label = if display_name.is_empty() {
                             done.name
@@ -383,7 +383,9 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                 .text_size(px(13.0))
                 .text_color(move || theme().foreground)
                 .placeholder_color(Hsla::from(rgb(0x8E8E93)))
-                .placeholder(|| t_owned("搜索商店扩展、简介或作者").to_string())
+                .placeholder(|| {
+                    t_owned("Search store extensions, descriptions, or authors").to_string()
+                })
                 .value(move || state.search.get())
                 .on_change(move |v: &str| {
                     let next = v.to_owned();
@@ -418,8 +420,8 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
             }
             let _ = crate::i18n::language();
             let mut items = Vec::with_capacity(sources.len() + 2);
-            items.push(SelectItem::new("all", t_owned("全部源")));
-            items.push(SelectItem::new(OFFICIAL_SOURCE_ID, t_owned("官方源")));
+            items.push(SelectItem::new("all", t_owned("All sources")));
+            items.push(SelectItem::new(OFFICIAL_SOURCE_ID, t_owned("Official")));
             for s in sources {
                 if s.enabled {
                     items.push(SelectItem::new(s.id, s.name));
@@ -429,7 +431,7 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                 apple_select(
                     items,
                     move || state.source_filter.get(),
-                    move || t_owned("商店源"),
+                    move || t_owned("Sources"),
                     false,
                     Some(132.0),
                     move |next| state.source_filter.set(SharedString::from(next.to_owned())),
@@ -443,11 +445,11 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                 .flex_row()
                 .gap(px(5.0))
                 .px_2p5()
-                .accessibility_label(move || Some(t_owned("管理扩展商店源")))
+                .accessibility_label(move || Some(t_owned("Manage Store Sources")))
                 .on_press(move || state.sources_modal_open.set(true))
                 .child(icon(IconName::Globe, 13.5, 2.0, move || theme().foreground))
                 .child(
-                    text(|| t_owned("商店源"))
+                    text(|| t_owned("Sources"))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().foreground),
@@ -455,7 +457,7 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
         )
         .child(toolbar_icon_button(
             IconName::RotateCcw,
-            move || t_owned("刷新商店索引"),
+            move || t_owned("Refresh store index"),
             move || state.loading.get(),
             move || state.load(backend_refresh.clone(), true),
         ))
@@ -465,13 +467,13 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                 .flex_row()
                 .gap(px(5.0))
                 .px_2p5()
-                .accessibility_label(move || Some(t_owned("在网页浏览")))
+                .accessibility_label(move || Some(t_owned("Open in browser")))
                 .on_press(open_web_store)
                 .child(icon(IconName::ExternalLink, 13.5, 2.0, move || {
                     theme().foreground
                 }))
                 .child(
-                    text(|| t_owned("网页版"))
+                    text(|| t_owned("Web"))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().foreground),
@@ -549,11 +551,7 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
             .child(
                 text(move || {
                     let total = filtered_items.with(|l| l.len());
-                    SharedString::from(tf(
-                        "共 %{total} 个扩展",
-                        "%{total} extensions",
-                        &[("total", &total)],
-                    ))
+                    SharedString::from(tf("%{total} extensions", &[("total", &total)]))
                 })
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
@@ -564,12 +562,9 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                 move || {
                     text(move || {
                         if state.refreshing.get() {
-                            SharedString::from(tr("正在自动更新…", "Updating…"))
+                            SharedString::from(t("Updating…"))
                         } else {
-                            SharedString::from(tr(
-                                "已缓存 · 6 小时自动刷新",
-                                "Cached · auto-refreshes every 6h",
-                            ))
+                            SharedString::from(t("Cached · auto-refreshes every 6h"))
                         }
                     })
                     .text_size(px(11.0))
@@ -615,7 +610,6 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                                 .join("、")
                         });
                         SharedString::from(tf(
-                            "以下商店源同步失败：%{summary}",
                             "Failed to refresh source: %{summary}",
                             &[("summary", &summary)],
                         ))
@@ -647,7 +641,7 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                         .justify_center()
                         .gap(px(8.0))
                         .child(
-                            text(|| t_owned("正在加载扩展商店…"))
+                            text(|| t_owned("Loading extension store…"))
                                 .text_size(px(13.0))
                                 .text_color(text_muted),
                         )
@@ -683,14 +677,14 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                                     .gap_2()
                                     .child(choice(
                                         Some(IconName::RotateCcw),
-                                        || t_owned("重试"),
+                                        || t_owned("Retry"),
                                         true,
                                         false,
                                         move || state.load(backend_retry.clone(), true),
                                     ))
                                     .child(choice(
                                         Some(IconName::ExternalLink),
-                                        || t_owned("在网页浏览"),
+                                        || t_owned("Open in browser"),
                                         false,
                                         false,
                                         open_web_store,
@@ -711,7 +705,7 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                                     .items_center()
                                     .justify_center()
                                     .child(
-                                        text(|| t_owned("没有匹配的商店扩展"))
+                                        text(|| t_owned("No matching store extensions"))
                                             .text_size(px(13.0))
                                             .text_color(text_muted),
                                     )
@@ -852,7 +846,7 @@ fn render_store_cell(
                     AdaptiveColor::rgb(0xB45309, 0xFCD34D)
                 }))
                 .child(
-                    text(|| t_owned("精选"))
+                    text(|| t_owned("Featured"))
                         .text_size(px(10.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(|| AdaptiveColor::rgb(0xB45309, 0xFCD34D)),
@@ -879,7 +873,7 @@ fn render_store_cell(
                     AdaptiveColor::rgb(0x0369A1, 0x7DD3FC)
                 }))
                 .child(
-                    text(|| t_owned("工具条"))
+                    text(|| t_owned("Tools"))
                         .text_size(px(10.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(|| AdaptiveColor::rgb(0x0369A1, 0x7DD3FC)),
@@ -984,7 +978,7 @@ fn render_store_cell(
                             opt.as_ref()
                                 .map(|i| {
                                     if i.source_name.trim().is_empty() {
-                                        t_owned("第三方")
+                                        t_owned("3rd party")
                                     } else {
                                         SharedString::from(i.source_name.clone())
                                     }
@@ -1088,16 +1082,16 @@ fn render_store_cell(
             let title =
                 item.with(|opt| opt.as_ref().map(|i| localized_title(i)).unwrap_or_default());
             let action = if busy_this.get() {
-                tr("安装中…", "Installing…")
+                t("Installing…")
             } else {
                 status.with(|st| match st {
-                    StoreItemStatus::NotInstalled => tr("安装", "Install"),
+                    StoreItemStatus::NotInstalled => t("Install"),
                     StoreItemStatus::UpdateAvailable { latest, .. } => {
-                        tf("更新 v%{version}", "Update v%{version}", &[("version", latest)])
+                        tf("Update v%{version}", &[("version", latest)])
                     }
-                    StoreItemStatus::Installed => tr("已安装", "Installed"),
+                    StoreItemStatus::Installed => t("Installed"),
                     StoreItemStatus::Incompatible { required } => {
-                        tf("需 v%{version}+", "Needs v%{version}+", &[("version", required)])
+                        tf("Needs v%{version}+", &[("version", required)])
                     }
                 })
             };
@@ -1148,21 +1142,17 @@ fn render_store_cell(
         .child(
             text(move || {
                 if busy_this.get() {
-                    return t_owned("安装中…");
+                    return t_owned("Installing…");
                 }
                 status.with(|st| match st {
-                    StoreItemStatus::NotInstalled => t_owned("安装"),
-                    StoreItemStatus::UpdateAvailable { latest, .. } => SharedString::from(tf(
-                        "更新 v%{version}",
-                        "Update v%{version}",
-                        &[("version", latest)],
-                    )),
-                    StoreItemStatus::Installed => t_owned("已安装"),
-                    StoreItemStatus::Incompatible { required } => SharedString::from(tf(
-                        "需 v%{version}+",
-                        "Needs v%{version}+",
-                        &[("version", required)],
-                    )),
+                    StoreItemStatus::NotInstalled => t_owned("Install"),
+                    StoreItemStatus::UpdateAvailable { latest, .. } => {
+                        SharedString::from(tf("Update v%{version}", &[("version", latest)]))
+                    }
+                    StoreItemStatus::Installed => t_owned("Installed"),
+                    StoreItemStatus::Incompatible { required } => {
+                        SharedString::from(tf("Needs v%{version}+", &[("version", required)]))
+                    }
                 })
             })
             .text_size(px(11.5))

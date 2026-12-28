@@ -778,53 +778,53 @@ pub fn collapse_overflow_actions(
         max_items,
         max_width,
         metrics,
-        &crate::i18n::tr("更多", "More"),
+        &crate::i18n::t("More"),
     )
 }
 
 pub fn confirm_label_for(action: Option<&ActionOffer>) -> String {
     let Some(action) = action else {
-        return tr("已完成", "Done");
+        return t("Done");
     };
     let icon = action.icon.as_deref().unwrap_or("").to_ascii_lowercase();
     let title_low = action.title.trim().to_ascii_lowercase();
     if icon == "copy" || title_low == "复制" || title_low == "copy" {
-        return tr("已复制", "Copied");
+        return t("Copied");
     }
     if icon == "cut" || icon == "scissors" || title_low == "剪切" || title_low == "cut" {
-        return tr("已剪切", "Cut");
+        return t("Cut");
     }
     if icon == "paste" || title_low == "粘贴" || title_low == "paste" {
-        return tr("已粘贴", "Pasted");
+        return t("Pasted");
     }
     if icon == "search" || title_low == "搜索" || title_low == "search" {
-        return tr("已搜索", "Searched");
+        return t("Searched");
     }
     if icon == "link" || title_low == "打开链接" || title_low == "open link" {
-        return tr("已打开", "Opened");
+        return t("Opened");
     }
     if icon == "mail" || title_low == "发邮件" || title_low == "send email" {
-        return tr("已撰写", "Composing");
+        return t("Composing");
     }
     if icon == "upper" || title_low == "大写" || title_low == "uppercase" {
-        return tr("已转大写", "Uppercased");
+        return t("Uppercased");
     }
     if icon == "lower" || title_low == "小写" || title_low == "lowercase" {
-        return tr("已转小写", "Lowercased");
+        return t("Lowercased");
     }
     if icon == "translate"
         || icon == "st"
         || action.title.contains("翻译")
         || title_low.contains("translate")
     {
-        return tr("已发送翻译", "Translating");
+        return t("Translating");
     }
-    tr("已完成", "Done")
+    t("Done")
 }
 
 pub fn loading_label_for(action: Option<&ActionOffer>) -> String {
     let Some(action) = action else {
-        return tr("处理中…", "Working…");
+        return t("Working…");
     };
     let icon = action.icon.as_deref().unwrap_or("").to_ascii_lowercase();
     let title_low = action.title.trim().to_ascii_lowercase();
@@ -833,10 +833,10 @@ pub fn loading_label_for(action: Option<&ActionOffer>) -> String {
         || action.title.contains("翻译")
         || title_low.contains("translate")
     {
-        return tr("翻译中…", "Translating…");
+        return t("Translating…");
     }
     if icon == "search" || action.title.contains("搜索") || title_low.contains("search") {
-        return tr("搜索中…", "Searching…");
+        return t("Searching…");
     }
     let trimmed = action.title.trim().trim_end_matches(['…', '.']).trim();
     if !trimmed.is_empty() && trimmed.chars().count() <= 10 {
@@ -846,5 +846,5 @@ pub fn loading_label_for(action: Option<&ActionOffer>) -> String {
             format!("{trimmed}中…")
         };
     }
-    tr("处理中…", "Working…")
+    t("Working…")
 }
