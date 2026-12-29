@@ -174,6 +174,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.clipboard.readImage()` | `function(): { path, width, height, bytes } \| null` | 按需读取剪贴板图片并以 SHA-256 去重 PNG 落盘到 `<cacheDir>/clipboard/`，无图片时返回 `null` |
 | `mioclip.notify(titleOrOpts, body?)` | `function(title \| { title, body }, body?): boolean` | 非阻塞发送跨平台系统通知（别名 `popclip.notify`；`title ≤ 128`、`body ≤ 512`，5 秒最多 5 条防刷屏限流；Windows WinRT Toast / macOS `osascript` / Linux `notify-send`） |
 | `mioclip.triggerActions(text)` | `function(text: string): boolean` | 将非空文本交给划词动作条弹出处理 |
+| `mioclip.text.segment(text, opts?)` | `function(text, { lang?, granularity?, detailed?, keepPunctuation? } \| lang?)` | 跨平台系统原生分词（Windows `WordsSegmenter` / macOS `CFStringTokenizer`）；`granularity`: `"word"`（默认）/ `"sentence"` / `"grapheme"`（字素簇，安全处理 Emoji 与组合字符）；`keepPunctuation` 默认 `false`（统一过滤标点）；`detailed: true` 返回 `{ text, start, end, isWordLike }[]`（UTF-16 偏移） |
 | `mioclip.dialog` | `object` | **异步 Promise** 原生文件/文件夹对话框（单飞锁、暂停脚本超时至 30 分钟、`populate`/`populateCommand` 中禁用）：`openFile(opts?)`、`openFolder(opts?)`、`saveFile(opts?)` |
 | `mioclip.pressKey(combo)` | `function(combo: string)` | 模拟硬件按键（如 `mioclip.pressKey("ctrl c")`） |
 | `mioclip.showText(text, opts?)` | `function(text: string, opts?)` | 弹出结果气泡（自动支持 Markdown、滚动；`opts` 支持 `style: "large"`, `preview`, `window: { movable?, resizable?, closeOnBlur?, alwaysOnTop?, rememberPosition?, showCopy?, showPin?, showSettings? }`） |

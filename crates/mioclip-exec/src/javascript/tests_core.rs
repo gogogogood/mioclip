@@ -1511,7 +1511,10 @@ fn text_segment_native_words_and_sentences() {
         const words = mioclip.text.segment("并已核实发布成功");
         const sentences = mioclip.text.segment("第一句。第二句！", { granularity: "sentence" });
         const detailed = mioclip.text.segment("核实发布", { detailed: true });
-        return JSON.stringify({ words, sentences, detailed });
+        const graphemes = mioclip.text.segment("👨‍👩‍👧‍👦中文", { granularity: "grapheme" });
+        const cleanWords = mioclip.text.segment("你好，世界！");
+        const punctDetailed = mioclip.text.segment("你好，世界！", { keepPunctuation: true, detailed: true });
+        return JSON.stringify({ words, sentences, detailed, graphemes, cleanWords, punctDetailed });
         "#
         .into(),
     );
@@ -1542,6 +1545,28 @@ fn text_segment_native_words_and_sentences() {
     assert!(detailed[0]["start"].is_u64());
     assert!(detailed[0]["end"].is_u64());
     assert!(detailed[0]["text"].is_string());
+    assert!(detailed[0]["isWordLike"].is_boolean());
+
+    let graphemes: Vec<&str> = v["graphemes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert_eq!(graphemes, vec!["👨‍👩‍👧‍👦", "中", "文"]);
+
+    let clean_words: Vec<&str> = v["cleanWords"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(!clean_words.contains(&"，"));
+    assert!(!clean_words.contains(&"！"));
+
+    let punct_detailed = v["punctDetailed"].as_array().unwrap();
+    assert!(punct_detailed.iter().any(|x| x["isWordLike"] == true));
+    assert!(punct_detailed.iter().any(|x| x["isWordLike"] == false));
 }
 
 #[test]

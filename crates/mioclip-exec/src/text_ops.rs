@@ -17,6 +17,19 @@ pub struct TextSegmentItem {
     pub start: usize,
     /// UTF-16 code unit exclusive end offset.
     pub end: usize,
+    /// Matches Web `Intl.Segmenter`'s `isWordLike` (true if the segment contains alphanumeric text).
+    pub is_word_like: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SegmentOptions<'a> {
+    pub lang: Option<&'a str>,
+    pub granularity: Option<&'a str>,
+    pub keep_punctuation: bool,
+}
+
+fn is_word_like_str(s: &str) -> bool {
+    s.chars().any(char::is_alphanumeric)
 }
 
 fn resolve_lang(text: &str, lang: Option<&str>) -> String {
@@ -51,29 +64,123 @@ fn normalize_granularity(granularity: Option<&str>) -> Result<&'static str, Stri
     match granularity.map(str::trim).unwrap_or("") {
         "" | "word" => Ok("word"),
         "sentence" => Ok("sentence"),
+        "grapheme" => Ok("grapheme"),
         other => Err(format!(
-            "unsupported granularity {other:?}; expected \"word\" or \"sentence\""
+            "unsupported granularity {other:?}; expected \"word\", \"sentence\", or \"grapheme\""
         )),
     }
 }
 
-/// Splits `text` into word or sentence segments using the OS-native NLP tokenizer.
+/// Splits `text` into word, sentence, or grapheme segments using the OS-native NLP tokenizer.
 pub fn segment(
     text: &str,
     lang: Option<&str>,
     granularity: Option<&str>,
+) -> Result<Vec<TextSegmentItem>, String> {
+    segment_with_options(
+        text,
+        SegmentOptions {
+            lang,
+            granularity,
+            keep_punctuation: false,
+        },
+    )
+}
+
+/// Splits `text` with full segmentation options (`lang`, `granularity`, `keep_punctuation`).
+pub fn segment_with_options(
+    text: &str,
+    opts: SegmentOptions<'_>,
 ) -> Result<Vec<TextSegmentItem>, String> {
     if text.len() > MAX_INPUT_BYTES {
         return Err(format!(
             "text exceeds max length of {MAX_INPUT_BYTES} bytes"
         ));
     }
-    let unit = normalize_granularity(granularity)?;
+    let unit = normalize_granularity(opts.granularity)?;
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let bcp47 = resolve_lang(text, lang);
-    platform_segment(text, &bcp47, unit)
+    if unit == "grapheme" {
+        return Ok(segment_graphemes(text));
+    }
+    let bcp47 = resolve_lang(text, opts.lang);
+    platform_segment(text, &bcp47, unit, opts.keep_punctuation)
+}
+
+fn is_regional_indicator(ch: char) -> bool {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch)
+}
+
+fn is_grapheme_extend(ch: char) -> bool {
+    matches!(ch, '\u{200D}' | '\u{20E3}')
+        || ('\u{0300}'..='\u{036F}').contains(&ch)
+        || ('\u{1AB0}'..='\u{1AFF}').contains(&ch)
+        || ('\u{1DC0}'..='\u{1DFF}').contains(&ch)
+        || ('\u{20D0}'..='\u{20FF}').contains(&ch)
+        || ('\u{FE00}'..='\u{FE0F}').contains(&ch)
+        || ('\u{FE20}'..='\u{FE2F}').contains(&ch)
+        || ('\u{1F3FB}'..='\u{1F3FF}').contains(&ch)
+        || ('\u{E0020}'..='\u{E007F}').contains(&ch)
+        || ('\u{E0100}'..='\u{E01EF}').contains(&ch)
+}
+
+fn segment_graphemes(text: &str) -> Vec<TextSegmentItem> {
+    let mut out = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    let mut utf16_pos = 0usize;
+
+    while let Some((start_b, first_ch)) = chars.next() {
+        let cluster_start_u16 = utf16_pos;
+        let mut end_b = start_b + first_ch.len_utf8();
+        utf16_pos += first_ch.len_utf16();
+
+        let mut prev_ch = first_ch;
+        let mut ri_count = usize::from(is_regional_indicator(first_ch));
+
+        if first_ch == '\r' && chars.peek().is_some_and(|(_, c)| *c == '\n') {
+            if let Some((_, nl)) = chars.next() {
+                end_b += nl.len_utf8();
+                utf16_pos += nl.len_utf16();
+            }
+        } else {
+            while let Some(&(_, next_ch)) = chars.peek() {
+                if next_ch == '\r' || next_ch == '\n' {
+                    break;
+                }
+                let join = if prev_ch == '\u{200D}' || is_grapheme_extend(next_ch) {
+                    true
+                } else if is_regional_indicator(next_ch) && ri_count % 2 == 1 {
+                    ri_count += 1;
+                    true
+                } else {
+                    false
+                };
+                if !join {
+                    break;
+                }
+                end_b += next_ch.len_utf8();
+                utf16_pos += next_ch.len_utf16();
+                prev_ch = next_ch;
+                chars.next();
+            }
+        }
+
+        let slice = &text[start_b..end_b];
+        if slice.trim().is_empty() {
+            continue;
+        }
+        out.push(TextSegmentItem {
+            text: slice.to_string(),
+            start: cluster_start_u16,
+            end: utf16_pos,
+            is_word_like: is_word_like_str(slice),
+        });
+        if out.len() >= MAX_SEGMENTS {
+            break;
+        }
+    }
+    out
 }
 
 #[cfg(any(windows, not(target_os = "macos")))]
@@ -89,6 +196,7 @@ fn push_trimmed_utf16(out: &mut Vec<TextSegmentItem>, raw: &str, base_utf16: usi
         text: trimmed.to_string(),
         start,
         end,
+        is_word_like: is_word_like_str(trimmed),
     });
     out.len() < MAX_SEGMENTS
 }
@@ -146,8 +254,54 @@ fn segment_sentences(text: &str) -> Vec<TextSegmentItem> {
     out
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+fn fill_utf16_gaps(text: &str, items: Vec<TextSegmentItem>) -> Vec<TextSegmentItem> {
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    let mut out = Vec::with_capacity(items.len());
+    let mut cursor = 0usize;
+
+    let push_gap = |out: &mut Vec<TextSegmentItem>, s: usize, e: usize| {
+        if s >= e || e > utf16.len() || out.len() >= MAX_SEGMENTS {
+            return;
+        }
+        let raw = String::from_utf16_lossy(&utf16[s..e]);
+        let lead_ws = raw.len() - raw.trim_start().len();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let start = s + raw[..lead_ws].encode_utf16().count();
+        let end = start + trimmed.encode_utf16().count();
+        out.push(TextSegmentItem {
+            text: trimmed.to_string(),
+            start,
+            end,
+            is_word_like: is_word_like_str(trimmed),
+        });
+    };
+
+    for item in items {
+        if item.start > cursor {
+            push_gap(&mut out, cursor, item.start);
+        }
+        cursor = cursor.max(item.end);
+        if out.len() < MAX_SEGMENTS {
+            out.push(item);
+        }
+    }
+    if cursor < utf16.len() {
+        push_gap(&mut out, cursor, utf16.len());
+    }
+    out
+}
+
 #[cfg(windows)]
-fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegmentItem>, String> {
+fn platform_segment(
+    text: &str,
+    bcp47: &str,
+    unit: &str,
+    keep_punctuation: bool,
+) -> Result<Vec<TextSegmentItem>, String> {
     if unit == "sentence" {
         return Ok(segment_sentences(text));
     }
@@ -161,6 +315,7 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
     struct WinSegmentReq {
         text: String,
         bcp47: String,
+        keep_punctuation: bool,
         reply: mpsc::SyncSender<Result<Vec<TextSegmentItem>, String>>,
     }
 
@@ -168,6 +323,7 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
         cache: &mut HashMap<String, WordsSegmenter>,
         text: &str,
         bcp47: &str,
+        keep_punctuation: bool,
     ) -> Result<Vec<TextSegmentItem>, String> {
         let segmenter = match cache.get(bcp47) {
             Some(s) => s,
@@ -192,6 +348,10 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
             if word.trim().is_empty() {
                 continue;
             }
+            let is_word_like = is_word_like_str(&word);
+            if !keep_punctuation && !is_word_like {
+                continue;
+            }
             let span = seg
                 .SourceTextSegment()
                 .map_err(|e| format!("WordSegment::SourceTextSegment failed: {e}"))?;
@@ -201,10 +361,14 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
                 text: word,
                 start,
                 end,
+                is_word_like,
             });
             if out.len() >= MAX_SEGMENTS {
                 break;
             }
+        }
+        if keep_punctuation {
+            return Ok(fill_utf16_gaps(text, out));
         }
         Ok(out)
     }
@@ -219,7 +383,8 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
                 let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let mut cache: HashMap<String, WordsSegmenter> = HashMap::new();
                 while let Ok(req) = rx.recv() {
-                    let res = run_on_segmenter(&mut cache, &req.text, &req.bcp47);
+                    let res =
+                        run_on_segmenter(&mut cache, &req.text, &req.bcp47, req.keep_punctuation);
                     let _ = req.reply.send(res);
                 }
             });
@@ -230,6 +395,7 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
     tx.send(WinSegmentReq {
         text: text.to_string(),
         bcp47: bcp47.to_string(),
+        keep_punctuation,
         reply: reply_tx,
     })
     .map_err(|_| "WordsSegmenter worker stopped".to_string())?;
@@ -239,7 +405,12 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
 }
 
 #[cfg(target_os = "macos")]
-fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegmentItem>, String> {
+fn platform_segment(
+    text: &str,
+    bcp47: &str,
+    unit: &str,
+    keep_punctuation: bool,
+) -> Result<Vec<TextSegmentItem>, String> {
     use std::ffi::c_void;
     use std::ptr;
 
@@ -262,6 +433,7 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
     const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
     const K_CF_STRING_TOKENIZER_UNIT_WORD: usize = 0;
     const K_CF_STRING_TOKENIZER_UNIT_SENTENCE: usize = 1;
+    const K_CF_STRING_TOKENIZER_UNIT_WORD_BOUNDARY: usize = 4;
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -319,6 +491,8 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
     let cf_len = unsafe { CFStringGetLength(cf_str.0) };
     let options = if unit == "sentence" {
         K_CF_STRING_TOKENIZER_UNIT_SENTENCE
+    } else if keep_punctuation {
+        K_CF_STRING_TOKENIZER_UNIT_WORD_BOUNDARY
     } else {
         K_CF_STRING_TOKENIZER_UNIT_WORD
     };
@@ -358,20 +532,33 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
         }
         let adj_start = start + slice[..lead_ws].encode_utf16().count();
         let adj_end = adj_start + trimmed.encode_utf16().count();
+        let is_word_like = is_word_like_str(trimmed);
+        if unit == "word" && !keep_punctuation && !is_word_like {
+            continue;
+        }
         out.push(TextSegmentItem {
             text: trimmed.to_string(),
             start: adj_start,
             end: adj_end,
+            is_word_like,
         });
         if out.len() >= MAX_SEGMENTS {
             break;
         }
     }
+    if unit == "word" && keep_punctuation {
+        return Ok(fill_utf16_gaps(text, out));
+    }
     Ok(out)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn platform_segment(text: &str, _bcp47: &str, unit: &str) -> Result<Vec<TextSegmentItem>, String> {
+fn platform_segment(
+    text: &str,
+    _bcp47: &str,
+    unit: &str,
+    keep_punctuation: bool,
+) -> Result<Vec<TextSegmentItem>, String> {
     if unit == "sentence" {
         return Ok(segment_sentences(text));
     }
@@ -414,10 +601,16 @@ fn platform_segment(text: &str, _bcp47: &str, unit: &str) -> Result<Vec<TextSegm
                 chars.next();
             }
         }
+        let slice = &text[start_b..end_b];
+        let is_word_like = is_word_like_str(slice);
+        if !keep_punctuation && !is_word_like {
+            continue;
+        }
         out.push(TextSegmentItem {
-            text: text[start_b..end_b].to_string(),
+            text: slice.to_string(),
             start: seg_u16_start,
             end: utf16_pos,
+            is_word_like,
         });
         if out.len() >= MAX_SEGMENTS {
             break;
@@ -482,6 +675,55 @@ mod tests {
         let big = "a".repeat(MAX_INPUT_BYTES + 1);
         assert!(segment(&big, None, None).is_err());
         assert!(segment("hello", None, Some("paragraph")).is_err());
+    }
+
+    #[test]
+    fn grapheme_segmentation_preserves_emoji_and_combining() {
+        let items = segment("Hi 👨‍👩‍👧‍👦 🇨🇳 e\u{0301} 中文", None, Some("grapheme")).unwrap();
+        let gs: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(gs, vec!["H", "i", "👨‍👩‍👧‍👦", "🇨🇳", "e\u{0301}", "中", "文"]);
+        for item in &items {
+            assert!(item.start < item.end, "item={item:?}");
+        }
+        assert!(
+            items
+                .iter()
+                .find(|i| i.text == "e\u{0301}")
+                .unwrap()
+                .is_word_like
+        );
+        assert!(!items.iter().find(|i| i.text == "👨‍👩‍👧‍👦").unwrap().is_word_like);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn word_keep_punctuation_toggle() {
+        let clean = segment_with_options(
+            "你好，世界！",
+            SegmentOptions {
+                keep_punctuation: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!clean.is_empty());
+        assert!(clean.iter().all(|i| i.is_word_like), "clean={clean:?}");
+        assert!(!clean.iter().any(|i| i.text == "，" || i.text == "！"));
+
+        let with_punct = segment_with_options(
+            "你好，世界！",
+            SegmentOptions {
+                keep_punctuation: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            with_punct
+                .iter()
+                .any(|i| !i.is_word_like && (i.text.contains('，') || i.text.contains('！'))),
+            "with_punct={with_punct:?}"
+        );
     }
 
     #[cfg(any(windows, target_os = "macos"))]

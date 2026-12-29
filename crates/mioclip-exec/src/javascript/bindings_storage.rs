@@ -253,10 +253,22 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
 
     let text_segment_fn = Function::new(
         ctx.clone(),
-        |text: String, lang: String, granularity: String, detailed: bool| -> String {
+        |text: String,
+         lang: String,
+         granularity: String,
+         detailed: bool,
+         keep_punctuation: bool|
+         -> String {
             let lang_opt = (!lang.trim().is_empty()).then_some(lang.as_str());
             let gran_opt = (!granularity.trim().is_empty()).then_some(granularity.as_str());
-            match crate::text_ops::segment(&text, lang_opt, gran_opt) {
+            match crate::text_ops::segment_with_options(
+                &text,
+                crate::text_ops::SegmentOptions {
+                    lang: lang_opt,
+                    granularity: gran_opt,
+                    keep_punctuation,
+                },
+            ) {
                 Ok(items) => {
                     if detailed {
                         serde_json::json!({ "ok": true, "value": items }).to_string()

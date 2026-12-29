@@ -832,18 +832,21 @@ globalThis.mioclip = {{
             var lang = "";
             var granularity = "word";
             var detailed = false;
+            var keepPunctuation = false;
             if (typeof opts === "string") {{
                 lang = opts;
             }} else if (opts && typeof opts === "object") {{
                 if (opts.lang != null) lang = String(opts.lang);
                 if (opts.granularity != null) granularity = String(opts.granularity);
                 if (opts.detailed === true) detailed = true;
+                if (opts.keepPunctuation === true) keepPunctuation = true;
             }}
             var res = JSON.parse(__mioclip_native_text_segment(
                 String(input == null ? "" : input),
                 lang,
                 granularity,
-                detailed
+                detailed,
+                keepPunctuation
             ));
             if (!res.ok) throw new Error(res.error || "text.segment failed");
             return res.value;
