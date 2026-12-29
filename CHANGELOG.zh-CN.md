@@ -27,6 +27,7 @@
 - **多级子菜单展开方向锁定与向上空间预留**：按最大嵌套深度锁定子菜单方向，避免窄屏/贴边翻转抖动。
 - **UI 引擎与交互体验修复**：修复多行 `Input` 写入长文本后自动滚到底部及无法 `flex` 撑满容器的问题；修复 `mioclip.triggerActions` 唤出的动作条生命周期异常导致一闪而过的问题。
 - **macOS 权限恢复、中键长按与暗屏截图修复**：覆盖安装后辅助功能/录屏权限统一收口为单按钮重置并主线程重新注册 TCC；macOS 长按中键监听改为后台自动重试，授权后无需重启即可生效；基于原生 AppKit `ClassBuilder` 补齐全屏冻结暗屏选区 OCR 截图（避免额外引入 `NSView`/`NSWindow` feature 带来的包体膨胀）。
+- **多屏截图体验与兼容性修复（Windows & macOS）**：Windows 端改用持久离屏缓冲与脏矩形重绘消除双 4K 等高分多屏拖动卡顿，移除初始 `WS_VISIBLE` 消除闪白，拦截 `WM_DPICHANGED` 并显式 `SetWindowPos` 校准定位，且按显示器 DPI 缩放选框线宽与尺寸角标；macOS 端覆写 `constrainFrameRect:toScreen:` 防止菜单栏挤偏窗口、绑定目标 `NSScreen`、改为紧贴 `-R<x,y,w,h>` 传参避免负坐标解析问题，并支持单屏失败容错跳过。
 
 ## [0.6.0] - 2026-12-28
 

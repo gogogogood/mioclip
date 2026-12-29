@@ -1,6 +1,6 @@
 # MioClip UI 扩展与结果卡片开发专题 (UI Extensions & Declarative UI Engine)
 
-本文档是 MioClip **v0.6.0** 声明式原生 UI 引擎、快捷工具条命令（Tools Bar & Commands）、自定义设置页（`settings ui`）与后台事件 VM（`events`）的权威专题指南。开发者可以使用纯 JSON 文档（或 `mioclip.ui.*` 构造器）配合轻量 QuickJS 模块构建原生、可缩放、支持键盘导航、局部事务刷新与动态子菜单的桌面工具面板，无需 Electron / WebView 或前端构建链。
+本文档是 MioClip **v0.6.0 / v0.7.0** 声明式原生 UI 引擎、快捷工具条命令（Tools Bar & Commands）、自定义设置页（`settings ui`）与后台事件 VM（`events`）的权威专题指南。开发者可以使用纯 JSON 文档（或 `mioclip.ui.*` 构造器）配合轻量 QuickJS 模块构建原生、可缩放、支持键盘导航、局部事务刷新与动态子菜单的桌面工具面板，无需 Electron / WebView 或前端构建链。
 
 ---
 
@@ -165,7 +165,7 @@ mioclip.showText("result", { preview: true, window: { movable: true } });
 | :--- | :--- | :--- | :--- |
 | `button` | `ui.button(opts)` | `label`, `icon`, `tooltip`, `variant` (`ghost`\|`primary`\|`secondary`\|`danger`\|`destructive`), `disabled`, 简写动作, `on: { press?, rightClick? }` | 图标支持内置名、`iconify:`、`appicon:` 与内联 `<svg>` |
 | `menu` | `ui.menu(opts)` | `label`, `icon`, `tooltip`, `variant`, `placement` (`auto`\|`top`\|`bottom`), `align` (`start`\|`center`\|`end`), `width` (`120..=360`), `disabled`, `items` (≤ `32`) | 下拉/上弹菜单按钮；`UiMenuItem` 支持 `id`、`divider`、`label`、`shortcut` (≤ `32` 字符快捷键提示)、`icon`、`tone`、`disabled`、简写动作、`confirm`、`on.press` |
-| `select` | `ui.select(id, value, options, opts?)` | `value`, `placeholder`, `variant` (`"ghost"` 或默认), `options` (≤ `256`), `disabled`, `on: { change?, rightClick? }` | 首次渲染将 `value` 注入 `values[id]`；支持 `patchUI(id, { options, value })` |
+| `select` | `ui.select(id, value, options, opts?)` / `ui.combobox(...)` | `value`, `placeholder`, `variant` (`"ghost"` 或默认), `options` (≤ `256`，支持分组与关键词), `searchable`, `clearable`, `emptyText`, `disabled`, `on: { change?, rightClick? }` | 首次渲染将 `value` 注入 `values[id]`；支持 `patchUI(id, { options, value })`。**v0.7.0+** 新增 `searchable`/`clearable`/`emptyText` 及快捷构造器 `ui.combobox`（底层 `apple_combobox`） |
 | `toggle` | `ui.toggle(id, checked, opts?)` | `label`, `checked`, `variant` (`"pill"` 或默认开关), `disabled`, `on: { toggle?, change?, rightClick? }` | 首次渲染将 `checked` 注入 `values[id]` |
 | `input` | `ui.input(id, value, opts?)` | `value`, `placeholder`, `variant` (`"ghost"` 或默认), `inputType` (`text`\|`password`\|`integer`\|`int`\|`number`\|`decimal`), `maxLength` (`1..=4000`), `multiline`, `rows` (`2..=12`), `disabled`, `readOnly`, `autoFocus`, `on: { change?, submit?, blur?, rightClick? }` | 默认单行过滤换行；`multiline: true` 为多行文本域；支持 `debounceMs` 防抖与 IME 保护 |
 

@@ -60,11 +60,11 @@ MioClip 在启动时会自动扫描并加载用户扩展目录：
 | `description` | `string \| i18n` | 否 | 扩展的功能描述，在设置页信息弹窗中展示 |
 | `icon` | `string` | 否 | 扩展图标。支持 `labeled:<icon>`、`appicon:<path>`（动作条/工具条/UI 卡片）、`iconify:<prefix>:<name>`、内联 `<svg>`（≤ 4 KiB、≤ 128 图元）、125 个内置 Lucide 图标或纯文字（`text` / `text:译`） |
 | `version` | `string \| number` | 否 | 扩展版本号（如 `1.0.2`） |
-| `mioclip version` | `string` | 否 | 最低 MioClip 主程序版本要求（如 `"0.6.0"`）；低于该版本时触发升级提示 |
+| `mioclip version` | `string` | 否 | 最低 MioClip 主程序版本要求（如 `"0.7.0"`）；低于该版本时触发升级提示 |
 | `author` | `string \| object` | 否 | 作者署名（如 `{ name, url }`），用于扩展商店展示 |
 | `platforms` | `list<string>` | 否 | 支持的操作系统平台限制（`windows` / `macos` / `linux`）。未声明则默认全平台激活 |
 | `entitlements` | `list<string>` | 否 | 声明所需权限（如 `[clipboard]`，配合 `events: [clipboard.change]`） |
-| `events` | `list<string>` | 否 | 声明常驻后台事件订阅（如 `[clipboard.change, timer.minute]`，需导出 `onStart`/`onEvent`/`onStop`；`timer.minute` 无需 `entitlements`） |
+| `events` | `list<string>` | 否 | 声明常驻后台事件订阅（如 `[clipboard.change, timer.minute, extension.installed]`，需导出 `onStart`/`onEvent`/`onStop`；`timer.minute` 与 `extension.installed` 无需 `entitlements`） |
 | `commands` | `list<Command>` | 否 | 独立 **Tools Bar** 命令列表：`{ id, title?, mode?: "panel" \| "silent", icon? }`（模块导出 `populateCommand` 即自动启用动态子菜单，无需 YAML 开关） |
 | `settings ui` | `boolean` | 否 | 设为 `true` 时使用 JS 模块导出的 `settingsUI` / `onSettingsAction` 渲染自定义设置页 |
 | `position mode` | `string` | 否 | 默认弹窗定位模式：`"cursor"` / `"remember"` / `"perScreen"` |

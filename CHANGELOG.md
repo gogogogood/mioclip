@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Nested Submenu Direction Locking & Upward Headroom**: Locked submenu expansion direction by max nesting depth and reserved upward headroom near screen edges.
 - **UI Engine & Trigger Bar Fixes**: Fixed multiline `Input` auto-scrolling to the bottom on long text updates and failing to flex-fill its container; fixed synthetic `mioclip.triggerActions` bars dismissing prematurely.
 - **macOS Permissions, Middle-Button Hold & Dim-Overlay OCR Fixes**: Unified Accessibility/Screen Recording recovery into a single button with stale TCC reset and main-thread re-registration on overwrite installs; made the macOS middle-button hold monitor auto-retry in the background without requiring a restart; added a native AppKit fullscreen frozen-screen dim-overlay capture flow without enabling extra `NSView`/`NSWindow` crate features.
+- **Multi-Monitor Screenshot Capture (Windows & macOS)**: Replaced per-frame full-virtual-screen DIB allocations on Windows with a persistent backbuffer and dirty-rect `BitBlt`, removed initial `WS_VISIBLE` white flash, handled `WM_DPICHANGED` with explicit `SetWindowPos`, and added per-monitor DPI scaling for the selection border and dimension badge; on macOS, overrode `constrainFrameRect:toScreen:` to prevent menu-bar offset, bound each overlay window to its target `NSScreen`, attached negative coordinates directly to `-R`, and added per-screen capture fault tolerance.
 
 ## [0.6.0] - 2026-12-28
 
