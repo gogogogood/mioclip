@@ -807,7 +807,7 @@ mod platform {
                     };
 
                     loop {
-                        if !crate::macos::win::accessibility_trusted() {
+                        if !crate::win::accessibility_trusted() {
                             if !logged {
                                 tracing::warn!(
                                     "waiting for macOS Accessibility permission before starting middle-hold monitor"
