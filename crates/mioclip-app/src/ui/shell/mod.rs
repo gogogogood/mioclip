@@ -200,16 +200,6 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             let _ = needs_ax_permission.try_set(false);
         }
     });
-    let b_ax_reset = backend.clone();
-    let start_poll_reset = Rc::clone(&start_ax_poll);
-    let on_reset_ax_permission: Rc<dyn Fn()> = Rc::new(move || {
-        let _ = b_ax_reset.reset_accessibility_permission();
-        let missing = b_ax_reset.needs_accessibility_permission();
-        let _ = needs_ax_permission.try_set(missing);
-        if missing {
-            start_poll_reset();
-        }
-    });
     let bar_open = signal(false);
 
     // Resize the main window proportionally when the user switches UI scale live.
@@ -1502,7 +1492,6 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let ext_upd_c = ext_update_count.clone();
         let run_command_c = trigger_extension_command.clone();
         let on_open_ax_c = Rc::clone(&on_open_ax_settings);
-        let on_reset_ax_c = Rc::clone(&on_reset_ax_permission);
         let pending_hud_main = Rc::clone(&pending_silent_hud);
 
         move || {
@@ -1631,7 +1620,6 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 .child(accessibility_permission_banner(
                                     needs_ax_permission,
                                     on_open_ax_c.clone(),
-                                    on_reset_ax_c.clone(),
                                 ))
                                 .child(when(move || tab.get() == 0, {
                                     move || {
@@ -1901,7 +1889,6 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         headless,
         needs_ax_permission,
         on_open_ax_settings: Rc::clone(&on_open_ax_settings),
-        on_reset_ax_permission: Rc::clone(&on_reset_ax_permission),
         on_complete: Rc::clone(&finish_onboarding),
         on_skip: Rc::clone(&finish_onboarding),
     };

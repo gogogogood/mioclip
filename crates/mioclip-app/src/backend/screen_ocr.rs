@@ -781,21 +781,125 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use std::ffi::CString;
+    use std::cell::RefCell;
+    use std::ffi::{CString, c_void};
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
 
     use mioclip_exec::{ClipboardImageInfo, OcrLine, OcrResult};
-    use objc2::msg_send;
     use objc2::rc::autoreleasepool;
     use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
+    use objc2::{ClassType, MainThreadOnly, define_class, msg_send};
+    use objc2_app_kit::{NSView, NSWindow};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
 
     use super::{MAX_OCR_IMAGE_BYTES, now_millis};
 
     #[link(name = "Vision", kind = "framework")]
     unsafe extern "C" {}
+
+    unsafe extern "C" {
+        static _dispatch_main_q: c_void;
+        fn dispatch_async_f(
+            queue: *const c_void,
+            context: *mut c_void,
+            work: extern "C" fn(*mut c_void),
+        );
+    }
+
+    static SCREEN_CAPTURE_RESET_ONCE: AtomicBool = AtomicBool::new(false);
+
+    #[derive(Clone)]
+    struct ScreenInfo {
+        cocoa_x: f64,
+        cocoa_y: f64,
+        cocoa_w: f64,
+        cocoa_h: f64,
+        cg_x: i32,
+        cg_y: i32,
+        cg_w: i32,
+        cg_h: i32,
+        tmp_path: PathBuf,
+        img_w: u32,
+        img_h: u32,
+    }
+
+    struct OverlaySelection {
+        screen_idx: usize,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        view_w: f64,
+        view_h: f64,
+    }
+
+    struct OverlayEntry {
+        screen_idx: usize,
+        view_ptr: usize,
+        win_ptr: usize,
+        image_ptr: usize,
+        view_w: f64,
+        view_h: f64,
+        img_w: u32,
+        img_h: u32,
+    }
+
+    struct OverlaySession {
+        entries: Vec<OverlayEntry>,
+        active_screen: Option<usize>,
+        start_pt: NSPoint,
+        cur_pt: NSPoint,
+        dragging: bool,
+        tx: mpsc::Sender<Option<OverlaySelection>>,
+    }
+
+    thread_local! {
+        static ACTIVE_OVERLAY: RefCell<Option<OverlaySession>> = const { RefCell::new(None) };
+    }
+
+    struct OverlayLaunchPayload {
+        screens: Vec<ScreenInfo>,
+        tx: mpsc::Sender<Option<OverlaySelection>>,
+    }
+
+    fn run_on_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = mpsc::channel();
+        let boxed: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(move || {
+            let _ = tx.send(f());
+        }));
+        extern "C" fn trampoline(ctx: *mut c_void) {
+            let job = unsafe { Box::from_raw(ctx.cast::<Box<dyn FnOnce() + Send>>()) };
+            job();
+        }
+        unsafe {
+            dispatch_async_f(
+                ptr::addr_of!(_dispatch_main_q),
+                Box::into_raw(boxed).cast::<c_void>(),
+                trampoline,
+            );
+        }
+        rx.recv().ok()
+    }
+
+    fn dispatch_main(f: impl FnOnce() + Send + 'static) {
+        let boxed: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(f));
+        extern "C" fn trampoline(ctx: *mut c_void) {
+            let job = unsafe { Box::from_raw(ctx.cast::<Box<dyn FnOnce() + Send>>()) };
+            job();
+        }
+        unsafe {
+            dispatch_async_f(
+                ptr::addr_of!(_dispatch_main_q),
+                Box::into_raw(boxed).cast::<c_void>(),
+                trampoline,
+            );
+        }
+    }
 
     fn ns_string(s: &str) -> *mut AnyObject {
         let Some(cls) = AnyClass::get(c"NSString") else {
@@ -822,11 +926,580 @@ mod platform {
         )
     }
 
-    pub(super) fn capture_screen_region(
+    fn normalized_rect(a: NSPoint, b: NSPoint, max_w: f64, max_h: f64) -> (f64, f64, f64, f64) {
+        let x1 = a.x.clamp(0.0, max_w);
+        let y1 = a.y.clamp(0.0, max_h);
+        let x2 = b.x.clamp(0.0, max_w);
+        let y2 = b.y.clamp(0.0, max_h);
+        let rx = x1.min(x2);
+        let ry = y1.min(y2);
+        let rw = (x2 - x1).abs();
+        let rh = (y2 - y1).abs();
+        (rx, ry, rw, rh)
+    }
+
+    fn fill_rect_color(rect: NSRect, r: f64, g: f64, b: f64, a: f64) {
+        let Some(color_cls) = AnyClass::get(c"NSColor") else {
+            return;
+        };
+        let Some(path_cls) = AnyClass::get(c"NSBezierPath") else {
+            return;
+        };
+        unsafe {
+            let color: *mut AnyObject =
+                msg_send![color_cls, colorWithSRGBRed: r, green: g, blue: b, alpha: a];
+            if !color.is_null() {
+                let _: () = msg_send![color, setFill];
+                let _: () = msg_send![path_cls, fillRect: rect];
+            }
+        }
+    }
+
+    fn stroke_rect_color(rect: NSRect, width: f64, r: f64, g: f64, b: f64, a: f64) {
+        let Some(color_cls) = AnyClass::get(c"NSColor") else {
+            return;
+        };
+        let Some(path_cls) = AnyClass::get(c"NSBezierPath") else {
+            return;
+        };
+        unsafe {
+            let color: *mut AnyObject =
+                msg_send![color_cls, colorWithSRGBRed: r, green: g, blue: b, alpha: a];
+            let bp: *mut AnyObject = msg_send![path_cls, bezierPathWithRect: rect];
+            if !color.is_null() && !bp.is_null() {
+                let _: () = msg_send![color, setStroke];
+                let _: () = msg_send![bp, setLineWidth: width];
+                let _: () = msg_send![bp, stroke];
+            }
+        }
+    }
+
+    fn draw_size_pill(label: &str, rx: f64, ry: f64, rh: f64, view_w: f64, view_h: f64) {
+        let (Some(color_cls), Some(path_cls), Some(font_cls), Some(dict_cls)) = (
+            AnyClass::get(c"NSColor"),
+            AnyClass::get(c"NSBezierPath"),
+            AnyClass::get(c"NSFont"),
+            AnyClass::get(c"NSDictionary"),
+        ) else {
+            return;
+        };
+        let ns_lbl = ns_string(label);
+        if ns_lbl.is_null() {
+            return;
+        }
+        let font_key = ns_string("NSFont");
+        let color_key = ns_string("NSColor");
+        if font_key.is_null() || color_key.is_null() {
+            return;
+        }
+        unsafe {
+            let font: *mut AnyObject =
+                msg_send![font_cls, monospacedDigitSystemFontOfSize: 12.0f64, weight: 0.23f64];
+            let fg: *mut AnyObject = msg_send![color_cls, colorWithSRGBRed: 1.0f64, green: 1.0f64, blue: 1.0f64, alpha: 0.96f64];
+            if font.is_null() || fg.is_null() {
+                return;
+            }
+            let keys = [font_key, color_key];
+            let vals = [font, fg];
+            let attrs: *mut AnyObject = msg_send![
+                dict_cls,
+                dictionaryWithObjects: vals.as_ptr(),
+                forKeys: keys.as_ptr(),
+                count: 2usize
+            ];
+            if attrs.is_null() {
+                return;
+            }
+            let text_sz: NSSize = msg_send![ns_lbl, sizeWithAttributes: attrs];
+            let pad_x = 8.0f64;
+            let pad_y = 4.0f64;
+            let pill_w = text_sz.width + pad_x * 2.0;
+            let pill_h = text_sz.height + pad_y * 2.0;
+            let px = rx.clamp(6.0, (view_w - pill_w - 6.0).max(6.0));
+            let py = if ry >= pill_h + 10.0 {
+                ry - pill_h - 6.0
+            } else if ry + rh + pill_h + 10.0 <= view_h {
+                ry + rh + 6.0
+            } else {
+                (ry + 6.0).min((view_h - pill_h - 6.0).max(6.0))
+            };
+            let pill_rect = NSRect::new(NSPoint::new(px, py), NSSize::new(pill_w, pill_h));
+            let bg: *mut AnyObject = msg_send![color_cls, colorWithSRGBRed: 0.08f64, green: 0.09f64, blue: 0.11f64, alpha: 0.84f64];
+            let bp: *mut AnyObject = msg_send![
+                path_cls,
+                bezierPathWithRoundedRect: pill_rect,
+                xRadius: 6.0f64,
+                yRadius: 6.0f64
+            ];
+            if !bg.is_null() && !bp.is_null() {
+                let _: () = msg_send![bg, setFill];
+                let _: () = msg_send![bp, fill];
+            }
+            let _: () = msg_send![
+                ns_lbl,
+                drawAtPoint: NSPoint::new(px + pad_x, py + pad_y),
+                withAttributes: attrs
+            ];
+        }
+    }
+
+    fn finish_overlay(selection: Option<OverlaySelection>) {
+        let taken = ACTIVE_OVERLAY.with(|slot| slot.borrow_mut().take());
+        let Some(session) = taken else {
+            return;
+        };
+        for entry in session.entries {
+            unsafe {
+                let win = entry.win_ptr as *mut AnyObject;
+                if !win.is_null() {
+                    let _: () = msg_send![win, orderOut: ptr::null_mut::<AnyObject>()];
+                    let _: () = msg_send![win, close];
+                    let _: () = msg_send![win, release];
+                }
+                let view = entry.view_ptr as *mut AnyObject;
+                if !view.is_null() {
+                    let _: () = msg_send![view, release];
+                }
+                let img = entry.image_ptr as *mut AnyObject;
+                if !img.is_null() {
+                    let _: () = msg_send![img, release];
+                }
+            }
+        }
+        let _ = session.tx.send(selection);
+    }
+
+    fn redraw_all_overlay_views() {
+        ACTIVE_OVERLAY.with(|slot| {
+            let borrow = slot.borrow();
+            let Some(session) = borrow.as_ref() else {
+                return;
+            };
+            for entry in &session.entries {
+                let view = entry.view_ptr as *mut AnyObject;
+                if !view.is_null() {
+                    unsafe {
+                        let _: () = msg_send![view, setNeedsDisplay: Bool::YES];
+                    }
+                }
+            }
+        });
+    }
+
+    fn event_point_in_view(view: *mut AnyObject, event: *mut AnyObject) -> NSPoint {
+        unsafe {
+            let loc: NSPoint = msg_send![event, locationInWindow];
+            msg_send![view, convertPoint: loc, fromView: ptr::null_mut::<AnyObject>()]
+        }
+    }
+
+    define_class!(
+        #[unsafe(super(NSWindow))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MioClipCaptureWindow"]
+        struct MioClipCaptureWindow;
+
+        impl MioClipCaptureWindow {
+            #[unsafe(method(canBecomeKeyWindow))]
+            fn can_become_key_window(&self) -> Bool {
+                Bool::YES
+            }
+
+            #[unsafe(method(canBecomeMainWindow))]
+            fn can_become_main_window(&self) -> Bool {
+                Bool::YES
+            }
+        }
+    );
+
+    define_class!(
+        #[unsafe(super(NSView))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MioClipCaptureView"]
+        struct MioClipCaptureView;
+
+        impl MioClipCaptureView {
+            #[unsafe(method(isFlipped))]
+            fn is_flipped(&self) -> Bool {
+                Bool::YES
+            }
+
+            #[unsafe(method(acceptsFirstResponder))]
+            fn accepts_first_responder(&self) -> Bool {
+                Bool::YES
+            }
+
+            #[unsafe(method(acceptsFirstMouse:))]
+            fn accepts_first_mouse(&self, _event: *mut AnyObject) -> Bool {
+                Bool::YES
+            }
+
+            #[unsafe(method(resetCursorRects))]
+            fn reset_cursor_rects(&self) {
+                let Some(cursor_cls) = AnyClass::get(c"NSCursor") else {
+                    return;
+                };
+                unsafe {
+                    let self_ptr: *mut AnyObject = (self as *const Self).cast_mut().cast();
+                    let bounds: NSRect = msg_send![self_ptr, bounds];
+                    let cursor: *mut AnyObject = msg_send![cursor_cls, crosshairCursor];
+                    if !cursor.is_null() {
+                        let _: () = msg_send![self_ptr, addCursorRect: bounds, cursor: cursor];
+                    }
+                }
+            }
+
+            #[unsafe(method(drawRect:))]
+            fn draw_rect(&self, _dirty: NSRect) {
+                let self_addr = self as *const Self as usize;
+                let snapshot = ACTIVE_OVERLAY.with(|slot| {
+                    let borrow = slot.borrow();
+                    let session = borrow.as_ref()?;
+                    let entry = session.entries.iter().find(|e| e.view_ptr == self_addr)?;
+                    let sel = if session.dragging && session.active_screen == Some(entry.screen_idx)
+                    {
+                        Some(normalized_rect(
+                            session.start_pt,
+                            session.cur_pt,
+                            entry.view_w,
+                            entry.view_h,
+                        ))
+                    } else {
+                        None
+                    };
+                    Some((
+                        entry.image_ptr,
+                        entry.view_w,
+                        entry.view_h,
+                        entry.img_w,
+                        entry.img_h,
+                        sel,
+                    ))
+                });
+                let Some((image_ptr, view_w, view_h, img_w, img_h, sel)) = snapshot else {
+                    return;
+                };
+                let full_rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(view_w, view_h));
+                let img = image_ptr as *mut AnyObject;
+                if !img.is_null() {
+                    unsafe {
+                        let _: () = msg_send![
+                            img,
+                            drawInRect: full_rect,
+                            fromRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+                            operation: 2usize,
+                            fraction: 1.0f64,
+                            respectFlipped: Bool::YES,
+                            hints: ptr::null_mut::<AnyObject>()
+                        ];
+                    }
+                }
+                if let Some((rx, ry, rw, rh)) = sel
+                    && rw >= 2.0
+                    && rh >= 2.0
+                {
+                    if ry > 0.0 {
+                        fill_rect_color(
+                            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(view_w, ry)),
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.45,
+                        );
+                    }
+                    let bottom_y = ry + rh;
+                    if bottom_y < view_h {
+                        fill_rect_color(
+                            NSRect::new(
+                                NSPoint::new(0.0, bottom_y),
+                                NSSize::new(view_w, view_h - bottom_y),
+                            ),
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.45,
+                        );
+                    }
+                    if rx > 0.0 {
+                        fill_rect_color(
+                            NSRect::new(NSPoint::new(0.0, ry), NSSize::new(rx, rh)),
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.45,
+                        );
+                    }
+                    let right_x = rx + rw;
+                    if right_x < view_w {
+                        fill_rect_color(
+                            NSRect::new(
+                                NSPoint::new(right_x, ry),
+                                NSSize::new(view_w - right_x, rh),
+                            ),
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.45,
+                        );
+                    }
+                    let sel_rect = NSRect::new(NSPoint::new(rx, ry), NSSize::new(rw, rh));
+                    stroke_rect_color(sel_rect, 2.0, 1.0, 1.0, 1.0, 0.90);
+                    stroke_rect_color(sel_rect, 1.0, 0.039, 0.518, 1.0, 1.0);
+                    let px_w = (rw * (img_w as f64 / view_w.max(1.0))).round() as u32;
+                    let px_h = (rh * (img_h as f64 / view_h.max(1.0))).round() as u32;
+                    let label = format!("{px_w} × {px_h}");
+                    draw_size_pill(&label, rx, ry, rh, view_w, view_h);
+                } else {
+                    fill_rect_color(full_rect, 0.0, 0.0, 0.0, 0.45);
+                }
+            }
+
+            #[unsafe(method(mouseDown:))]
+            fn mouse_down(&self, event: *mut AnyObject) {
+                let self_addr = self as *const Self as usize;
+                let pt = event_point_in_view((self as *const Self).cast_mut().cast(), event);
+                ACTIVE_OVERLAY.with(|slot| {
+                    let mut borrow = slot.borrow_mut();
+                    let Some(session) = borrow.as_mut() else {
+                        return;
+                    };
+                    if let Some(entry) = session.entries.iter().find(|e| e.view_ptr == self_addr) {
+                        session.active_screen = Some(entry.screen_idx);
+                        session.start_pt = pt;
+                        session.cur_pt = pt;
+                        session.dragging = true;
+                    }
+                });
+                redraw_all_overlay_views();
+            }
+
+            #[unsafe(method(mouseDragged:))]
+            fn mouse_dragged(&self, event: *mut AnyObject) {
+                let self_addr = self as *const Self as usize;
+                let pt = event_point_in_view((self as *const Self).cast_mut().cast(), event);
+                let mut changed = false;
+                ACTIVE_OVERLAY.with(|slot| {
+                    let mut borrow = slot.borrow_mut();
+                    let Some(session) = borrow.as_mut() else {
+                        return;
+                    };
+                    if session.dragging
+                        && let Some(entry) =
+                            session.entries.iter().find(|e| e.view_ptr == self_addr)
+                        && session.active_screen == Some(entry.screen_idx)
+                    {
+                        session.cur_pt = pt;
+                        changed = true;
+                    }
+                });
+                if changed {
+                    redraw_all_overlay_views();
+                }
+            }
+
+            #[unsafe(method(mouseUp:))]
+            fn mouse_up(&self, event: *mut AnyObject) {
+                let self_addr = self as *const Self as usize;
+                let pt = event_point_in_view((self as *const Self).cast_mut().cast(), event);
+                let outcome = ACTIVE_OVERLAY.with(|slot| {
+                    let mut borrow = slot.borrow_mut();
+                    let session = borrow.as_mut()?;
+                    let entry = session.entries.iter().find(|e| e.view_ptr == self_addr)?;
+                    if !session.dragging || session.active_screen != Some(entry.screen_idx) {
+                        return None;
+                    }
+                    let (rx, ry, rw, rh) =
+                        normalized_rect(session.start_pt, pt, entry.view_w, entry.view_h);
+                    session.dragging = false;
+                    session.active_screen = None;
+                    if rw >= 4.0 && rh >= 4.0 {
+                        Some(OverlaySelection {
+                            screen_idx: entry.screen_idx,
+                            x: rx,
+                            y: ry,
+                            w: rw,
+                            h: rh,
+                            view_w: entry.view_w,
+                            view_h: entry.view_h,
+                        })
+                    } else {
+                        None
+                    }
+                });
+                if let Some(sel) = outcome {
+                    finish_overlay(Some(sel));
+                } else {
+                    redraw_all_overlay_views();
+                }
+            }
+
+            #[unsafe(method(rightMouseDown:))]
+            fn right_mouse_down(&self, _event: *mut AnyObject) {
+                finish_overlay(None);
+            }
+
+            #[unsafe(method(keyDown:))]
+            fn key_down(&self, event: *mut AnyObject) {
+                if event.is_null() {
+                    return;
+                }
+                let key_code: u16 = unsafe { msg_send![event, keyCode] };
+                if key_code == 53 {
+                    finish_overlay(None);
+                }
+            }
+        }
+    );
+
+    fn show_dim_overlay_on_main(payload: OverlayLaunchPayload) {
+        autoreleasepool(|_| {
+            let (Some(img_cls), Some(event_cls), Some(app_cls), Some(cursor_cls)) = (
+                AnyClass::get(c"NSImage"),
+                AnyClass::get(c"NSEvent"),
+                AnyClass::get(c"NSApplication"),
+                AnyClass::get(c"NSCursor"),
+            ) else {
+                let _ = payload.tx.send(None);
+                return;
+            };
+
+            let mouse_loc: NSPoint = unsafe { msg_send![event_cls, mouseLocation] };
+            let mut entries = Vec::with_capacity(payload.screens.len());
+            let mut key_win_idx = 0usize;
+
+            for (idx, scr) in payload.screens.iter().enumerate() {
+                if mouse_loc.x >= scr.cocoa_x
+                    && mouse_loc.x <= scr.cocoa_x + scr.cocoa_w
+                    && mouse_loc.y >= scr.cocoa_y
+                    && mouse_loc.y <= scr.cocoa_y + scr.cocoa_h
+                {
+                    key_win_idx = idx;
+                }
+                let Some(path_str) = scr.tmp_path.to_str() else {
+                    continue;
+                };
+                let ns_path = ns_string(path_str);
+                if ns_path.is_null() {
+                    continue;
+                }
+                let raw_img: *mut AnyObject = unsafe { msg_send![img_cls, alloc] };
+                let img: *mut AnyObject =
+                    unsafe { msg_send![raw_img, initWithContentsOfFile: ns_path] };
+                if img.is_null() {
+                    continue;
+                }
+                let content_rect = NSRect::new(
+                    NSPoint::new(scr.cocoa_x, scr.cocoa_y),
+                    NSSize::new(scr.cocoa_w, scr.cocoa_h),
+                );
+                let raw_win: *mut AnyObject =
+                    unsafe { msg_send![MioClipCaptureWindow::class(), alloc] };
+                let win: *mut AnyObject = unsafe {
+                    msg_send![
+                        raw_win,
+                        initWithContentRect: content_rect,
+                        styleMask: 0usize,
+                        backing: 2usize,
+                        defer: Bool::NO
+                    ]
+                };
+                if win.is_null() {
+                    unsafe {
+                        let _: () = msg_send![img, release];
+                    }
+                    continue;
+                }
+                let view_rect = NSRect::new(
+                    NSPoint::new(0.0, 0.0),
+                    NSSize::new(scr.cocoa_w, scr.cocoa_h),
+                );
+                let raw_view: *mut AnyObject =
+                    unsafe { msg_send![MioClipCaptureView::class(), alloc] };
+                let view: *mut AnyObject = unsafe { msg_send![raw_view, initWithFrame: view_rect] };
+                if view.is_null() {
+                    unsafe {
+                        let _: () = msg_send![win, release];
+                        let _: () = msg_send![img, release];
+                    }
+                    continue;
+                }
+                unsafe {
+                    let _: () = msg_send![win, setReleasedWhenClosed: Bool::NO];
+                    let _: () = msg_send![win, setLevel: 1000isize];
+                    // CanJoinAllSpaces | Stationary | FullScreenAuxiliary
+                    let _: () = msg_send![win, setCollectionBehavior: (1usize << 0) | (1usize << 4) | (1usize << 8)];
+                    let _: () = msg_send![win, setOpaque: Bool::YES];
+                    let _: () = msg_send![win, setHasShadow: Bool::NO];
+                    let _: () = msg_send![win, setAcceptsMouseMovedEvents: Bool::YES];
+                    let _: () = msg_send![win, setContentView: view];
+                }
+                entries.push(OverlayEntry {
+                    screen_idx: idx,
+                    view_ptr: view as usize,
+                    win_ptr: win as usize,
+                    image_ptr: img as usize,
+                    view_w: scr.cocoa_w,
+                    view_h: scr.cocoa_h,
+                    img_w: scr.img_w,
+                    img_h: scr.img_h,
+                });
+            }
+
+            if entries.is_empty() {
+                let _ = payload.tx.send(None);
+                return;
+            }
+
+            let key_pos = entries
+                .iter()
+                .position(|e| e.screen_idx == key_win_idx)
+                .unwrap_or(0);
+            let key_win = entries[key_pos].win_ptr as *mut AnyObject;
+            let key_view = entries[key_pos].view_ptr as *mut AnyObject;
+
+            ACTIVE_OVERLAY.with(|slot| {
+                *slot.borrow_mut() = Some(OverlaySession {
+                    entries,
+                    active_screen: None,
+                    start_pt: NSPoint::new(0.0, 0.0),
+                    cur_pt: NSPoint::new(0.0, 0.0),
+                    dragging: false,
+                    tx: payload.tx,
+                });
+            });
+
+            ACTIVE_OVERLAY.with(|slot| {
+                let borrow = slot.borrow();
+                if let Some(session) = borrow.as_ref() {
+                    for entry in &session.entries {
+                        let win = entry.win_ptr as *mut AnyObject;
+                        let view = entry.view_ptr as *mut AnyObject;
+                        unsafe {
+                            let _: () = msg_send![win, orderFrontRegardless];
+                            let _: () = msg_send![win, invalidateCursorRectsForView: view];
+                        }
+                    }
+                }
+            });
+
+            unsafe {
+                let app: *mut AnyObject = msg_send![app_cls, sharedApplication];
+                if !app.is_null() {
+                    let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+                }
+                let _: () = msg_send![key_win, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                let _: Bool = msg_send![key_win, makeFirstResponder: key_view];
+                let cursor: *mut AnyObject = msg_send![cursor_cls, crosshairCursor];
+                if !cursor.is_null() {
+                    let _: () = msg_send![cursor, set];
+                }
+            }
+        });
+    }
+
+    fn capture_via_screencapture_cli(
         dest_dir: &Path,
     ) -> Result<Option<ClipboardImageInfo>, String> {
-        // Give any just-closed Tools Bar or result window time to fade out before capture.
-        std::thread::sleep(std::time::Duration::from_millis(80));
         fs::create_dir_all(dest_dir)
             .map_err(|e| format!("failed to create screenshot directory: {e}"))?;
         let out_path = dest_dir.join(format!("cap_{}.png", now_millis()));
@@ -853,6 +1526,183 @@ mod platform {
             height,
             bytes: meta.len(),
         }))
+    }
+
+    fn capture_with_dim_overlay(dest_dir: &Path) -> Result<Option<ClipboardImageInfo>, String> {
+        fs::create_dir_all(dest_dir)
+            .map_err(|e| format!("failed to create screenshot directory: {e}"))?;
+        let stamp = now_millis();
+        let dest_owned = dest_dir.to_path_buf();
+
+        let screens_opt = run_on_main(move || {
+            autoreleasepool(|_| {
+                let screen_cls = AnyClass::get(c"NSScreen")?;
+                let screens: *mut AnyObject = unsafe { msg_send![screen_cls, screens] };
+                if screens.is_null() {
+                    return None;
+                }
+                let count: usize = unsafe { msg_send![screens, count] };
+                if count == 0 {
+                    return None;
+                }
+                let mut raw = Vec::with_capacity(count);
+                for i in 0..count {
+                    let s: *mut AnyObject = unsafe { msg_send![screens, objectAtIndex: i] };
+                    if s.is_null() {
+                        continue;
+                    }
+                    let frame: NSRect = unsafe { msg_send![s, frame] };
+                    raw.push(frame);
+                }
+                let primary_h = raw.first()?.size.height;
+                let mut out = Vec::with_capacity(raw.len());
+                for (i, frame) in raw.into_iter().enumerate() {
+                    let cg_x = frame.origin.x.round() as i32;
+                    let cg_y = (primary_h - (frame.origin.y + frame.size.height)).round() as i32;
+                    let cg_w = frame.size.width.round() as i32;
+                    let cg_h = frame.size.height.round() as i32;
+                    if cg_w <= 0 || cg_h <= 0 {
+                        continue;
+                    }
+                    out.push(ScreenInfo {
+                        cocoa_x: frame.origin.x,
+                        cocoa_y: frame.origin.y,
+                        cocoa_w: frame.size.width,
+                        cocoa_h: frame.size.height,
+                        cg_x,
+                        cg_y,
+                        cg_w,
+                        cg_h,
+                        tmp_path: dest_owned.join(format!(".tmp_cap_{stamp}_{i}.png")),
+                        img_w: 0,
+                        img_h: 0,
+                    });
+                }
+                (!out.is_empty()).then_some(out)
+            })
+        })
+        .flatten();
+
+        let Some(mut screens) = screens_opt else {
+            return Err("no active displays found".into());
+        };
+
+        let capture_ok = std::thread::scope(|scope| {
+            let handles: Vec<_> = screens
+                .iter()
+                .map(|scr| {
+                    let rect_arg = format!("{},{},{},{}", scr.cg_x, scr.cg_y, scr.cg_w, scr.cg_h);
+                    let path = scr.tmp_path.clone();
+                    scope.spawn(move || -> Option<(u32, u32)> {
+                        let status = Command::new("/usr/sbin/screencapture")
+                            .args(["-x", "-t", "png", "-R", &rect_arg])
+                            .arg(&path)
+                            .status()
+                            .ok()?;
+                        if !status.success() {
+                            return None;
+                        }
+                        let meta = fs::metadata(&path).ok()?;
+                        if meta.len() == 0 {
+                            return None;
+                        }
+                        image::image_dimensions(&path).ok()
+                    })
+                })
+                .collect();
+            let mut all_ok = true;
+            for (scr, h) in screens.iter_mut().zip(handles) {
+                if let Ok(Some((w, hh))) = h.join() {
+                    scr.img_w = w;
+                    scr.img_h = hh;
+                } else {
+                    all_ok = false;
+                }
+            }
+            all_ok
+        });
+
+        let cleanup_temps = |items: &[ScreenInfo]| {
+            for s in items {
+                let _ = fs::remove_file(&s.tmp_path);
+            }
+        };
+
+        if !capture_ok {
+            cleanup_temps(&screens);
+            return Err("failed to capture display snapshots".into());
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let launch_screens = screens.clone();
+        dispatch_main(move || {
+            show_dim_overlay_on_main(OverlayLaunchPayload {
+                screens: launch_screens,
+                tx,
+            });
+        });
+
+        let sel_opt = rx.recv().unwrap_or(None);
+        let result = match sel_opt {
+            None => Ok(None),
+            Some(sel) => {
+                let scr = &screens[sel.screen_idx];
+                let crop_res = (|| -> Result<ClipboardImageInfo, String> {
+                    let img = image::open(&scr.tmp_path)
+                        .map_err(|e| format!("failed to decode display capture: {e}"))?;
+                    let iw = img.width();
+                    let ih = img.height();
+                    let sx = iw as f64 / sel.view_w.max(1.0);
+                    let sy = ih as f64 / sel.view_h.max(1.0);
+                    let px = (sel.x * sx).round().clamp(0.0, iw.saturating_sub(1) as f64) as u32;
+                    let py = (sel.y * sy).round().clamp(0.0, ih.saturating_sub(1) as f64) as u32;
+                    let pw = ((sel.w * sx).round() as u32).max(1).min(iw - px);
+                    let ph = ((sel.h * sy).round() as u32).max(1).min(ih - py);
+                    let cropped = img.crop_imm(px, py, pw, ph);
+                    let out_path = dest_dir.join(format!("cap_{}.png", now_millis()));
+                    cropped
+                        .save_with_format(&out_path, image::ImageFormat::Png)
+                        .map_err(|e| format!("failed to save cropped screenshot: {e}"))?;
+                    let bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+                    Ok(ClipboardImageInfo {
+                        path: out_path.to_string_lossy().into_owned(),
+                        width: pw,
+                        height: ph,
+                        bytes,
+                    })
+                })();
+                crop_res.map(Some)
+            }
+        };
+        cleanup_temps(&screens);
+        result
+    }
+
+    pub(super) fn capture_screen_region(
+        dest_dir: &Path,
+    ) -> Result<Option<ClipboardImageInfo>, String> {
+        if !mioclip_core::win::screen_capture_trusted() {
+            if !SCREEN_CAPTURE_RESET_ONCE.swap(true, Ordering::AcqRel) {
+                let granted = mioclip_core::win::reset_and_request_screen_capture_permission();
+                if !granted {
+                    return Err("Screen Recording permission required: please enable MioClip in System Settings → Privacy & Security → Screen & System Audio Recording and try again.".into());
+                }
+            } else {
+                // Already reset & prompted once in this process; user may have granted
+                // without restarting while CGPreflightScreenCaptureAccess remains cached false.
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                return capture_via_screencapture_cli(dest_dir);
+            }
+        }
+        // Give any just-closed Tools Bar or result window time to fade out before capture.
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        match capture_with_dim_overlay(dest_dir) {
+            Ok(res) => Ok(res),
+            Err(err) => {
+                tracing::warn!(error = %err, "dim-overlay capture failed, falling back to screencapture -i");
+                capture_via_screencapture_cli(dest_dir)
+            }
+        }
     }
 
     pub(super) fn recognize_ocr(

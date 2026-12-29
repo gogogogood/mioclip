@@ -1398,7 +1398,6 @@ fn accessibility_permission_banner_opens_settings_and_hides_once_granted() -> Re
         cfg.environment.os = Os::MacOs;
         let mut app = Headless::start(cfg).expect("start headless app");
         app.wait_for("id:ax-permission-banner")?;
-        app.wait_for("id:ax-permission-reset-btn")?;
         app.wait_for("Accessibility permission required")?;
         app.wait_for("Open Settings")?;
 
@@ -1408,9 +1407,6 @@ fn accessibility_permission_banner_opens_settings_and_hides_once_granted() -> Re
             "Unexpected layout issues with AX banner (EN):\n{}",
             issues.join("\n")
         );
-
-        app.press("id:ax-permission-reset-btn")?;
-        assert_eq!(state.lock().unwrap().ax_permission_resets, 1);
     }
 
     Ok(())

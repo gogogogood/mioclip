@@ -65,22 +65,14 @@ pub fn request_accessibility_permission() -> bool {
     }
 }
 
-/// Prompt the macOS Accessibility trust dialog (registering MioClip in the list if needed)
-/// and open System Settings directly to Privacy & Security -> Accessibility.
-pub fn open_accessibility_settings() -> bool {
-    let _ = request_accessibility_permission();
-    std::process::Command::new("/usr/bin/open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
 }
 
-/// Clear stale Accessibility TCC entries for this app's bundle ID (useful after
-/// ad-hoc signed updates/overwrites), wait briefly for `tccd` to flush, then
-/// re-register and open System Settings -> Privacy & Security -> Accessibility.
-pub fn reset_accessibility_permission() -> bool {
-    let bundle_id = autoreleasepool(|_| {
+fn current_bundle_id() -> String {
+    autoreleasepool(|_| {
         let cls = AnyClass::get(c"NSBundle")?;
         let bundle: *mut AnyObject = unsafe { msg_send![cls, mainBundle] };
         if bundle.is_null() {
@@ -89,16 +81,70 @@ pub fn reset_accessibility_permission() -> bool {
         let bid: *mut AnyObject = unsafe { msg_send![bundle, bundleIdentifier] };
         ns_to_string(bid).filter(|s| !s.is_empty())
     })
-    .unwrap_or_else(|| "com.unifan.mioclip".to_owned());
+    .unwrap_or_else(|| "com.unifan.mioclip".to_owned())
+}
 
+pub fn screen_capture_trusted() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+/// Clear stale Screen Recording TCC entries for this app's bundle ID (useful after
+/// ad-hoc signed updates/overwrites), wait briefly for `tccd` to flush, then
+/// request Screen Recording access and open System Settings if still untrusted.
+pub fn reset_and_request_screen_capture_permission() -> bool {
+    let bundle_id = current_bundle_id();
     let reset_ok = std::process::Command::new("/usr/bin/tccutil")
-        .args(["reset", "Accessibility", &bundle_id])
+        .args(["reset", "ScreenCapture", &bundle_id])
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    tracing::info!(bundle_id = %bundle_id, reset_ok, "reset macOS Accessibility TCC entries");
+    tracing::info!(bundle_id = %bundle_id, reset_ok, "reset macOS ScreenCapture TCC entries");
     std::thread::sleep(std::time::Duration::from_millis(150));
-    open_accessibility_settings()
+    let granted = unsafe { CGRequestScreenCaptureAccess() };
+    if !granted {
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .status();
+    }
+    granted
+}
+
+/// Clear stale Accessibility (and, if also untrusted, Screen Recording) TCC entries
+/// when missing permission, re-register this binary, and open System Settings directly
+/// to Privacy & Security -> Accessibility.
+pub fn open_accessibility_settings() -> bool {
+    if !accessibility_trusted() {
+        let bundle_id = current_bundle_id();
+        let ax_reset_ok = std::process::Command::new("/usr/bin/tccutil")
+            .args(["reset", "Accessibility", &bundle_id])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let sc_reset_ok = if !screen_capture_trusted() {
+            Some(
+                std::process::Command::new("/usr/bin/tccutil")
+                    .args(["reset", "ScreenCapture", &bundle_id])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false),
+            )
+        } else {
+            None
+        };
+        tracing::info!(
+            bundle_id = %bundle_id,
+            ax_reset_ok,
+            ?sc_reset_ok,
+            "reset stale macOS TCC entries before requesting Accessibility permission"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    let _ = request_accessibility_permission();
+    std::process::Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn frontmost_pid_inner(pump_runloop: bool) -> i32 {
