@@ -788,13 +788,12 @@ mod platform {
     use std::process::Command;
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc;
+    use std::sync::{OnceLock, mpsc};
 
     use mioclip_exec::{ClipboardImageInfo, OcrLine, OcrResult};
     use objc2::rc::autoreleasepool;
-    use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
-    use objc2::{ClassType, MainThreadOnly, define_class, msg_send};
-    use objc2_app_kit::{NSView, NSWindow};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+    use objc2::{msg_send, sel};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
     use super::{MAX_OCR_IMAGE_BYTES, now_millis};
@@ -1093,263 +1092,317 @@ mod platform {
         }
     }
 
-    define_class!(
-        #[unsafe(super(NSWindow))]
-        #[thread_kind = MainThreadOnly]
-        #[name = "MioClipCaptureWindow"]
-        struct MioClipCaptureWindow;
+    extern "C-unwind" fn win_can_become_key(_this: &AnyObject, _sel: Sel) -> Bool {
+        Bool::YES
+    }
 
-        impl MioClipCaptureWindow {
-            #[unsafe(method(canBecomeKeyWindow))]
-            fn can_become_key_window(&self) -> Bool {
-                Bool::YES
-            }
+    extern "C-unwind" fn win_can_become_main(_this: &AnyObject, _sel: Sel) -> Bool {
+        Bool::YES
+    }
 
-            #[unsafe(method(canBecomeMainWindow))]
-            fn can_become_main_window(&self) -> Bool {
-                Bool::YES
-            }
-        }
-    );
+    extern "C-unwind" fn view_is_flipped(_this: &AnyObject, _sel: Sel) -> Bool {
+        Bool::YES
+    }
 
-    define_class!(
-        #[unsafe(super(NSView))]
-        #[thread_kind = MainThreadOnly]
-        #[name = "MioClipCaptureView"]
-        struct MioClipCaptureView;
+    extern "C-unwind" fn view_accepts_first_responder(_this: &AnyObject, _sel: Sel) -> Bool {
+        Bool::YES
+    }
 
-        impl MioClipCaptureView {
-            #[unsafe(method(isFlipped))]
-            fn is_flipped(&self) -> Bool {
-                Bool::YES
-            }
+    extern "C-unwind" fn view_accepts_first_mouse(
+        _this: &AnyObject,
+        _sel: Sel,
+        _event: *mut AnyObject,
+    ) -> Bool {
+        Bool::YES
+    }
 
-            #[unsafe(method(acceptsFirstResponder))]
-            fn accepts_first_responder(&self) -> Bool {
-                Bool::YES
-            }
-
-            #[unsafe(method(acceptsFirstMouse:))]
-            fn accepts_first_mouse(&self, _event: *mut AnyObject) -> Bool {
-                Bool::YES
-            }
-
-            #[unsafe(method(resetCursorRects))]
-            fn reset_cursor_rects(&self) {
-                let Some(cursor_cls) = AnyClass::get(c"NSCursor") else {
-                    return;
-                };
-                unsafe {
-                    let self_ptr: *mut AnyObject = (self as *const Self).cast_mut().cast();
-                    let bounds: NSRect = msg_send![self_ptr, bounds];
-                    let cursor: *mut AnyObject = msg_send![cursor_cls, crosshairCursor];
-                    if !cursor.is_null() {
-                        let _: () = msg_send![self_ptr, addCursorRect: bounds, cursor: cursor];
-                    }
-                }
-            }
-
-            #[unsafe(method(drawRect:))]
-            fn draw_rect(&self, _dirty: NSRect) {
-                let self_addr = self as *const Self as usize;
-                let snapshot = ACTIVE_OVERLAY.with(|slot| {
-                    let borrow = slot.borrow();
-                    let session = borrow.as_ref()?;
-                    let entry = session.entries.iter().find(|e| e.view_ptr == self_addr)?;
-                    let sel = if session.dragging && session.active_screen == Some(entry.screen_idx)
-                    {
-                        Some(normalized_rect(
-                            session.start_pt,
-                            session.cur_pt,
-                            entry.view_w,
-                            entry.view_h,
-                        ))
-                    } else {
-                        None
-                    };
-                    Some((
-                        entry.image_ptr,
-                        entry.view_w,
-                        entry.view_h,
-                        entry.img_w,
-                        entry.img_h,
-                        sel,
-                    ))
-                });
-                let Some((image_ptr, view_w, view_h, img_w, img_h, sel)) = snapshot else {
-                    return;
-                };
-                let full_rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(view_w, view_h));
-                let img = image_ptr as *mut AnyObject;
-                if !img.is_null() {
-                    unsafe {
-                        let _: () = msg_send![
-                            img,
-                            drawInRect: full_rect,
-                            fromRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
-                            operation: 2usize,
-                            fraction: 1.0f64,
-                            respectFlipped: Bool::YES,
-                            hints: ptr::null_mut::<AnyObject>()
-                        ];
-                    }
-                }
-                if let Some((rx, ry, rw, rh)) = sel
-                    && rw >= 2.0
-                    && rh >= 2.0
-                {
-                    if ry > 0.0 {
-                        fill_rect_color(
-                            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(view_w, ry)),
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.45,
-                        );
-                    }
-                    let bottom_y = ry + rh;
-                    if bottom_y < view_h {
-                        fill_rect_color(
-                            NSRect::new(
-                                NSPoint::new(0.0, bottom_y),
-                                NSSize::new(view_w, view_h - bottom_y),
-                            ),
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.45,
-                        );
-                    }
-                    if rx > 0.0 {
-                        fill_rect_color(
-                            NSRect::new(NSPoint::new(0.0, ry), NSSize::new(rx, rh)),
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.45,
-                        );
-                    }
-                    let right_x = rx + rw;
-                    if right_x < view_w {
-                        fill_rect_color(
-                            NSRect::new(
-                                NSPoint::new(right_x, ry),
-                                NSSize::new(view_w - right_x, rh),
-                            ),
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.45,
-                        );
-                    }
-                    let sel_rect = NSRect::new(NSPoint::new(rx, ry), NSSize::new(rw, rh));
-                    stroke_rect_color(sel_rect, 2.0, 1.0, 1.0, 1.0, 0.90);
-                    stroke_rect_color(sel_rect, 1.0, 0.039, 0.518, 1.0, 1.0);
-                    let px_w = (rw * (img_w as f64 / view_w.max(1.0))).round() as u32;
-                    let px_h = (rh * (img_h as f64 / view_h.max(1.0))).round() as u32;
-                    let label = format!("{px_w} × {px_h}");
-                    draw_size_pill(&label, rx, ry, rh, view_w, view_h);
-                } else {
-                    fill_rect_color(full_rect, 0.0, 0.0, 0.0, 0.45);
-                }
-            }
-
-            #[unsafe(method(mouseDown:))]
-            fn mouse_down(&self, event: *mut AnyObject) {
-                let self_addr = self as *const Self as usize;
-                let pt = event_point_in_view((self as *const Self).cast_mut().cast(), event);
-                ACTIVE_OVERLAY.with(|slot| {
-                    let mut borrow = slot.borrow_mut();
-                    let Some(session) = borrow.as_mut() else {
-                        return;
-                    };
-                    if let Some(entry) = session.entries.iter().find(|e| e.view_ptr == self_addr) {
-                        session.active_screen = Some(entry.screen_idx);
-                        session.start_pt = pt;
-                        session.cur_pt = pt;
-                        session.dragging = true;
-                    }
-                });
-                redraw_all_overlay_views();
-            }
-
-            #[unsafe(method(mouseDragged:))]
-            fn mouse_dragged(&self, event: *mut AnyObject) {
-                let self_addr = self as *const Self as usize;
-                let pt = event_point_in_view((self as *const Self).cast_mut().cast(), event);
-                let mut changed = false;
-                ACTIVE_OVERLAY.with(|slot| {
-                    let mut borrow = slot.borrow_mut();
-                    let Some(session) = borrow.as_mut() else {
-                        return;
-                    };
-                    if session.dragging
-                        && let Some(entry) =
-                            session.entries.iter().find(|e| e.view_ptr == self_addr)
-                        && session.active_screen == Some(entry.screen_idx)
-                    {
-                        session.cur_pt = pt;
-                        changed = true;
-                    }
-                });
-                if changed {
-                    redraw_all_overlay_views();
-                }
-            }
-
-            #[unsafe(method(mouseUp:))]
-            fn mouse_up(&self, event: *mut AnyObject) {
-                let self_addr = self as *const Self as usize;
-                let pt = event_point_in_view((self as *const Self).cast_mut().cast(), event);
-                let outcome = ACTIVE_OVERLAY.with(|slot| {
-                    let mut borrow = slot.borrow_mut();
-                    let session = borrow.as_mut()?;
-                    let entry = session.entries.iter().find(|e| e.view_ptr == self_addr)?;
-                    if !session.dragging || session.active_screen != Some(entry.screen_idx) {
-                        return None;
-                    }
-                    let (rx, ry, rw, rh) =
-                        normalized_rect(session.start_pt, pt, entry.view_w, entry.view_h);
-                    session.dragging = false;
-                    session.active_screen = None;
-                    if rw >= 4.0 && rh >= 4.0 {
-                        Some(OverlaySelection {
-                            screen_idx: entry.screen_idx,
-                            x: rx,
-                            y: ry,
-                            w: rw,
-                            h: rh,
-                            view_w: entry.view_w,
-                            view_h: entry.view_h,
-                        })
-                    } else {
-                        None
-                    }
-                });
-                if let Some(sel) = outcome {
-                    finish_overlay(Some(sel));
-                } else {
-                    redraw_all_overlay_views();
-                }
-            }
-
-            #[unsafe(method(rightMouseDown:))]
-            fn right_mouse_down(&self, _event: *mut AnyObject) {
-                finish_overlay(None);
-            }
-
-            #[unsafe(method(keyDown:))]
-            fn key_down(&self, event: *mut AnyObject) {
-                if event.is_null() {
-                    return;
-                }
-                let key_code: u16 = unsafe { msg_send![event, keyCode] };
-                if key_code == 53 {
-                    finish_overlay(None);
-                }
+    extern "C-unwind" fn view_reset_cursor_rects(this: &AnyObject, _sel: Sel) {
+        let Some(cursor_cls) = AnyClass::get(c"NSCursor") else {
+            return;
+        };
+        unsafe {
+            let self_ptr: *mut AnyObject = (this as *const AnyObject).cast_mut();
+            let bounds: NSRect = msg_send![self_ptr, bounds];
+            let cursor: *mut AnyObject = msg_send![cursor_cls, crosshairCursor];
+            if !cursor.is_null() {
+                let _: () = msg_send![self_ptr, addCursorRect: bounds, cursor: cursor];
             }
         }
-    );
+    }
+
+    extern "C-unwind" fn view_draw_rect(this: &AnyObject, _sel: Sel, _dirty: NSRect) {
+        let self_addr = this as *const AnyObject as usize;
+        let snapshot = ACTIVE_OVERLAY.with(|slot| {
+            let borrow = slot.borrow();
+            let session = borrow.as_ref()?;
+            let entry = session.entries.iter().find(|e| e.view_ptr == self_addr)?;
+            let sel = if session.dragging && session.active_screen == Some(entry.screen_idx) {
+                Some(normalized_rect(
+                    session.start_pt,
+                    session.cur_pt,
+                    entry.view_w,
+                    entry.view_h,
+                ))
+            } else {
+                None
+            };
+            Some((
+                entry.image_ptr,
+                entry.view_w,
+                entry.view_h,
+                entry.img_w,
+                entry.img_h,
+                sel,
+            ))
+        });
+        let Some((image_ptr, view_w, view_h, img_w, img_h, sel)) = snapshot else {
+            return;
+        };
+        let full_rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(view_w, view_h));
+        let img = image_ptr as *mut AnyObject;
+        if !img.is_null() {
+            unsafe {
+                let _: () = msg_send![
+                    img,
+                    drawInRect: full_rect,
+                    fromRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+                    operation: 2usize,
+                    fraction: 1.0f64,
+                    respectFlipped: Bool::YES,
+                    hints: ptr::null_mut::<AnyObject>()
+                ];
+            }
+        }
+        if let Some((rx, ry, rw, rh)) = sel
+            && rw >= 2.0
+            && rh >= 2.0
+        {
+            if ry > 0.0 {
+                fill_rect_color(
+                    NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(view_w, ry)),
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.45,
+                );
+            }
+            let bottom_y = ry + rh;
+            if bottom_y < view_h {
+                fill_rect_color(
+                    NSRect::new(
+                        NSPoint::new(0.0, bottom_y),
+                        NSSize::new(view_w, view_h - bottom_y),
+                    ),
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.45,
+                );
+            }
+            if rx > 0.0 {
+                fill_rect_color(
+                    NSRect::new(NSPoint::new(0.0, ry), NSSize::new(rx, rh)),
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.45,
+                );
+            }
+            let right_x = rx + rw;
+            if right_x < view_w {
+                fill_rect_color(
+                    NSRect::new(NSPoint::new(right_x, ry), NSSize::new(view_w - right_x, rh)),
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.45,
+                );
+            }
+            let sel_rect = NSRect::new(NSPoint::new(rx, ry), NSSize::new(rw, rh));
+            stroke_rect_color(sel_rect, 2.0, 1.0, 1.0, 1.0, 0.90);
+            stroke_rect_color(sel_rect, 1.0, 0.039, 0.518, 1.0, 1.0);
+            let px_w = (rw * (img_w as f64 / view_w.max(1.0))).round() as u32;
+            let px_h = (rh * (img_h as f64 / view_h.max(1.0))).round() as u32;
+            let label = format!("{px_w} × {px_h}");
+            draw_size_pill(&label, rx, ry, rh, view_w, view_h);
+        } else {
+            fill_rect_color(full_rect, 0.0, 0.0, 0.0, 0.45);
+        }
+    }
+
+    extern "C-unwind" fn view_mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+        let self_addr = this as *const AnyObject as usize;
+        let pt = event_point_in_view((this as *const AnyObject).cast_mut(), event);
+        ACTIVE_OVERLAY.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let Some(session) = borrow.as_mut() else {
+                return;
+            };
+            if let Some(entry) = session.entries.iter().find(|e| e.view_ptr == self_addr) {
+                session.active_screen = Some(entry.screen_idx);
+                session.start_pt = pt;
+                session.cur_pt = pt;
+                session.dragging = true;
+            }
+        });
+        redraw_all_overlay_views();
+    }
+
+    extern "C-unwind" fn view_mouse_dragged(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+        let self_addr = this as *const AnyObject as usize;
+        let pt = event_point_in_view((this as *const AnyObject).cast_mut(), event);
+        let mut changed = false;
+        ACTIVE_OVERLAY.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let Some(session) = borrow.as_mut() else {
+                return;
+            };
+            if session.dragging
+                && let Some(entry) = session.entries.iter().find(|e| e.view_ptr == self_addr)
+                && session.active_screen == Some(entry.screen_idx)
+            {
+                session.cur_pt = pt;
+                changed = true;
+            }
+        });
+        if changed {
+            redraw_all_overlay_views();
+        }
+    }
+
+    extern "C-unwind" fn view_mouse_up(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+        let self_addr = this as *const AnyObject as usize;
+        let pt = event_point_in_view((this as *const AnyObject).cast_mut(), event);
+        let outcome = ACTIVE_OVERLAY.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let session = borrow.as_mut()?;
+            let entry = session.entries.iter().find(|e| e.view_ptr == self_addr)?;
+            if !session.dragging || session.active_screen != Some(entry.screen_idx) {
+                return None;
+            }
+            let (rx, ry, rw, rh) =
+                normalized_rect(session.start_pt, pt, entry.view_w, entry.view_h);
+            session.dragging = false;
+            session.active_screen = None;
+            if rw >= 4.0 && rh >= 4.0 {
+                Some(OverlaySelection {
+                    screen_idx: entry.screen_idx,
+                    x: rx,
+                    y: ry,
+                    w: rw,
+                    h: rh,
+                    view_w: entry.view_w,
+                    view_h: entry.view_h,
+                })
+            } else {
+                None
+            }
+        });
+        if let Some(sel) = outcome {
+            finish_overlay(Some(sel));
+        } else {
+            redraw_all_overlay_views();
+        }
+    }
+
+    extern "C-unwind" fn view_right_mouse_down(
+        _this: &AnyObject,
+        _sel: Sel,
+        _event: *mut AnyObject,
+    ) {
+        finish_overlay(None);
+    }
+
+    extern "C-unwind" fn view_key_down(_this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+        if event.is_null() {
+            return;
+        }
+        let key_code: u16 = unsafe { msg_send![event, keyCode] };
+        if key_code == 53 {
+            finish_overlay(None);
+        }
+    }
+
+    fn capture_window_class() -> Option<&'static AnyClass> {
+        static CLS: OnceLock<&'static AnyClass> = OnceLock::new();
+        if let Some(c) = CLS.get() {
+            return Some(*c);
+        }
+        if let Some(existing) = AnyClass::get(c"MioClipCaptureWindow") {
+            return Some(*CLS.get_or_init(|| existing));
+        }
+        let super_cls = AnyClass::get(c"NSWindow")?;
+        let mut builder = ClassBuilder::new(c"MioClipCaptureWindow", super_cls)?;
+        unsafe {
+            builder.add_method(
+                sel!(canBecomeKeyWindow),
+                win_can_become_key as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+            );
+            builder.add_method(
+                sel!(canBecomeMainWindow),
+                win_can_become_main as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+            );
+        }
+        let reg = builder.register();
+        Some(*CLS.get_or_init(|| reg))
+    }
+
+    fn capture_view_class() -> Option<&'static AnyClass> {
+        static CLS: OnceLock<&'static AnyClass> = OnceLock::new();
+        if let Some(c) = CLS.get() {
+            return Some(*c);
+        }
+        if let Some(existing) = AnyClass::get(c"MioClipCaptureView") {
+            return Some(*CLS.get_or_init(|| existing));
+        }
+        let super_cls = AnyClass::get(c"NSView")?;
+        let mut builder = ClassBuilder::new(c"MioClipCaptureView", super_cls)?;
+        unsafe {
+            builder.add_method(
+                sel!(isFlipped),
+                view_is_flipped as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+            );
+            builder.add_method(
+                sel!(acceptsFirstResponder),
+                view_accepts_first_responder as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+            );
+            builder.add_method(
+                sel!(acceptsFirstMouse:),
+                view_accepts_first_mouse
+                    as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> Bool,
+            );
+            builder.add_method(
+                sel!(resetCursorRects),
+                view_reset_cursor_rects as extern "C-unwind" fn(&AnyObject, Sel),
+            );
+            builder.add_method(
+                sel!(drawRect:),
+                view_draw_rect as extern "C-unwind" fn(&AnyObject, Sel, NSRect),
+            );
+            builder.add_method(
+                sel!(mouseDown:),
+                view_mouse_down as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            );
+            builder.add_method(
+                sel!(mouseDragged:),
+                view_mouse_dragged as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            );
+            builder.add_method(
+                sel!(mouseUp:),
+                view_mouse_up as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            );
+            builder.add_method(
+                sel!(rightMouseDown:),
+                view_right_mouse_down as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            );
+            builder.add_method(
+                sel!(keyDown:),
+                view_key_down as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            );
+        }
+        let reg = builder.register();
+        Some(*CLS.get_or_init(|| reg))
+    }
 
     fn show_dim_overlay_on_main(payload: OverlayLaunchPayload) {
         autoreleasepool(|_| {
@@ -1363,6 +1416,11 @@ mod platform {
                 return;
             };
 
+            let (Some(win_cls), Some(view_cls)) = (capture_window_class(), capture_view_class())
+            else {
+                let _ = payload.tx.send(None);
+                return;
+            };
             let mouse_loc: NSPoint = unsafe { msg_send![event_cls, mouseLocation] };
             let mut entries = Vec::with_capacity(payload.screens.len());
             let mut key_win_idx = 0usize;
@@ -1392,8 +1450,7 @@ mod platform {
                     NSPoint::new(scr.cocoa_x, scr.cocoa_y),
                     NSSize::new(scr.cocoa_w, scr.cocoa_h),
                 );
-                let raw_win: *mut AnyObject =
-                    unsafe { msg_send![MioClipCaptureWindow::class(), alloc] };
+                let raw_win: *mut AnyObject = unsafe { msg_send![win_cls, alloc] };
                 let win: *mut AnyObject = unsafe {
                     msg_send![
                         raw_win,
@@ -1413,8 +1470,7 @@ mod platform {
                     NSPoint::new(0.0, 0.0),
                     NSSize::new(scr.cocoa_w, scr.cocoa_h),
                 );
-                let raw_view: *mut AnyObject =
-                    unsafe { msg_send![MioClipCaptureView::class(), alloc] };
+                let raw_view: *mut AnyObject = unsafe { msg_send![view_cls, alloc] };
                 let view: *mut AnyObject = unsafe { msg_send![raw_view, initWithFrame: view_rect] };
                 if view.is_null() {
                     unsafe {
@@ -1425,12 +1481,15 @@ mod platform {
                 }
                 unsafe {
                     let _: () = msg_send![win, setReleasedWhenClosed: Bool::NO];
+                    let _: () = msg_send![win, setHidesOnDeactivate: Bool::NO];
+                    let _: () = msg_send![win, setCanHide: Bool::NO];
                     let _: () = msg_send![win, setLevel: 1000isize];
                     // CanJoinAllSpaces | Stationary | FullScreenAuxiliary
                     let _: () = msg_send![win, setCollectionBehavior: (1usize << 0) | (1usize << 4) | (1usize << 8)];
                     let _: () = msg_send![win, setOpaque: Bool::YES];
                     let _: () = msg_send![win, setHasShadow: Bool::NO];
                     let _: () = msg_send![win, setAcceptsMouseMovedEvents: Bool::YES];
+                    let _: () = msg_send![win, setFrame: content_rect, display: Bool::YES];
                     let _: () = msg_send![win, setContentView: view];
                 }
                 entries.push(OverlayEntry {
@@ -1476,6 +1535,8 @@ mod platform {
                         let view = entry.view_ptr as *mut AnyObject;
                         unsafe {
                             let _: () = msg_send![win, orderFrontRegardless];
+                            let _: () = msg_send![view, setNeedsDisplay: Bool::YES];
+                            let _: () = msg_send![win, displayIfNeeded];
                             let _: () = msg_send![win, invalidateCursorRectsForView: view];
                         }
                     }
@@ -1648,8 +1709,14 @@ mod platform {
             Some(sel) => {
                 let scr = &screens[sel.screen_idx];
                 let crop_res = (|| -> Result<ClipboardImageInfo, String> {
-                    let img = image::open(&scr.tmp_path)
-                        .map_err(|e| format!("failed to decode display capture: {e}"))?;
+                    let file = fs::File::open(&scr.tmp_path)
+                        .map_err(|e| format!("failed to open display capture: {e}"))?;
+                    let img = image::ImageReader::with_format(
+                        std::io::BufReader::new(file),
+                        image::ImageFormat::Png,
+                    )
+                    .decode()
+                    .map_err(|e| format!("failed to decode display capture: {e}"))?;
                     let iw = img.width();
                     let ih = img.height();
                     let sx = iw as f64 / sel.view_w.max(1.0);
@@ -1681,17 +1748,12 @@ mod platform {
     pub(super) fn capture_screen_region(
         dest_dir: &Path,
     ) -> Result<Option<ClipboardImageInfo>, String> {
-        if !mioclip_core::win::screen_capture_trusted() {
-            if !SCREEN_CAPTURE_RESET_ONCE.swap(true, Ordering::AcqRel) {
-                let granted = mioclip_core::win::reset_and_request_screen_capture_permission();
-                if !granted {
-                    return Err("Screen Recording permission required: please enable MioClip in System Settings → Privacy & Security → Screen & System Audio Recording and try again.".into());
-                }
-            } else {
-                // Already reset & prompted once in this process; user may have granted
-                // without restarting while CGPreflightScreenCaptureAccess remains cached false.
-                std::thread::sleep(std::time::Duration::from_millis(80));
-                return capture_via_screencapture_cli(dest_dir);
+        if !mioclip_core::win::screen_capture_trusted()
+            && !SCREEN_CAPTURE_RESET_ONCE.swap(true, Ordering::AcqRel)
+        {
+            let granted = mioclip_core::win::reset_and_request_screen_capture_permission();
+            if !granted {
+                return Err("Screen Recording permission required: please enable MioClip in System Settings → Privacy & Security → Screen & System Audio Recording and try again.".into());
             }
         }
         // Give any just-closed Tools Bar or result window time to fade out before capture.
@@ -1699,6 +1761,10 @@ mod platform {
         match capture_with_dim_overlay(dest_dir) {
             Ok(res) => Ok(res),
             Err(err) => {
+                mioclip_core::diag_log::warn(
+                    "ocr",
+                    &format!("dim-overlay capture failed, falling back to screencapture -i: {err}"),
+                );
                 tracing::warn!(error = %err, "dim-overlay capture failed, falling back to screencapture -i");
                 capture_via_screencapture_cli(dest_dir)
             }

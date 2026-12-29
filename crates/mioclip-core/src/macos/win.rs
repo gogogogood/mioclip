@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ffi::{c_double, c_int, c_void};
 use std::path::Path;
 use std::ptr;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -109,11 +109,34 @@ pub fn reset_and_request_screen_capture_permission() -> bool {
     granted
 }
 
+static AX_RESET_ONCE: AtomicBool = AtomicBool::new(false);
+
+fn request_accessibility_permission_on_main() -> bool {
+    if unsafe { pthread_main_np() } != 0 {
+        return request_accessibility_permission();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let boxed: Box<std::sync::mpsc::Sender<bool>> = Box::new(tx);
+    extern "C" fn work(ctx: *mut c_void) {
+        let sender = unsafe { Box::from_raw(ctx.cast::<std::sync::mpsc::Sender<bool>>()) };
+        let _ = sender.send(request_accessibility_permission());
+    }
+    unsafe {
+        dispatch_async_f(
+            ptr::addr_of!(_dispatch_main_q),
+            Box::into_raw(boxed).cast::<c_void>(),
+            work,
+        );
+    }
+    rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}
+
 /// Clear stale Accessibility (and, if also untrusted, Screen Recording) TCC entries
-/// when missing permission, re-register this binary, and open System Settings directly
+/// once per process when missing permission, wait for `tccd` to flush, re-register
+/// this binary on the main thread, wait for commit, and open System Settings directly
 /// to Privacy & Security -> Accessibility.
 pub fn open_accessibility_settings() -> bool {
-    if !accessibility_trusted() {
+    if !accessibility_trusted() && !AX_RESET_ONCE.swap(true, Ordering::AcqRel) {
         let bundle_id = current_bundle_id();
         let ax_reset_ok = std::process::Command::new("/usr/bin/tccutil")
             .args(["reset", "Accessibility", &bundle_id])
@@ -137,9 +160,10 @@ pub fn open_accessibility_settings() -> bool {
             ?sc_reset_ok,
             "reset stale macOS TCC entries before requesting Accessibility permission"
         );
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(500));
     }
-    let _ = request_accessibility_permission();
+    let _ = request_accessibility_permission_on_main();
+    std::thread::sleep(Duration::from_millis(350));
     std::process::Command::new("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .status()

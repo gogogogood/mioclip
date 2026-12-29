@@ -769,17 +769,18 @@ mod platform {
     }
 
     pub struct ToolsTriggerMonitor {
-        run_loop: Mutex<usize>,
+        run_loop: Arc<Mutex<usize>>,
         stop: Arc<(Mutex<bool>, Condvar)>,
         handle: Option<JoinHandle<()>>,
     }
 
     impl ToolsTriggerMonitor {
         pub fn start<F: Fn() + Send + 'static>(on_trigger: F) -> anyhow::Result<Self> {
+            let run_loop = Arc::new(Mutex::new(0usize));
+            let rl_bg = Arc::clone(&run_loop);
             let stop = Arc::new((Mutex::new(false), Condvar::new()));
             let stop_bg = Arc::clone(&stop);
             let cb_wrap: TriggerCb = Arc::new(Mutex::new(Box::new(on_trigger)));
-            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<anyhow::Result<usize>>();
             let handle = std::thread::Builder::new()
                 .name("mioclip-tools-trig".into())
                 .spawn(move || {
@@ -790,83 +791,112 @@ mod platform {
                         | (1u64 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
                         | (1u64 << K_CG_EVENT_SCROLL_WHEEL)
                         | (1u64 << K_CG_EVENT_KEY_DOWN);
-                    let tap = unsafe {
-                        CGEventTapCreate(
-                            K_CG_SESSION_EVENT_TAP,
-                            K_CG_HEAD_INSERT_EVENT_TAP,
-                            K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
-                            mask,
-                            Some(tap_callback),
-                            ptr::null_mut(),
-                        )
-                    };
-                    let Some(_tap_guard) = CfGuard::new(tap) else {
-                        let _ = ready_tx.send(Err(anyhow::anyhow!(
-                            "CGEventTapCreate returned null (Accessibility permission required)"
-                        )));
-                        return;
-                    };
-                    let source = unsafe { CFMachPortCreateRunLoopSource(ptr::null(), tap, 0) };
-                    let Some(_source_guard) = CfGuard::new(source) else {
-                        let _ = ready_tx.send(Err(anyhow::anyhow!(
-                            "CFMachPortCreateRunLoopSource returned null"
-                        )));
-                        return;
-                    };
-                    if let Ok(mut g) = CALLBACK.lock() {
-                        *g = Some(cb_wrap);
-                    }
-                    if let Ok(mut g) = STOP_FLAG.lock() {
-                        *g = Some(stop_bg);
-                    }
-                    TAP_PTR.store(tap as usize, Ordering::Release);
-                    let rl = unsafe { CFRunLoopGetCurrent() };
-                    unsafe {
-                        if !rl.is_null() {
-                            CFRetain(rl as CFTypeRef);
+                    let mut logged = false;
+                    let wait_retry = |stop_ref: &StopFlag| -> bool {
+                        let (lock, cv) = &**stop_ref;
+                        let Ok(guard) = lock.lock() else {
+                            return true;
+                        };
+                        if *guard {
+                            return true;
                         }
-                        CFRunLoopAddSource(rl, source, kCFRunLoopCommonModes);
-                        CGEventTapEnable(tap, true);
-                    }
-                    if ready_tx.send(Ok(rl as usize)).is_err() {
-                        TAP_PTR.store(0, Ordering::Release);
-                        if !rl.is_null() {
-                            unsafe {
-                                CFRelease(rl as CFTypeRef);
+                        let (guard, _) = cv
+                            .wait_timeout(guard, Duration::from_secs(1))
+                            .unwrap_or_else(|e| e.into_inner());
+                        *guard
+                    };
+
+                    loop {
+                        if !crate::macos::win::accessibility_trusted() {
+                            if !logged {
+                                tracing::warn!(
+                                    "waiting for macOS Accessibility permission before starting middle-hold monitor"
+                                );
+                                logged = true;
+                            }
+                            if wait_retry(&stop_bg) {
+                                return;
+                            }
+                            continue;
+                        }
+                        let tap = unsafe {
+                            CGEventTapCreate(
+                                K_CG_SESSION_EVENT_TAP,
+                                K_CG_HEAD_INSERT_EVENT_TAP,
+                                K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                                mask,
+                                Some(tap_callback),
+                                ptr::null_mut(),
+                            )
+                        };
+                        let Some(_tap_guard) = CfGuard::new(tap) else {
+                            if !logged {
+                                tracing::warn!(
+                                    "CGEventTapCreate returned null for middle-hold monitor; retrying"
+                                );
+                                logged = true;
+                            }
+                            if wait_retry(&stop_bg) {
+                                return;
+                            }
+                            continue;
+                        };
+                        let source = unsafe { CFMachPortCreateRunLoopSource(ptr::null(), tap, 0) };
+                        let Some(_source_guard) = CfGuard::new(source) else {
+                            if wait_retry(&stop_bg) {
+                                return;
+                            }
+                            continue;
+                        };
+                        {
+                            let (lock, _) = &*stop_bg;
+                            if lock.lock().map(|g| *g).unwrap_or(true) {
+                                return;
                             }
                         }
-                        return;
-                    }
-                    unsafe {
-                        CFRunLoopRun();
-                    }
-                    TAP_PTR.store(0, Ordering::Release);
-                    cancel_hold();
-                    if let Ok(mut g) = CALLBACK.lock() {
-                        *g = None;
-                    }
-                    if let Ok(mut g) = STOP_FLAG.lock() {
-                        *g = None;
+                        if logged {
+                            tracing::info!(
+                                "macOS Accessibility permission granted; middle-hold monitor started automatically"
+                            );
+                        }
+                        if let Ok(mut g) = CALLBACK.lock() {
+                            *g = Some(Arc::clone(&cb_wrap));
+                        }
+                        if let Ok(mut g) = STOP_FLAG.lock() {
+                            *g = Some(Arc::clone(&stop_bg));
+                        }
+                        TAP_PTR.store(tap as usize, Ordering::Release);
+                        let rl = unsafe { CFRunLoopGetCurrent() };
+                        unsafe {
+                            if !rl.is_null() {
+                                CFRetain(rl as CFTypeRef);
+                            }
+                            CFRunLoopAddSource(rl, source, kCFRunLoopCommonModes);
+                            CGEventTapEnable(tap, true);
+                        }
+                        if let Ok(mut g) = rl_bg.lock() {
+                            *g = rl as usize;
+                        }
+                        unsafe {
+                            CFRunLoopRun();
+                        }
+                        TAP_PTR.store(0, Ordering::Release);
+                        cancel_hold();
+                        if let Ok(mut g) = CALLBACK.lock() {
+                            *g = None;
+                        }
+                        if let Ok(mut g) = STOP_FLAG.lock() {
+                            *g = None;
+                        }
+                        break;
                     }
                 })?;
 
-            match ready_rx.recv() {
-                Ok(Ok(addr)) => Ok(Self {
-                    run_loop: Mutex::new(addr),
-                    stop,
-                    handle: Some(handle),
-                }),
-                Ok(Err(e)) => {
-                    let _ = handle.join();
-                    Err(e)
-                }
-                Err(_) => {
-                    let _ = handle.join();
-                    Err(anyhow::anyhow!(
-                        "tools trigger monitor thread died during startup"
-                    ))
-                }
-            }
+            Ok(Self {
+                run_loop,
+                stop,
+                handle: Some(handle),
+            })
         }
     }
 
@@ -878,11 +908,7 @@ mod platform {
                 *stopped = true;
                 cv.notify_all();
             }
-            let addr = self
-                .run_loop
-                .lock()
-                .map(|mut g| std::mem::replace(&mut *g, 0))
-                .unwrap_or(0);
+            let addr = self.run_loop.lock().map(|g| *g).unwrap_or(0);
             if addr != 0 {
                 let rl = addr as CFRunLoopRef;
                 unsafe {
@@ -893,9 +919,14 @@ mod platform {
             if let Some(handle) = self.handle.take() {
                 let _ = handle.join();
             }
-            if addr != 0 {
+            let release_addr = self
+                .run_loop
+                .lock()
+                .map(|mut g| std::mem::replace(&mut *g, 0))
+                .unwrap_or(0);
+            if release_addr != 0 {
                 unsafe {
-                    CFRelease(addr as CFTypeRef);
+                    CFRelease(release_addr as CFTypeRef);
                 }
             }
         }
