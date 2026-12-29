@@ -48,6 +48,59 @@ fn macos_temp_capture_filename(stamp: u64, idx: usize) -> String {
     format!("tmp_cap_{stamp}_{idx}.png")
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_cocoa_to_cg_rect(
+    primary_h: f64,
+    origin_x: f64,
+    origin_y: f64,
+    width: f64,
+    height: f64,
+) -> (i32, i32, i32, i32) {
+    let cg_x = origin_x.round() as i32;
+    let cg_y = (primary_h - (origin_y + height)).round() as i32;
+    let cg_w = width.round() as i32;
+    let cg_h = height.round() as i32;
+    (cg_x, cg_y, cg_w, cg_h)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_screencapture_rect_arg(cg_x: i32, cg_y: i32, cg_w: i32, cg_h: i32) -> String {
+    format!("-R{cg_x},{cg_y},{cg_w},{cg_h}")
+}
+
+#[cfg(any(windows, test))]
+fn copy_bgra_rect(
+    dst: &mut [u8],
+    src: &[u8],
+    full_w: i32,
+    full_h: i32,
+    rect: (i32, i32, i32, i32),
+) {
+    if full_w <= 0 || full_h <= 0 {
+        return;
+    }
+    let expected = (full_w as usize)
+        .saturating_mul(full_h as usize)
+        .saturating_mul(4);
+    if dst.len() < expected || src.len() < expected {
+        return;
+    }
+    let x0 = rect.0.clamp(0, full_w) as usize;
+    let y0 = rect.1.clamp(0, full_h) as usize;
+    let x1 = rect.2.clamp(0, full_w) as usize;
+    let y1 = rect.3.clamp(0, full_h) as usize;
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let stride = (full_w as usize) * 4;
+    let row_len = (x1 - x0) * 4;
+    for y in y0..y1 {
+        let start = y * stride + x0 * 4;
+        let end = start + row_len;
+        dst[start..end].copy_from_slice(&src[start..end]);
+    }
+}
+
 /// Removes spurious ASCII spaces inserted by Windows WinRT OCR between adjacent CJK characters
 /// while preserving spaces around Latin/numeric tokens and keeping newlines intact.
 #[cfg(any(windows, test))]
@@ -133,28 +186,30 @@ mod platform {
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
     use windows::Win32::Foundation::{
-        COLORREF, HWND, LPARAM, LRESULT, RECT, S_FALSE, S_OK, WPARAM,
+        COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S_FALSE, S_OK, SIZE, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
-        CreatePen, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, FillRect, GetDC,
-        GetStockObject, HBITMAP, HDC, HGDIOBJ, HOLLOW_BRUSH, InvalidateRect, PAINTSTRUCT, PS_SOLID,
-        Rectangle, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
-        TextOutW,
+        CreateFontW, CreatePen, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+        FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FillRect, GetDC,
+        GetStockObject, GetTextExtentPoint32W, HBITMAP, HDC, HGDIOBJ, HOLLOW_BRUSH, InvalidateRect,
+        MONITOR_DEFAULTTONEAREST, MonitorFromPoint, PAINTSTRUCT, PS_SOLID, Rectangle, ReleaseDC,
+        SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
     };
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GW_HWNDPREV,
         GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow,
-        GetWindowLongPtrW, GetWindowThreadProcessId, HWND_BOTTOM, IDC_CROSS, IsIconic, IsWindow,
-        IsWindowVisible, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOW, SW_SHOWNA,
-        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, ShowWindowAsync,
-        TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WNDCLASSW,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        GetWindowLongPtrW, GetWindowThreadProcessId, HWND_BOTTOM, HWND_TOPMOST, IDC_CROSS,
+        IsIconic, IsWindow, IsWindowVisible, LoadCursorW, MSG, PostQuitMessage, RegisterClassW,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
+        SW_SHOW, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        ShowWindowAsync, TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+        WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+        WM_RBUTTONDOWN, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
     use windows::core::{BOOL, HSTRING, w};
 
@@ -185,11 +240,33 @@ mod platform {
         Some((hbm, bits.cast::<u8>()))
     }
 
+    struct OverlayCanvas {
+        mem_dc: HDC,
+        frame_bm: HBITMAP,
+        old_bm: HGDIOBJ,
+        frame_ptr: *mut u8,
+        total_bytes: usize,
+    }
+
+    impl Drop for OverlayCanvas {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = SelectObject(self.mem_dc, self.old_bm);
+                let _ = DeleteObject(HGDIOBJ(self.frame_bm.0));
+                let _ = DeleteDC(self.mem_dc);
+            }
+        }
+    }
+
     struct OverlayState {
+        vx: i32,
+        vy: i32,
         width: i32,
         height: i32,
         orig_bgra: Vec<u8>,
         dim_bgra: Vec<u8>,
+        canvas: OverlayCanvas,
+        prev_dirty: Option<RECT>,
         dragging: bool,
         start_x: i32,
         start_y: i32,
@@ -212,6 +289,50 @@ mod platform {
         }
     }
 
+    fn monitor_scale_at(vx: i32, vy: i32, x: i32, y: i32) -> f32 {
+        let mon = unsafe {
+            MonitorFromPoint(
+                POINT {
+                    x: vx + x,
+                    y: vy + y,
+                },
+                MONITOR_DEFAULTTONEAREST,
+            )
+        };
+        let mut dpi_x = 96_u32;
+        let mut dpi_y = 96_u32;
+        if unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }.is_ok()
+            && dpi_x > 0
+        {
+            (dpi_x.max(96) as f32 / 96.0).clamp(1.0, 3.0)
+        } else {
+            1.0
+        }
+    }
+
+    fn selection_invalidate_rect(state: &OverlayState) -> Option<RECT> {
+        let (x0, y0, x1, y1) = state.sel_rect()?;
+        let scale = monitor_scale_at(state.vx, state.vy, x0, y0);
+        let pad_side = (20.0 * scale).ceil() as i32;
+        let pad_vert = (56.0 * scale).ceil() as i32;
+        let pad_right = (240.0 * scale).ceil() as i32;
+        Some(RECT {
+            left: (x0 - pad_side).clamp(0, state.width),
+            top: (y0 - pad_vert).clamp(0, state.height),
+            right: (x1 + pad_right).clamp(0, state.width),
+            bottom: (y1 + pad_vert).clamp(0, state.height),
+        })
+    }
+
+    fn invalidate_selection_change(hwnd: HWND, prev: Option<RECT>, next: Option<RECT>) {
+        if let Some(r) = prev {
+            let _ = unsafe { InvalidateRect(Some(hwnd), Some(&r), false) };
+        }
+        if let Some(r) = next {
+            let _ = unsafe { InvalidateRect(Some(hwnd), Some(&r), false) };
+        }
+    }
+
     fn loword_i32(lp: LPARAM) -> i32 {
         (lp.0 & 0xffff) as i16 as i32
     }
@@ -220,7 +341,7 @@ mod platform {
         ((lp.0 >> 16) & 0xffff) as i16 as i32
     }
 
-    unsafe fn paint_overlay(hwnd: HWND, state: &OverlayState) {
+    unsafe fn paint_overlay(hwnd: HWND, state: &mut OverlayState) {
         let mut ps = PAINTSTRUCT::default();
         let hdc = unsafe { windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps) };
         if hdc.is_invalid() {
@@ -229,63 +350,132 @@ mod platform {
 
         let w = state.width;
         let h = state.height;
-        let mem_dc = unsafe { CreateCompatibleDC(Some(hdc)) };
-        if let Some((frame_bm, frame_ptr)) = create_dib_top_down(mem_dc, w, h) {
-            let old_bm = unsafe { SelectObject(mem_dc, HGDIOBJ(frame_bm.0)) };
-            let total_bytes = (w as usize) * (h as usize) * 4;
-            // SAFETY: frame_ptr is valid for w * h * 4 bytes.
-            let frame = unsafe { std::slice::from_raw_parts_mut(frame_ptr, total_bytes) };
-            frame.copy_from_slice(&state.dim_bgra);
-
+        let mem_dc = state.canvas.mem_dc;
+        {
+            // SAFETY: frame_ptr is valid for total_bytes = w * h * 4 bytes and no GDI calls touch it inside this block.
+            let frame = unsafe {
+                std::slice::from_raw_parts_mut(state.canvas.frame_ptr, state.canvas.total_bytes)
+            };
+            if let Some(old) = state.prev_dirty.take() {
+                super::copy_bgra_rect(
+                    frame,
+                    &state.dim_bgra,
+                    w,
+                    h,
+                    (old.left, old.top, old.right, old.bottom),
+                );
+            }
             if let Some((x0, y0, x1, y1)) = state.sel_rect()
                 && x1 > x0
                 && y1 > y0
             {
-                let stride = (w as usize) * 4;
-                for y in y0 as usize..y1 as usize {
-                    let row_start = y * stride + (x0 as usize) * 4;
-                    let row_end = y * stride + (x1 as usize) * 4;
-                    frame[row_start..row_end].copy_from_slice(&state.orig_bgra[row_start..row_end]);
-                }
+                super::copy_bgra_rect(frame, &state.orig_bgra, w, h, (x0, y0, x1, y1));
+            }
+        }
 
-                let pen = unsafe { CreatePen(PS_SOLID, 2, COLORREF(0x00FF_7A00)) };
-                let old_pen = unsafe { SelectObject(mem_dc, HGDIOBJ(pen.0)) };
-                let hollow = unsafe { GetStockObject(HOLLOW_BRUSH) };
-                let old_brush = unsafe { SelectObject(mem_dc, hollow) };
-                let _ = unsafe { Rectangle(mem_dc, x0, y0, x1, y1) };
-                let _ = unsafe { SelectObject(mem_dc, old_brush) };
-                let _ = unsafe { SelectObject(mem_dc, old_pen) };
-                let _ = unsafe { DeleteObject(HGDIOBJ(pen.0)) };
+        if let Some((x0, y0, x1, y1)) = state.sel_rect()
+            && x1 > x0
+            && y1 > y0
+        {
+            let scale = monitor_scale_at(state.vx, state.vy, x0, y0);
+            let pen_w = (2.0 * scale).round().max(1.0) as i32;
+            let pen = unsafe { CreatePen(PS_SOLID, pen_w, COLORREF(0x00FF_7A00)) };
+            let old_pen = unsafe { SelectObject(mem_dc, HGDIOBJ(pen.0)) };
+            let hollow = unsafe { GetStockObject(HOLLOW_BRUSH) };
+            let old_brush = unsafe { SelectObject(mem_dc, hollow) };
+            let _ = unsafe { Rectangle(mem_dc, x0, y0, x1, y1) };
+            let _ = unsafe { SelectObject(mem_dc, old_brush) };
+            let _ = unsafe { SelectObject(mem_dc, old_pen) };
+            let _ = unsafe { DeleteObject(HGDIOBJ(pen.0)) };
 
-                let label = format!("{} × {}", x1 - x0, y1 - y0);
-                let wide: Vec<u16> = label.encode_utf16().collect();
-                let badge_w = (label.len() as i32 * 8 + 14).max(64);
-                let badge_h = 22;
-                let bx = x0.clamp(0, (w - badge_w).max(0));
-                let by = if y0 >= badge_h + 6 {
-                    y0 - badge_h - 6
-                } else {
-                    y0 + 6
-                };
-                let badge_rect = RECT {
-                    left: bx,
-                    top: by,
-                    right: bx + badge_w,
-                    bottom: by + badge_h,
-                };
-                let bg = unsafe { CreateSolidBrush(COLORREF(0x0024_2424)) };
-                let _ = unsafe { FillRect(mem_dc, &badge_rect, bg) };
-                let _ = unsafe { DeleteObject(HGDIOBJ(bg.0)) };
-                let _ = unsafe { SetBkMode(mem_dc, TRANSPARENT) };
-                let _ = unsafe { SetTextColor(mem_dc, COLORREF(0x00FF_FFFF)) };
-                let _ = unsafe { TextOutW(mem_dc, bx + 7, by + 3, &wide) };
+            let label = format!("{} × {}", x1 - x0, y1 - y0);
+            let wide: Vec<u16> = label.encode_utf16().collect();
+            let font_h = -(13.0 * scale).round().max(12.0) as i32;
+            let font = unsafe {
+                CreateFontW(
+                    font_h,
+                    0,
+                    0,
+                    0,
+                    500,
+                    0,
+                    0,
+                    0,
+                    FONT_CHARSET(1),
+                    FONT_OUTPUT_PRECISION(0),
+                    FONT_CLIP_PRECISION(0),
+                    FONT_QUALITY(5),
+                    0,
+                    w!("Segoe UI"),
+                )
+            };
+            let old_font = if !font.0.is_null() {
+                Some(unsafe { SelectObject(mem_dc, HGDIOBJ(font.0)) })
+            } else {
+                None
+            };
+
+            let mut text_sz = SIZE::default();
+            let measured = unsafe { GetTextExtentPoint32W(mem_dc, &wide, &mut text_sz) }.as_bool();
+            let pad_x = (8.0 * scale).round() as i32;
+            let pad_y = (4.0 * scale).round() as i32;
+            let gap = (6.0 * scale).round() as i32;
+            let (tw, th) = if measured && text_sz.cx > 0 && text_sz.cy > 0 {
+                (text_sz.cx, text_sz.cy)
+            } else {
+                (
+                    (label.len() as i32) * (8.0 * scale).round() as i32,
+                    (16.0 * scale).round() as i32,
+                )
+            };
+            let badge_w = tw + pad_x * 2;
+            let badge_h = th + pad_y * 2;
+            let bx = x0.clamp(0, (w - badge_w).max(0));
+            let by = if y0 >= badge_h + gap {
+                y0 - badge_h - gap
+            } else {
+                (y0 + gap).min((h - badge_h).max(0))
+            };
+            let badge_rect = RECT {
+                left: bx,
+                top: by,
+                right: bx + badge_w,
+                bottom: by + badge_h,
+            };
+            let bg = unsafe { CreateSolidBrush(COLORREF(0x0024_2424)) };
+            let _ = unsafe { FillRect(mem_dc, &badge_rect, bg) };
+            let _ = unsafe { DeleteObject(HGDIOBJ(bg.0)) };
+            let _ = unsafe { SetBkMode(mem_dc, TRANSPARENT) };
+            let _ = unsafe { SetTextColor(mem_dc, COLORREF(0x00FF_FFFF)) };
+            let _ = unsafe { TextOutW(mem_dc, bx + pad_x, by + pad_y, &wide) };
+
+            if let Some(prev_f) = old_font {
+                let _ = unsafe { SelectObject(mem_dc, prev_f) };
+            }
+            if !font.0.is_null() {
+                let _ = unsafe { DeleteObject(HGDIOBJ(font.0)) };
             }
 
-            let _ = unsafe { BitBlt(hdc, 0, 0, w, h, Some(mem_dc), 0, 0, SRCCOPY) };
-            let _ = unsafe { SelectObject(mem_dc, old_bm) };
-            let _ = unsafe { DeleteObject(HGDIOBJ(frame_bm.0)) };
+            let margin = pen_w + 2;
+            let dirty_left = (x0 - margin).min(badge_rect.left - 2).clamp(0, w);
+            let dirty_top = (y0 - margin).min(badge_rect.top - 2).clamp(0, h);
+            let dirty_right = (x1 + margin).max(badge_rect.right + 2).clamp(0, w);
+            let dirty_bottom = (y1 + margin).max(badge_rect.bottom + 2).clamp(0, h);
+            state.prev_dirty = Some(RECT {
+                left: dirty_left,
+                top: dirty_top,
+                right: dirty_right,
+                bottom: dirty_bottom,
+            });
         }
-        let _ = unsafe { DeleteDC(mem_dc) };
+
+        let bx = ps.rcPaint.left.clamp(0, w);
+        let by = ps.rcPaint.top.clamp(0, h);
+        let bw = ps.rcPaint.right.clamp(0, w) - bx;
+        let bh = ps.rcPaint.bottom.clamp(0, h) - by;
+        if bw > 0 && bh > 0 {
+            let _ = unsafe { BitBlt(hdc, bx, by, bw, bh, Some(mem_dc), bx, by, SRCCOPY) };
+        }
         let _ = unsafe { windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps) };
     }
 
@@ -301,12 +491,14 @@ mod platform {
         }
         let state = unsafe { &mut *ptr };
         match msg {
+            WM_DPICHANGED => LRESULT(0),
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
                 unsafe { paint_overlay(hwnd, state) };
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                let prev = state.prev_dirty;
                 state.dragging = true;
                 let x = loword_i32(lparam);
                 let y = hiword_i32(lparam);
@@ -315,14 +507,15 @@ mod platform {
                 state.cur_x = x;
                 state.cur_y = y;
                 unsafe { SetCapture(hwnd) };
-                let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+                invalidate_selection_change(hwnd, prev, selection_invalidate_rect(state));
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {
                 if state.dragging {
+                    let prev = state.prev_dirty;
                     state.cur_x = loword_i32(lparam);
                     state.cur_y = hiword_i32(lparam);
-                    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+                    invalidate_selection_change(hwnd, prev, selection_invalidate_rect(state));
                 }
                 LRESULT(0)
             }
@@ -546,8 +739,9 @@ mod platform {
         let _ = unsafe { SelectObject(mem_dc, old_bm) };
         let _ = unsafe { DeleteObject(HGDIOBJ(hbm.0)) };
         let _ = unsafe { DeleteDC(mem_dc) };
-        let _ = unsafe { ReleaseDC(None, screen_dc) };
+
         if !blt_ok || orig_bgra.is_empty() {
+            let _ = unsafe { ReleaseDC(None, screen_dc) };
             return Err("screen BitBlt capture failed".into());
         }
 
@@ -558,6 +752,31 @@ mod platform {
             px[2] /= 2;
             px[3] = 255;
         }
+
+        let canvas_dc = unsafe { CreateCompatibleDC(Some(screen_dc)) };
+        let canvas_dib = if !canvas_dc.is_invalid() {
+            create_dib_top_down(canvas_dc, vw, vh)
+        } else {
+            None
+        };
+        let _ = unsafe { ReleaseDC(None, screen_dc) };
+        let Some((frame_bm, frame_ptr)) = canvas_dib else {
+            if !canvas_dc.is_invalid() {
+                let _ = unsafe { DeleteDC(canvas_dc) };
+            }
+            return Err("failed to create capture overlay backbuffer".into());
+        };
+        let canvas_old_bm = unsafe { SelectObject(canvas_dc, HGDIOBJ(frame_bm.0)) };
+        unsafe {
+            std::slice::from_raw_parts_mut(frame_ptr, total_bytes).copy_from_slice(&dim_bgra);
+        }
+        let canvas = OverlayCanvas {
+            mem_dc: canvas_dc,
+            frame_bm,
+            old_bm: canvas_old_bm,
+            frame_ptr,
+            total_bytes,
+        };
 
         static CLASS_INIT: OnceLock<Result<(), String>> = OnceLock::new();
         let class_name = w!("MioClipScreenCaptureOverlay");
@@ -583,10 +802,14 @@ mod platform {
         }
 
         let mut state = Box::new(OverlayState {
+            vx,
+            vy,
             width: vw,
             height: vh,
             orig_bgra,
             dim_bgra,
+            canvas,
+            prev_dirty: None,
             dragging: false,
             start_x: 0,
             start_y: 0,
@@ -600,7 +823,7 @@ mod platform {
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 class_name,
                 w!("MioClip Capture"),
-                WS_POPUP | WS_VISIBLE,
+                WS_POPUP,
                 vx,
                 vy,
                 vw,
@@ -615,6 +838,7 @@ mod platform {
 
         let state_ptr: *mut OverlayState = &mut *state;
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize) };
+        let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), vx, vy, vw, vh, SWP_SHOWWINDOW) };
         let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
         let _ = unsafe { SetForegroundWindow(hwnd) };
         let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
@@ -1102,6 +1326,15 @@ mod platform {
         Bool::YES
     }
 
+    extern "C-unwind" fn win_constrain_frame_rect(
+        _this: *mut AnyObject,
+        _sel: Sel,
+        frame_rect: NSRect,
+        _screen: *mut AnyObject,
+    ) -> NSRect {
+        frame_rect
+    }
+
     extern "C-unwind" fn view_is_flipped(_this: *mut AnyObject, _sel: Sel) -> Bool {
         Bool::YES
     }
@@ -1350,6 +1583,11 @@ mod platform {
                 sel!(canBecomeMainWindow),
                 win_can_become_main as extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
             );
+            builder.add_method(
+                sel!(constrainFrameRect:toScreen:),
+                win_constrain_frame_rect
+                    as extern "C-unwind" fn(*mut AnyObject, Sel, NSRect, *mut AnyObject) -> NSRect,
+            );
         }
         let reg = builder.register();
         Some(*CLS.get_or_init(|| reg))
@@ -1431,6 +1669,14 @@ mod platform {
                 return;
             };
             let mouse_loc: NSPoint = unsafe { msg_send![event_cls, mouseLocation] };
+            let ns_screens: *mut AnyObject = AnyClass::get(c"NSScreen")
+                .map(|cls| unsafe { msg_send![cls, screens] })
+                .unwrap_or(ptr::null_mut());
+            let ns_screen_count: usize = if !ns_screens.is_null() {
+                unsafe { msg_send![ns_screens, count] }
+            } else {
+                0
+            };
             let mut entries = Vec::with_capacity(payload.screens.len());
             let mut key_win_idx = 0usize;
 
@@ -1455,19 +1701,53 @@ mod platform {
                 if img.is_null() {
                     continue;
                 }
+                let mut target_screen: *mut AnyObject = ptr::null_mut();
+                for s_idx in 0..ns_screen_count {
+                    let candidate: *mut AnyObject =
+                        unsafe { msg_send![ns_screens, objectAtIndex: s_idx] };
+                    if candidate.is_null() {
+                        continue;
+                    }
+                    let frame: NSRect = unsafe { msg_send![candidate, frame] };
+                    if (frame.origin.x - scr.cocoa_x).abs() < 1.5
+                        && (frame.origin.y - scr.cocoa_y).abs() < 1.5
+                        && (frame.size.width - scr.cocoa_w).abs() < 1.5
+                        && (frame.size.height - scr.cocoa_h).abs() < 1.5
+                    {
+                        target_screen = candidate;
+                        break;
+                    }
+                }
                 let content_rect = NSRect::new(
                     NSPoint::new(scr.cocoa_x, scr.cocoa_y),
                     NSSize::new(scr.cocoa_w, scr.cocoa_h),
                 );
                 let raw_win: *mut AnyObject = unsafe { msg_send![win_cls, alloc] };
-                let win: *mut AnyObject = unsafe {
-                    msg_send![
-                        raw_win,
-                        initWithContentRect: content_rect,
-                        styleMask: 0usize,
-                        backing: 2usize,
-                        defer: Bool::NO
-                    ]
+                let win: *mut AnyObject = if !target_screen.is_null() {
+                    let local_rect = NSRect::new(
+                        NSPoint::new(0.0, 0.0),
+                        NSSize::new(scr.cocoa_w, scr.cocoa_h),
+                    );
+                    unsafe {
+                        msg_send![
+                            raw_win,
+                            initWithContentRect: local_rect,
+                            styleMask: 0usize,
+                            backing: 2usize,
+                            defer: Bool::NO,
+                            screen: target_screen
+                        ]
+                    }
+                } else {
+                    unsafe {
+                        msg_send![
+                            raw_win,
+                            initWithContentRect: content_rect,
+                            styleMask: 0usize,
+                            backing: 2usize,
+                            defer: Bool::NO
+                        ]
+                    }
                 };
                 if win.is_null() {
                     unsafe {
@@ -1627,10 +1907,13 @@ mod platform {
                 let primary_h = raw.first()?.size.height;
                 let mut out = Vec::with_capacity(raw.len());
                 for (i, frame) in raw.into_iter().enumerate() {
-                    let cg_x = frame.origin.x.round() as i32;
-                    let cg_y = (primary_h - (frame.origin.y + frame.size.height)).round() as i32;
-                    let cg_w = frame.size.width.round() as i32;
-                    let cg_h = frame.size.height.round() as i32;
+                    let (cg_x, cg_y, cg_w, cg_h) = super::macos_cocoa_to_cg_rect(
+                        primary_h,
+                        frame.origin.x,
+                        frame.origin.y,
+                        frame.size.width,
+                        frame.size.height,
+                    );
                     if cg_w <= 0 || cg_h <= 0 {
                         continue;
                     }
@@ -1657,15 +1940,16 @@ mod platform {
             return Err("no active displays found".into());
         };
 
-        let capture_ok = std::thread::scope(|scope| {
+        let (ok_count, first_err) = std::thread::scope(|scope| {
             let handles: Vec<_> = screens
                 .iter()
                 .map(|scr| {
-                    let rect_arg = format!("{},{},{},{}", scr.cg_x, scr.cg_y, scr.cg_w, scr.cg_h);
+                    let rect_arg =
+                        super::macos_screencapture_rect_arg(scr.cg_x, scr.cg_y, scr.cg_w, scr.cg_h);
                     let path = scr.tmp_path.clone();
                     scope.spawn(move || -> Result<(u32, u32), String> {
                         let out = Command::new("/usr/sbin/screencapture")
-                            .args(["-x", "-t", "png", "-R", &rect_arg])
+                            .args(["-x", "-t", "png", &rect_arg])
                             .arg(&path)
                             .output()
                             .map_err(|e| format!("failed to spawn screencapture: {e}"))?;
@@ -1692,26 +1976,45 @@ mod platform {
                     })
                 })
                 .collect();
+            let mut ok_count = 0usize;
             let mut first_err: Option<String> = None;
             for (scr, h) in screens.iter_mut().zip(handles) {
                 match h.join() {
                     Ok(Ok((w, hh))) => {
                         scr.img_w = w;
                         scr.img_h = hh;
+                        ok_count += 1;
                     }
                     Ok(Err(e)) => {
+                        mioclip_core::diag_log::warn(
+                            "ocr",
+                            &format!(
+                                "display capture failed for {}x{}+{}+{}: {e}",
+                                scr.cg_w, scr.cg_h, scr.cg_x, scr.cg_y
+                            ),
+                        );
+                        tracing::warn!(
+                            x = scr.cg_x,
+                            y = scr.cg_y,
+                            w = scr.cg_w,
+                            h = scr.cg_h,
+                            error = %e,
+                            "display capture failed; skipping screen"
+                        );
+                        let _ = fs::remove_file(&scr.tmp_path);
                         if first_err.is_none() {
                             first_err = Some(e);
                         }
                     }
                     Err(_) => {
+                        let _ = fs::remove_file(&scr.tmp_path);
                         if first_err.is_none() {
                             first_err = Some("screencapture worker thread panicked".to_owned());
                         }
                     }
                 }
             }
-            first_err
+            (ok_count, first_err)
         });
 
         let cleanup_temps = |items: &[ScreenInfo]| {
@@ -1720,10 +2023,12 @@ mod platform {
             }
         };
 
-        if let Some(err) = capture_ok {
+        if ok_count == 0 {
             cleanup_temps(&screens);
+            let err = first_err.unwrap_or_else(|| "no displays could be captured".to_owned());
             return Err(format!("failed to capture display snapshots: {err}"));
         }
+        screens.retain(|s| s.img_w > 0 && s.img_h > 0);
 
         let (tx, rx) = mpsc::channel();
         let launch_screens = screens.clone();
@@ -2018,5 +2323,74 @@ mod tests {
         let name = macos_temp_capture_filename(123456, 0);
         assert!(!name.starts_with('.'));
         assert!(name.ends_with(".png"));
+    }
+
+    #[test]
+    fn macos_cocoa_to_cg_rect_handles_left_top_bottom_and_right_secondary_displays() {
+        let primary_h = 1080.0;
+        assert_eq!(
+            macos_cocoa_to_cg_rect(primary_h, 0.0, 0.0, 1920.0, 1080.0),
+            (0, 0, 1920, 1080)
+        );
+        // Secondary monitor to the left of primary (negative x).
+        assert_eq!(
+            macos_cocoa_to_cg_rect(primary_h, -1920.0, 0.0, 1920.0, 1080.0),
+            (-1920, 0, 1920, 1080)
+        );
+        // Secondary monitor above primary (negative CG y).
+        assert_eq!(
+            macos_cocoa_to_cg_rect(primary_h, 0.0, 1080.0, 2560.0, 1440.0),
+            (0, -1440, 2560, 1440)
+        );
+        // Secondary monitor below primary (positive CG y).
+        assert_eq!(
+            macos_cocoa_to_cg_rect(primary_h, 0.0, -720.0, 1280.0, 720.0),
+            (0, 1080, 1280, 720)
+        );
+        // Secondary monitor to the right of primary.
+        assert_eq!(
+            macos_cocoa_to_cg_rect(primary_h, 1920.0, 0.0, 2560.0, 1440.0),
+            (1920, -360, 2560, 1440)
+        );
+    }
+
+    #[test]
+    fn macos_screencapture_rect_arg_attaches_negative_coordinates_to_flag() {
+        assert_eq!(
+            macos_screencapture_rect_arg(-1920, -180, 1920, 1080),
+            "-R-1920,-180,1920,1080"
+        );
+    }
+
+    #[test]
+    fn copy_bgra_rect_copies_only_target_region_and_clamps_bounds() {
+        let w = 4_i32;
+        let h = 3_i32;
+        let mut dst = vec![10_u8; (w * h * 4) as usize];
+        let src: Vec<u8> = (0..(w * h * 4) as usize).map(|i| (i + 100) as u8).collect();
+
+        // Copy rect [1..3, 1..2] and also test out-of-bounds clamping via [-2..3, 1..2] vs [1..6, 1..5].
+        copy_bgra_rect(&mut dst, &src, w, h, (1, 1, 3, 2));
+        for y in 0..h {
+            for x in 0..w {
+                let off = ((y * w + x) * 4) as usize;
+                if (1..3).contains(&x) && y == 1 {
+                    assert_eq!(&dst[off..off + 4], &src[off..off + 4]);
+                } else {
+                    assert_eq!(&dst[off..off + 4], &[10, 10, 10, 10]);
+                }
+            }
+        }
+
+        // Clamping beyond bounds must not panic and must copy the overlapping intersection.
+        copy_bgra_rect(&mut dst, &src, w, h, (-5, 2, 2, 9));
+        for x in 0..2 {
+            let off = ((2 * w + x) * 4) as usize;
+            assert_eq!(&dst[off..off + 4], &src[off..off + 4]);
+        }
+        for x in 2..w {
+            let off = ((2 * w + x) * 4) as usize;
+            assert_eq!(&dst[off..off + 4], &[10, 10, 10, 10]);
+        }
     }
 }
