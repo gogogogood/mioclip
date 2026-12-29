@@ -1503,6 +1503,48 @@ fn js_crypto_apis_roundtrip() {
 }
 
 #[test]
+fn text_segment_native_words_and_sentences() {
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(
+        r#"
+        const words = mioclip.text.segment("并已核实发布成功");
+        const sentences = mioclip.text.segment("第一句。第二句！", { granularity: "sentence" });
+        const detailed = mioclip.text.segment("核实发布", { detailed: true });
+        return JSON.stringify({ words, sentences, detailed });
+        "#
+        .into(),
+    );
+    let res = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    let words: Vec<&str> = v["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        assert!(words.contains(&"核实"), "words={words:?}");
+        assert!(words.contains(&"发布"), "words={words:?}");
+        assert!(words.contains(&"成功"), "words={words:?}");
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    assert!(!words.is_empty());
+
+    let sentences = v["sentences"].as_array().unwrap();
+    assert_eq!(sentences.len(), 2, "sentences={sentences:?}");
+    assert!(sentences[0].as_str().unwrap().contains("第一句"));
+    assert!(sentences[1].as_str().unwrap().contains("第二句"));
+
+    let detailed = v["detailed"].as_array().unwrap();
+    assert!(!detailed.is_empty());
+    assert!(detailed[0]["start"].is_u64());
+    assert!(detailed[0]["end"].is_u64());
+    assert!(detailed[0]["text"].is_string());
+}
+
+#[test]
 fn js_extensions_screen_and_ocr_bridge() {
     use std::sync::{Arc, Mutex};
 

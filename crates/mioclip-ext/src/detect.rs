@@ -471,6 +471,172 @@ pub fn path_is_dir(expanded: &str) -> bool {
     is_candidate_path(expanded) && std::path::Path::new(expanded).is_dir()
 }
 
+fn parse_digits_prefix(bytes: &[u8]) -> Option<usize> {
+    let n = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    (n > 0).then_some(n)
+}
+
+fn is_colon_location(suffix: &str) -> bool {
+    let Some(rest) = suffix.strip_prefix(':') else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    let Some(n1) = parse_digits_prefix(b) else {
+        return false;
+    };
+    let rest = &b[n1..];
+    if rest.is_empty() {
+        return true; // :47
+    }
+    if let Some(after_dash) = rest.strip_prefix(b"-") {
+        let Some(n2) = parse_digits_prefix(after_dash) else {
+            return false;
+        };
+        return n2 == after_dash.len(); // :47-53
+    }
+    if let Some(after_col) = rest.strip_prefix(b":") {
+        let Some(n2) = parse_digits_prefix(after_col) else {
+            return false;
+        };
+        let rest2 = &after_col[n2..];
+        if rest2.is_empty() {
+            return true; // :47:12
+        }
+        if let Some(after_dash) = rest2.strip_prefix(b"-") {
+            let Some(n3) = parse_digits_prefix(after_dash) else {
+                return false;
+            };
+            let rest3 = &after_dash[n3..];
+            if rest3.is_empty() {
+                return true; // :47:12-53
+            }
+            if let Some(after_col2) = rest3.strip_prefix(b":") {
+                let Some(n4) = parse_digits_prefix(after_col2) else {
+                    return false;
+                };
+                return n4 == after_col2.len(); // :47:12-53:20
+            }
+        }
+    }
+    false
+}
+
+fn parse_hash_line_point(b: &[u8], require_l: bool) -> Option<usize> {
+    let mut i = 0;
+    if b.first().is_some_and(|c| c.eq_ignore_ascii_case(&b'L')) {
+        i = 1;
+    } else if require_l {
+        return None;
+    }
+    let n_line = parse_digits_prefix(&b[i..])?;
+    i += n_line;
+    if b.get(i).is_some_and(|c| c.eq_ignore_ascii_case(&b'C')) {
+        i += 1;
+        let n_col = parse_digits_prefix(&b[i..])?;
+        i += n_col;
+    }
+    Some(i)
+}
+
+fn is_hash_line_location(suffix: &str) -> bool {
+    let Some(rest) = suffix.strip_prefix('#') else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    let Some(n1) = parse_hash_line_point(b, true) else {
+        return false;
+    };
+    let tail = &b[n1..];
+    if tail.is_empty() {
+        return true; // #L47, #L47C12
+    }
+    if let Some(after_dash) = tail.strip_prefix(b"-") {
+        let Some(n2) = parse_hash_line_point(after_dash, false) else {
+            return false;
+        };
+        return n2 == after_dash.len(); // #L47-L53, #L47-53, #L47C2-L53C8
+    }
+    false
+}
+
+fn is_paren_location(suffix: &str) -> bool {
+    let Some(inner) = suffix.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    let b = inner.as_bytes();
+    let Some(n1) = parse_digits_prefix(b) else {
+        return false;
+    };
+    let rest = &b[n1..];
+    if rest.is_empty() {
+        return true; // (47)
+    }
+    if let Some(after_comma) = rest.strip_prefix(b",") {
+        let trimmed = after_comma
+            .iter()
+            .position(|c| !c.is_ascii_whitespace())
+            .map(|idx| &after_comma[idx..])
+            .unwrap_or(&[]);
+        let Some(n2) = parse_digits_prefix(trimmed) else {
+            return false;
+        };
+        return n2 == trimmed.len(); // (47,12) or (47, 12)
+    }
+    false
+}
+
+fn has_file_extension(base: &str) -> bool {
+    let file_part = base
+        .rfind(['/', '\\'])
+        .map(|i| &base[i + 1..])
+        .unwrap_or(base);
+    if let Some(dot) = file_part.rfind('.') {
+        dot > 0
+            && file_part[dot + 1..].len() <= 8
+            && !file_part[dot + 1..].is_empty()
+            && file_part[dot + 1..]
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric())
+    } else {
+        false
+    }
+}
+
+/// Splits a trailing IDE/compiler/GitHub-style line/column suffix from a file path.
+///
+/// Supported forms:
+/// - `:47`, `:47-53`, `:47:12`, `:47:12-53`, `:47:12-53:20`
+/// - `#L47`, `#L47C12`, `#L47-L53`, `#L47-53`, `#L47C2-L53C8` (case-insensitive)
+/// - `(47)`, `(47,12)` (only when the base path ends with a file extension)
+///
+/// Returns `(base, Some(suffix))` when a valid location suffix is stripped,
+/// otherwise `(raw, None)`.
+pub fn strip_path_location(raw: &str) -> (&str, Option<&str>) {
+    let search_from = raw.rfind(['/', '\\']).map(|i| i + 1).unwrap_or(0);
+    let tail = &raw[search_from..];
+    for (rel_idx, ch) in tail.char_indices() {
+        if !matches!(ch, ':' | '#' | '(') {
+            continue;
+        }
+        let split_at = search_from + rel_idx;
+        let base = &raw[..split_at];
+        let suffix = &raw[split_at..];
+        if base.len() <= 2 || base.ends_with([':', '/', '\\']) {
+            continue;
+        }
+        let matched = match ch {
+            ':' => is_colon_location(suffix),
+            '#' => is_hash_line_location(suffix),
+            '(' => has_file_extension(base) && is_paren_location(suffix),
+            _ => false,
+        };
+        if matched {
+            return (base, Some(suffix));
+        }
+    }
+    (raw, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,6 +966,48 @@ mod tests {
             "$MIOCLIP_NO_SUCH_VAR_123/file"
         );
         unsafe { std::env::remove_var(&var) };
+    }
+
+    #[test]
+    fn strip_path_location_handles_common_formats_and_negatives() {
+        assert_eq!(
+            strip_path_location(
+                "D:/program/rust/mio-proxy/mio-core/android/AndroidManifest.template.xml:47-53"
+            ),
+            (
+                "D:/program/rust/mio-proxy/mio-core/android/AndroidManifest.template.xml",
+                Some(":47-53")
+            )
+        );
+        assert_eq!(
+            strip_path_location(r"C:\src\main.rs:120:15"),
+            (r"C:\src\main.rs", Some(":120:15"))
+        );
+        assert_eq!(
+            strip_path_location("src/main.rs:10:2-15:8"),
+            ("src/main.rs", Some(":10:2-15:8"))
+        );
+        assert_eq!(
+            strip_path_location("docs/README.md#L47-L53"),
+            ("docs/README.md", Some("#L47-L53"))
+        );
+        assert_eq!(
+            strip_path_location("Program.cs(47,12)"),
+            ("Program.cs", Some("(47,12)"))
+        );
+        assert_eq!(
+            strip_path_location(r"C:\Users\dev\demo.txt"),
+            (r"C:\Users\dev\demo.txt", None)
+        );
+        assert_eq!(strip_path_location("D:"), ("D:", None));
+        assert_eq!(
+            strip_path_location(r"C:\dir\photo(1)"),
+            (r"C:\dir\photo(1)", None)
+        );
+        assert_eq!(
+            strip_path_location(r"C:\dir\file:abc"),
+            (r"C:\dir\file:abc", None)
+        );
     }
 
     #[test]

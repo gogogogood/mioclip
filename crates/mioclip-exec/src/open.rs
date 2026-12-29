@@ -148,7 +148,17 @@ fn resolve_existing_path(raw: &str) -> Option<PathBuf> {
     }
     let expanded = mioclip_ext::detect::expand_path(cleaned);
     let path = PathBuf::from(&expanded);
-    (path.is_file() || path.is_dir()).then_some(path)
+    if path.is_file() || path.is_dir() {
+        return Some(path);
+    }
+    if let (base, Some(_)) = mioclip_ext::detect::strip_path_location(cleaned) {
+        let base_expanded = mioclip_ext::detect::expand_path(base);
+        let base_path = PathBuf::from(&base_expanded);
+        if base_path.is_file() {
+            return Some(base_path);
+        }
+    }
+    None
 }
 
 #[allow(dead_code)]
@@ -714,6 +724,18 @@ mod tests {
         assert_eq!(
             resolve_existing_path(&wrapped).as_deref(),
             Some(dir.as_path())
+        );
+        let file = dir.join("AndroidManifest.template.xml");
+        std::fs::write(&file, b"<manifest/>").unwrap();
+        let with_range = format!("{}:47-53", file.display());
+        let with_col = format!("{}:12:4", file.display());
+        assert_eq!(
+            resolve_existing_path(&with_range).as_deref(),
+            Some(file.as_path())
+        );
+        assert_eq!(
+            resolve_existing_path(&with_col).as_deref(),
+            Some(file.as_path())
         );
         assert_eq!(
             resolve_existing_path(r"C:\this\does\not\exist\mioclip_open.txt"),

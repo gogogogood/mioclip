@@ -317,17 +317,33 @@ fn check(requirement: &Requirement, text: &str, ctx: &Context) -> Outcome {
         Emails => met(!detect::find_emails(text).is_empty()),
 
         Path => {
-            let expanded = detect::expand_path(clean_path_candidate(text));
+            let cleaned = clean_path_candidate(text);
+            let expanded = detect::expand_path(cleaned);
             if detect::path_exists(&expanded) {
                 Outcome::Narrowed(expanded)
+            } else if let (base, Some(_)) = detect::strip_path_location(cleaned) {
+                let base_expanded = detect::expand_path(base);
+                if detect::path_exists(&base_expanded) {
+                    Outcome::Narrowed(base_expanded)
+                } else {
+                    Outcome::Unmet
+                }
             } else {
                 Outcome::Unmet
             }
         }
         File => {
-            let expanded = detect::expand_path(clean_path_candidate(text));
+            let cleaned = clean_path_candidate(text);
+            let expanded = detect::expand_path(cleaned);
             if detect::path_is_file(&expanded) {
                 Outcome::Narrowed(expanded)
+            } else if let (base, Some(_)) = detect::strip_path_location(cleaned) {
+                let base_expanded = detect::expand_path(base);
+                if detect::path_is_file(&base_expanded) {
+                    Outcome::Narrowed(base_expanded)
+                } else {
+                    Outcome::Unmet
+                }
             } else {
                 Outcome::Unmet
             }
@@ -588,6 +604,23 @@ mod tests {
                 .is_some()
         );
         assert!(parse(&["file"]).evaluate(&wrapped_dir, &ctx()).is_none());
+
+        let with_range = format!("{}:47-53", file.display());
+        let with_hash = format!("{}#L10-L20", file.display());
+        let expected_narrow = detect::expand_path(&file.display().to_string());
+        assert_eq!(
+            parse(&["file"]).evaluate(&with_range, &ctx()).as_deref(),
+            Some(expected_narrow.as_str())
+        );
+        assert_eq!(
+            parse(&["path"]).evaluate(&with_range, &ctx()).as_deref(),
+            Some(expected_narrow.as_str())
+        );
+        assert_eq!(
+            parse(&["file"]).evaluate(&with_hash, &ctx()).as_deref(),
+            Some(expected_narrow.as_str())
+        );
+        assert!(parse(&["folder"]).evaluate(&with_range, &ctx()).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

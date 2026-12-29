@@ -827,6 +827,28 @@ globalThis.mioclip = {{
             return res.value;
         }}
     }},
+    text: {{
+        segment: function(input, opts) {{
+            var lang = "";
+            var granularity = "word";
+            var detailed = false;
+            if (typeof opts === "string") {{
+                lang = opts;
+            }} else if (opts && typeof opts === "object") {{
+                if (opts.lang != null) lang = String(opts.lang);
+                if (opts.granularity != null) granularity = String(opts.granularity);
+                if (opts.detailed === true) detailed = true;
+            }}
+            var res = JSON.parse(__mioclip_native_text_segment(
+                String(input == null ? "" : input),
+                lang,
+                granularity,
+                detailed
+            ));
+            if (!res.ok) throw new Error(res.error || "text.segment failed");
+            return res.value;
+        }}
+    }},
     screen: {{
         captureRegion: function(opts) {{
             return new Promise(function(resolve, reject) {{

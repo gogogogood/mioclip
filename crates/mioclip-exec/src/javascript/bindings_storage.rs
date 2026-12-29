@@ -251,6 +251,29 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .set("__mioclip_native_crypto_random_bytes", crypto_rand_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
+    let text_segment_fn = Function::new(
+        ctx.clone(),
+        |text: String, lang: String, granularity: String, detailed: bool| -> String {
+            let lang_opt = (!lang.trim().is_empty()).then_some(lang.as_str());
+            let gran_opt = (!granularity.trim().is_empty()).then_some(granularity.as_str());
+            match crate::text_ops::segment(&text, lang_opt, gran_opt) {
+                Ok(items) => {
+                    if detailed {
+                        serde_json::json!({ "ok": true, "value": items }).to_string()
+                    } else {
+                        let words: Vec<String> = items.into_iter().map(|i| i.text).collect();
+                        serde_json::json!({ "ok": true, "value": words }).to_string()
+                    }
+                }
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_text_segment", text_segment_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
     // 7c. Native storage (per-extension local KV cache with TTL + syncable JSON store + OS-encrypted secret store)
     type MemStorageMap = std::collections::BTreeMap<String, (serde_json::Value, Option<u64>)>;
     let mem_local: Rc<RefCell<MemStorageMap>> =

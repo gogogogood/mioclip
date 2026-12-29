@@ -31,6 +31,7 @@ pub mod shell;
 pub mod speak;
 pub mod steps;
 pub mod storage;
+pub mod text_ops;
 
 mod open;
 mod send;
