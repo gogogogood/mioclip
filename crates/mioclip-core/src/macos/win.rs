@@ -15,9 +15,9 @@ use objc2::{ClassType, define_class, msg_send, sel};
 use crate::macos::ffi::{
     AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElementCreateApplication,
     AXUIElementSetAttributeValue, CFArrayGetCount, CFArrayGetTypeID, CFArrayGetValueAtIndex,
-    CFDictionaryCreate, CFDictionaryGetValue, CFGetTypeID, CFRetain, CFTypeRef, CGEventCreate,
-    CGEventGetLocation, CGPoint, CGWindowListCopyWindowInfo, CfGuard, K_AX_ERROR_SUCCESS,
-    K_CG_NULL_WINDOW_ID, K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
+    CFDictionaryCreate, CFDictionaryGetValue, CFGetTypeID, CFRelease, CFRetain, CFTypeRef,
+    CGEventCreate, CGEventGetLocation, CGPoint, CGRect, CGSize, CGWindowListCopyWindowInfo,
+    CfGuard, K_AX_ERROR_SUCCESS, K_CG_NULL_WINDOW_ID, K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
     K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, ax_copy_attr, ax_copy_bool, ax_copy_i32, ax_copy_rect,
     ax_copy_string, cf_dict_f64, cf_dict_i32, cf_string, cf_to_url_string,
     kAXTrustedCheckOptionPrompt, kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks,
@@ -69,9 +69,15 @@ pub fn request_accessibility_permission() -> bool {
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
+    fn CGWindowListCreateImage(
+        screen_bounds: CGRect,
+        list_option: u32,
+        window_id: u32,
+        image_option: u32,
+    ) -> CFTypeRef;
 }
 
-fn current_bundle_id() -> String {
+fn packaged_bundle_id() -> Option<String> {
     autoreleasepool(|_| {
         let cls = AnyClass::get(c"NSBundle")?;
         let bundle: *mut AnyObject = unsafe { msg_send![cls, mainBundle] };
@@ -81,35 +87,89 @@ fn current_bundle_id() -> String {
         let bid: *mut AnyObject = unsafe { msg_send![bundle, bundleIdentifier] };
         ns_to_string(bid).filter(|s| !s.is_empty())
     })
-    .unwrap_or_else(|| "com.unifan.mioclip".to_owned())
 }
 
 pub fn screen_capture_trusted() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
-/// Clear stale Screen Recording TCC entries for this app's bundle ID (useful after
-/// ad-hoc signed updates/overwrites), wait briefly for `tccd` to flush, then
-/// request Screen Recording access and open System Settings if still untrusted.
-pub fn reset_and_request_screen_capture_permission() -> bool {
-    let bundle_id = current_bundle_id();
-    let reset_ok = std::process::Command::new("/usr/bin/tccutil")
-        .args(["reset", "ScreenCapture", &bundle_id])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    tracing::info!(bundle_id = %bundle_id, reset_ok, "reset macOS ScreenCapture TCC entries");
-    std::thread::sleep(std::time::Duration::from_millis(150));
+static SC_RESET_ONCE: AtomicBool = AtomicBool::new(false);
+static AX_RESET_ONCE: AtomicBool = AtomicBool::new(false);
+
+fn probe_and_request_screen_capture_access() -> bool {
     let granted = unsafe { CGRequestScreenCaptureAccess() };
     if !granted {
+        // On macOS 15 Sequoia, `CGRequestScreenCaptureAccess()` alone can fail to
+        // register the app in System Settings -> Screen & System Audio Recording;
+        // issuing a 1x1 capture probe forces `tccd` to evaluate `kTCCServiceScreenCapture`.
+        let img = unsafe {
+            CGWindowListCreateImage(
+                CGRect {
+                    origin: CGPoint { x: 0.0, y: 0.0 },
+                    size: CGSize {
+                        width: 1.0,
+                        height: 1.0,
+                    },
+                },
+                K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY,
+                K_CG_NULL_WINDOW_ID,
+                0,
+            )
+        };
+        if !img.is_null() {
+            unsafe {
+                CFRelease(img);
+            }
+        }
+    }
+    granted
+}
+
+fn request_screen_capture_permission_on_main() -> bool {
+    if unsafe { pthread_main_np() } != 0 {
+        return probe_and_request_screen_capture_access();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let boxed: Box<std::sync::mpsc::Sender<bool>> = Box::new(tx);
+    extern "C" fn work(ctx: *mut c_void) {
+        let sender = unsafe { Box::from_raw(ctx.cast::<std::sync::mpsc::Sender<bool>>()) };
+        let _ = sender.send(probe_and_request_screen_capture_access());
+    }
+    unsafe {
+        dispatch_async_f(
+            ptr::addr_of!(_dispatch_main_q),
+            Box::into_raw(boxed).cast::<c_void>(),
+            work,
+        );
+    }
+    rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}
+
+/// Clear stale Screen Recording TCC entries once per process (useful after
+/// ad-hoc signed updates/overwrites), wait for `tccd` to flush, re-register
+/// on the main thread, wait for commit, and open System Settings if still untrusted.
+pub fn reset_and_request_screen_capture_permission() -> bool {
+    if !screen_capture_trusted()
+        && !SC_RESET_ONCE.swap(true, Ordering::AcqRel)
+        && let Some(bundle_id) = packaged_bundle_id()
+    {
+        let reset_ok = std::process::Command::new("/usr/bin/tccutil")
+            .args(["reset", "ScreenCapture", &bundle_id])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        tracing::info!(bundle_id = %bundle_id, reset_ok, "reset macOS ScreenCapture TCC entries");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let granted = request_screen_capture_permission_on_main();
+    if !granted {
+        std::thread::sleep(Duration::from_millis(350));
         let _ = std::process::Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
             .status();
     }
     granted
 }
-
-static AX_RESET_ONCE: AtomicBool = AtomicBool::new(false);
 
 fn request_accessibility_permission_on_main() -> bool {
     if unsafe { pthread_main_np() } != 0 {
@@ -131,39 +191,42 @@ fn request_accessibility_permission_on_main() -> bool {
     rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
 }
 
-/// Clear stale Accessibility (and, if also untrusted, Screen Recording) TCC entries
-/// once per process when missing permission, wait for `tccd` to flush, re-register
-/// this binary on the main thread, wait for commit, and open System Settings directly
-/// to Privacy & Security -> Accessibility.
-pub fn open_accessibility_settings() -> bool {
-    if !accessibility_trusted() && !AX_RESET_ONCE.swap(true, Ordering::AcqRel) {
-        let bundle_id = current_bundle_id();
+/// Clear stale Accessibility TCC entries once per process BEFORE the first
+/// `AXIsProcessTrustedWithOptions({Prompt: true})` call, then trigger the system
+/// prompt so `universalAccessAuthWarn` registers the current binary cleanly.
+///
+/// Calling `tccutil reset` *after* the startup prompt backfires on macOS 15:
+/// `tccutil reset` deletes the newly created entry, while `universalAccessAuthWarn`
+/// skips `TCCAccessSetForBundleIdWithOptions` on subsequent calls while its alert
+/// window for this app is already open, leaving the app missing from the list.
+pub fn prepare_and_request_accessibility_permission() -> bool {
+    if !accessibility_trusted()
+        && !AX_RESET_ONCE.swap(true, Ordering::AcqRel)
+        && let Some(bundle_id) = packaged_bundle_id()
+    {
         let ax_reset_ok = std::process::Command::new("/usr/bin/tccutil")
             .args(["reset", "Accessibility", &bundle_id])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
-        let sc_reset_ok = if !screen_capture_trusted() {
-            Some(
-                std::process::Command::new("/usr/bin/tccutil")
-                    .args(["reset", "ScreenCapture", &bundle_id])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false),
-            )
-        } else {
-            None
-        };
         tracing::info!(
             bundle_id = %bundle_id,
             ax_reset_ok,
-            ?sc_reset_ok,
-            "reset stale macOS TCC entries before requesting Accessibility permission"
+            "reset stale macOS Accessibility TCC entries before initial prompt"
         );
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(150));
     }
-    let _ = request_accessibility_permission_on_main();
-    std::thread::sleep(Duration::from_millis(350));
+    request_accessibility_permission()
+}
+
+/// Ensure Accessibility permission has been requested (without wiping the
+/// existing TCC entry) and open System Settings directly to Privacy & Security -> Accessibility.
+/// Intentionally does NOT touch Screen Recording TCC entries (requested lazily by OCR).
+pub fn open_accessibility_settings() -> bool {
+    if !accessibility_trusted() {
+        let _ = request_accessibility_permission_on_main();
+        std::thread::sleep(Duration::from_millis(150));
+    }
     std::process::Command::new("/usr/bin/open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .status()

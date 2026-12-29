@@ -43,6 +43,11 @@ fn is_cjk_char(c: char) -> bool {
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_temp_capture_filename(stamp: u64, idx: usize) -> String {
+    format!("tmp_cap_{stamp}_{idx}.png")
+}
+
 /// Removes spurious ASCII spaces inserted by Windows WinRT OCR between adjacent CJK characters
 /// while preserving spaces around Latin/numeric tokens and keeping newlines intact.
 #[cfg(any(windows, test))]
@@ -787,7 +792,6 @@ mod platform {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::ptr;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{OnceLock, mpsc};
 
     use mioclip_exec::{ClipboardImageInfo, OcrLine, OcrResult};
@@ -809,8 +813,6 @@ mod platform {
             work: extern "C" fn(*mut c_void),
         );
     }
-
-    static SCREEN_CAPTURE_RESET_ONCE: AtomicBool = AtomicBool::new(false);
 
     #[derive(Clone)]
     struct ScreenInfo {
@@ -1411,6 +1413,7 @@ mod platform {
     }
 
     fn show_dim_overlay_on_main(payload: OverlayLaunchPayload) {
+        finish_overlay(None);
         autoreleasepool(|_| {
             let (Some(img_cls), Some(event_cls), Some(app_cls), Some(cursor_cls)) = (
                 AnyClass::get(c"NSImage"),
@@ -1640,7 +1643,7 @@ mod platform {
                         cg_y,
                         cg_w,
                         cg_h,
-                        tmp_path: dest_owned.join(format!(".tmp_cap_{stamp}_{i}.png")),
+                        tmp_path: dest_owned.join(super::macos_temp_capture_filename(stamp, i)),
                         img_w: 0,
                         img_h: 0,
                     });
@@ -1660,33 +1663,55 @@ mod platform {
                 .map(|scr| {
                     let rect_arg = format!("{},{},{},{}", scr.cg_x, scr.cg_y, scr.cg_w, scr.cg_h);
                     let path = scr.tmp_path.clone();
-                    scope.spawn(move || -> Option<(u32, u32)> {
-                        let status = Command::new("/usr/sbin/screencapture")
+                    scope.spawn(move || -> Result<(u32, u32), String> {
+                        let out = Command::new("/usr/sbin/screencapture")
                             .args(["-x", "-t", "png", "-R", &rect_arg])
                             .arg(&path)
-                            .status()
-                            .ok()?;
-                        if !status.success() {
-                            return None;
+                            .output()
+                            .map_err(|e| format!("failed to spawn screencapture: {e}"))?;
+                        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                        if !out.status.success() {
+                            return Err(if stderr.is_empty() {
+                                format!("screencapture exited with {}", out.status)
+                            } else {
+                                stderr
+                            });
                         }
-                        let meta = fs::metadata(&path).ok()?;
+                        let meta = fs::metadata(&path).map_err(|_| {
+                            if stderr.is_empty() {
+                                "screencapture did not create output file".to_owned()
+                            } else {
+                                stderr
+                            }
+                        })?;
                         if meta.len() == 0 {
-                            return None;
+                            return Err("screencapture wrote an empty file".to_owned());
                         }
-                        image::image_dimensions(&path).ok()
+                        image::image_dimensions(&path)
+                            .map_err(|e| format!("failed to read snapshot dimensions: {e}"))
                     })
                 })
                 .collect();
-            let mut all_ok = true;
+            let mut first_err: Option<String> = None;
             for (scr, h) in screens.iter_mut().zip(handles) {
-                if let Ok(Some((w, hh))) = h.join() {
-                    scr.img_w = w;
-                    scr.img_h = hh;
-                } else {
-                    all_ok = false;
+                match h.join() {
+                    Ok(Ok((w, hh))) => {
+                        scr.img_w = w;
+                        scr.img_h = hh;
+                    }
+                    Ok(Err(e)) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                    Err(_) => {
+                        if first_err.is_none() {
+                            first_err = Some("screencapture worker thread panicked".to_owned());
+                        }
+                    }
                 }
             }
-            all_ok
+            first_err
         });
 
         let cleanup_temps = |items: &[ScreenInfo]| {
@@ -1695,9 +1720,9 @@ mod platform {
             }
         };
 
-        if !capture_ok {
+        if let Some(err) = capture_ok {
             cleanup_temps(&screens);
-            return Err("failed to capture display snapshots".into());
+            return Err(format!("failed to capture display snapshots: {err}"));
         }
 
         let (tx, rx) = mpsc::channel();
@@ -1754,12 +1779,13 @@ mod platform {
     pub(super) fn capture_screen_region(
         dest_dir: &Path,
     ) -> Result<Option<ClipboardImageInfo>, String> {
-        if !mioclip_core::win::screen_capture_trusted()
-            && !SCREEN_CAPTURE_RESET_ONCE.swap(true, Ordering::AcqRel)
-        {
+        if !mioclip_core::win::screen_capture_trusted() {
             let granted = mioclip_core::win::reset_and_request_screen_capture_permission();
             if !granted {
-                return Err("Screen Recording permission required: please enable MioClip in System Settings → Privacy & Security → Screen & System Audio Recording and try again.".into());
+                return Err(
+                    "需要屏幕录制权限：请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 MioClip（若列表未自动出现可点「+」手动添加），开启后重启应用再试。"
+                        .into(),
+                );
             }
         }
         // Give any just-closed Tools Bar or result window time to fade out before capture.
@@ -1985,5 +2011,12 @@ mod tests {
         // Dark background [16,16,16] should be inverted to bright light background.
         let bg = out.get_pixel(0, 0);
         assert!(bg[0] > 200 && bg[1] > 200 && bg[2] > 200);
+    }
+
+    #[test]
+    fn macos_temp_capture_filename_avoids_leading_dot() {
+        let name = macos_temp_capture_filename(123456, 0);
+        assert!(!name.starts_with('.'));
+        assert!(name.ends_with(".png"));
     }
 }

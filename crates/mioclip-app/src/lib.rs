@@ -67,7 +67,7 @@ pub fn ensure_app_initialized() {
         {
             mioclip_core::win::init_frontmost_observer();
             if !mioclip_core::win::accessibility_trusted() {
-                let trusted = mioclip_core::win::request_accessibility_permission();
+                let trusted = mioclip_core::win::prepare_and_request_accessibility_permission();
                 tracing::info!(
                     trusted,
                     "requested macOS Accessibility permission on startup"
