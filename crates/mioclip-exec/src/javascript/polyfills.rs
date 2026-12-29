@@ -871,8 +871,14 @@ globalThis.mioclip = {{
         }}
     }},
     extensions: {{
-        list: function() {{
-            return JSON.parse(__mioclip_native_extensions_list());
+        list: function(filter) {{
+            var provides = "";
+            if (typeof filter === "string") {{
+                provides = filter;
+            }} else if (filter && typeof filter === "object" && filter.provides != null) {{
+                provides = String(filter.provides);
+            }}
+            return JSON.parse(__mioclip_native_extensions_list(provides));
         }},
         invoke: function(extId, opts) {{
             return JSON.parse(__mioclip_native_extensions_invoke(

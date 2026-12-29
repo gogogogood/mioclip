@@ -1603,17 +1603,28 @@ fn js_extensions_screen_and_ocr_bridge() {
             })
         }
         fn list_extensions(&self) -> Vec<crate::ExtensionSummaryInfo> {
-            vec![crate::ExtensionSummaryInfo {
-                id: "com.mioclip.extension.todo".into(),
-                name: "Todo".into(),
-                icon: Some("check-square".into()),
-                has_actions: true,
-                commands: vec![crate::ExtensionCommandInfo {
-                    id: "open".into(),
-                    title: "Open".into(),
-                    icon: None,
-                }],
-            }]
+            vec![
+                crate::ExtensionSummaryInfo {
+                    id: "com.mioclip.extension.todo".into(),
+                    name: "Todo".into(),
+                    icon: Some("check-square".into()),
+                    has_actions: true,
+                    provides: vec!["ocr.image".into()],
+                    commands: vec![crate::ExtensionCommandInfo {
+                        id: "open".into(),
+                        title: "Open".into(),
+                        icon: None,
+                    }],
+                },
+                crate::ExtensionSummaryInfo {
+                    id: "com.mioclip.extension.tr".into(),
+                    name: "Translate".into(),
+                    icon: Some("translate".into()),
+                    has_actions: true,
+                    provides: vec!["translate.text".into()],
+                    commands: Vec::new(),
+                },
+            ]
         }
         fn invoke_extension(
             &self,
@@ -1640,10 +1651,16 @@ fn js_extensions_screen_and_ocr_bridge() {
     let code = ScriptSource::Inline(
         r#"
         const exts = mioclip.extensions.list();
-        const invOk = mioclip.extensions.invoke("com.mioclip.extension.todo", { text: "Buy milk" });
+        const ocrExts = mioclip.extensions.list({ provides: "ocr.image" });
+        const trExts = mioclip.extensions.list("translate.text");
+        const invOk = mioclip.extensions.invoke("com.mioclip.extension.todo", {
+            service: "ocr.image",
+            payload: { imagePath: "a.png" },
+            text: "Buy milk"
+        });
         const cap = await mioclip.screen.captureRegion();
         const ocr = await mioclip.ocr.recognize(cap.path, { language: "zh-CN" });
-        return JSON.stringify({ exts, invOk, cap, ocr });
+        return JSON.stringify({ exts, ocrExts, trExts, invOk, cap, ocr });
         "#
         .into(),
     );
@@ -1651,12 +1668,28 @@ fn js_extensions_screen_and_ocr_bridge() {
         run(&code, None, None, &inv).unwrap().unwrap()
     });
     let v: serde_json::Value = serde_json::from_str(&res).unwrap();
-    assert_eq!(v["exts"][0]["id"], "com.mioclip.extension.todo");
+    assert_eq!(v["exts"].as_array().unwrap().len(), 2);
+    assert_eq!(v["ocrExts"].as_array().unwrap().len(), 1);
+    assert_eq!(v["ocrExts"][0]["id"], "com.mioclip.extension.todo");
+    assert_eq!(v["trExts"].as_array().unwrap().len(), 1);
+    assert_eq!(v["trExts"][0]["id"], "com.mioclip.extension.tr");
     assert_eq!(v["invOk"]["ok"], true);
     assert_eq!(v["cap"]["width"], 320);
     assert_eq!(v["ocr"]["text"], "Hello\nWorld");
     assert_eq!(v["ocr"]["language"], "zh-CN");
     assert_eq!(invoked.lock().unwrap().len(), 1);
+    assert_eq!(
+        invoked.lock().unwrap()[0].service.as_deref(),
+        Some("ocr.image")
+    );
+    assert_eq!(
+        invoked.lock().unwrap()[0]
+            .payload
+            .as_ref()
+            .and_then(|p| p.get("imagePath"))
+            .and_then(|x| x.as_str()),
+        Some("a.png")
+    );
     assert_eq!(invoked.lock().unwrap()[0].text.as_deref(), Some("Buy milk"));
 
     // Cancelled capture returns null, and depth limit blocks recursion.

@@ -152,45 +152,90 @@ fn platform_segment(text: &str, bcp47: &str, unit: &str) -> Result<Vec<TextSegme
         return Ok(segment_sentences(text));
     }
 
+    use std::collections::HashMap;
+    use std::sync::{OnceLock, mpsc};
     use windows::Data::Text::WordsSegmenter;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::core::HSTRING;
 
-    // Ensure COM is initialized on worker/test threads (ignore RPC_E_CHANGED_MODE).
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-
-    let segmenter = WordsSegmenter::CreateWithLanguage(&HSTRING::from(bcp47))
-        .or_else(|_| WordsSegmenter::CreateWithLanguage(&HSTRING::from("und")))
-        .map_err(|e| format!("WordsSegmenter init failed: {e}"))?;
-
-    let tokens = segmenter
-        .GetTokens(&HSTRING::from(text))
-        .map_err(|e| format!("WordsSegmenter::GetTokens failed: {e}"))?;
-
-    let mut out = Vec::new();
-    for seg in tokens {
-        let word = seg
-            .Text()
-            .map_err(|e| format!("WordSegment::Text failed: {e}"))?
-            .to_string_lossy();
-        if word.trim().is_empty() {
-            continue;
-        }
-        let span = seg
-            .SourceTextSegment()
-            .map_err(|e| format!("WordSegment::SourceTextSegment failed: {e}"))?;
-        let start = span.StartPosition as usize;
-        let end = start + span.Length as usize;
-        out.push(TextSegmentItem {
-            text: word,
-            start,
-            end,
-        });
-        if out.len() >= MAX_SEGMENTS {
-            break;
-        }
+    struct WinSegmentReq {
+        text: String,
+        bcp47: String,
+        reply: mpsc::SyncSender<Result<Vec<TextSegmentItem>, String>>,
     }
-    Ok(out)
+
+    fn run_on_segmenter(
+        cache: &mut HashMap<String, WordsSegmenter>,
+        text: &str,
+        bcp47: &str,
+    ) -> Result<Vec<TextSegmentItem>, String> {
+        let segmenter = match cache.get(bcp47) {
+            Some(s) => s,
+            None => {
+                let created = WordsSegmenter::CreateWithLanguage(&HSTRING::from(bcp47))
+                    .or_else(|_| WordsSegmenter::CreateWithLanguage(&HSTRING::from("und")))
+                    .map_err(|e| format!("WordsSegmenter init failed: {e}"))?;
+                cache.entry(bcp47.to_string()).or_insert(created)
+            }
+        };
+
+        let tokens = segmenter
+            .GetTokens(&HSTRING::from(text))
+            .map_err(|e| format!("WordsSegmenter::GetTokens failed: {e}"))?;
+
+        let mut out = Vec::new();
+        for seg in tokens {
+            let word = seg
+                .Text()
+                .map_err(|e| format!("WordSegment::Text failed: {e}"))?
+                .to_string_lossy();
+            if word.trim().is_empty() {
+                continue;
+            }
+            let span = seg
+                .SourceTextSegment()
+                .map_err(|e| format!("WordSegment::SourceTextSegment failed: {e}"))?;
+            let start = span.StartPosition as usize;
+            let end = start + span.Length as usize;
+            out.push(TextSegmentItem {
+                text: word,
+                start,
+                end,
+            });
+            if out.len() >= MAX_SEGMENTS {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    static WORKER: OnceLock<mpsc::Sender<WinSegmentReq>> = OnceLock::new();
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<WinSegmentReq>();
+        let _ = std::thread::Builder::new()
+            .name("mioclip-word-seg".into())
+            .spawn(move || {
+                // Keep a single permanent MTA alive for WinRT WordsSegmenter across ephemeral callers.
+                let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                let mut cache: HashMap<String, WordsSegmenter> = HashMap::new();
+                while let Ok(req) = rx.recv() {
+                    let res = run_on_segmenter(&mut cache, &req.text, &req.bcp47);
+                    let _ = req.reply.send(res);
+                }
+            });
+        tx
+    });
+
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    tx.send(WinSegmentReq {
+        text: text.to_string(),
+        bcp47: bcp47.to_string(),
+        reply: reply_tx,
+    })
+    .map_err(|_| "WordsSegmenter worker stopped".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "WordsSegmenter worker dropped reply".to_string())?
 }
 
 #[cfg(target_os = "macos")]
@@ -437,5 +482,20 @@ mod tests {
         let big = "a".repeat(MAX_INPUT_BYTES + 1);
         assert!(segment(&big, None, None).is_err());
         assert!(segment("hello", None, Some("paragraph")).is_err());
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn ephemeral_threads_segment_repeatedly() {
+        for _ in 0..3 {
+            let handle = std::thread::spawn(|| {
+                let items = segment("并已核实发布成功", None, None).unwrap();
+                let words: Vec<String> = items.into_iter().map(|i| i.text).collect();
+                assert!(words.iter().any(|w| w == "核实"), "words={words:?}");
+                assert!(words.iter().any(|w| w == "发布"), "words={words:?}");
+                assert!(words.iter().any(|w| w == "成功"), "words={words:?}");
+            });
+            handle.join().unwrap();
+        }
     }
 }

@@ -2417,6 +2417,151 @@ impl LiveBackend {
             });
         true
     }
+
+    fn run_extension_service_with_depth(
+        &self,
+        ext_id: &str,
+        service_name: &str,
+        payload: serde_json::Value,
+        target_hwnd: isize,
+        invoke_depth: u32,
+    ) -> bool {
+        ensure_host_bridge_and_events();
+        let (x, y) = self
+            .cursor_pos_dip()
+            .map(|(cx, cy)| (cx as f64, cy as f64))
+            .unwrap_or((320.0, 220.0));
+        let work_area = self.cursor_work_area_dip();
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let prepared = {
+            let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(entry) = m
+                .entries
+                .iter()
+                .find(|e| e.is_enabled() && entry_id(e) == ext_id)
+            else {
+                return false;
+            };
+            let Some(ext) = entry.extension.as_ref() else {
+                return false;
+            };
+            let Some(script_source) = find_module_script_source(&ext.actions) else {
+                return false;
+            };
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let effective_target =
+                if target_hwnd != 0 && !win::is_current_process_window(win::to_hwnd(target_hwnd)) {
+                    target_hwnd
+                } else if m.last_source != 0
+                    && !win::is_current_process_window(win::to_hwnd(m.last_source))
+                {
+                    m.last_source
+                } else {
+                    0
+                };
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            let effective_target = if target_hwnd != 0 {
+                target_hwnd
+            } else {
+                m.last_source
+            };
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let (process, policy) = if effective_target != 0 {
+                let snap = win::window_snapshot(win::to_hwnd(effective_target), None);
+                let policy = m.compiled_rules.action_policy_for_window(&snap);
+                (snap.process, policy)
+            } else {
+                (
+                    String::new(),
+                    mioclip_core::manifest::ProcessActionPolicy::default(),
+                )
+            };
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            let (process, policy) = (
+                String::new(),
+                mioclip_core::manifest::ProcessActionPolicy::default(),
+            );
+            let stored = m.prefs.merged_extension_options_for(ext_id);
+            let options = catalog::resolve_extension_options(ext, stored.as_ref());
+            let boolean_options = catalog::resolve_boolean_options(ext);
+            let number_options = catalog::resolve_number_options(ext);
+            let secret_options = catalog::resolve_secret_options(ext);
+            let base_dir = (!entry.path.as_os_str().is_empty()).then(|| entry.path.clone());
+            m.stats
+                .record_extension(ext_id, crate::backend::stats::LocalNow::now());
+            m.next_bubble_id = m.next_bubble_id.wrapping_add(1).max(1);
+            let bid = m.next_bubble_id;
+            let ctx = action_runner::UiExecContext {
+                extension_id: ext_id.to_owned(),
+                base_dir,
+                script_source,
+                is_module: true,
+                options,
+                boolean_options,
+                number_options,
+                secret_options,
+                item: None,
+                full_text: String::new(),
+                matched: String::new(),
+                can_paste: true,
+                can_cut: false,
+                process,
+                policy,
+                target_hwnd: effective_target,
+                command_id: None,
+            };
+            m.ui_contexts.push((bid, ctx.clone()));
+            m.detached_bubble_ids.insert(bid);
+            m.ui_cancels.insert(bid, Arc::clone(&cancel));
+            (bid, ctx, effective_target, service_name.to_owned())
+        };
+        let (bubble_id, ctx, _effective_target, svc_name) = prepared;
+        let anchor: PopupAnchor = (x, y, "below", _effective_target, work_area);
+        let _ = std::thread::Builder::new()
+            .name("mioclip-ext-svc".into())
+            .spawn(move || {
+                let c_fb = Arc::clone(&cancel);
+                let emitted_card = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let emitted_cb = Arc::clone(&emitted_card);
+                let found = mioclip_exec::with_cancel(Arc::clone(&cancel), || {
+                    mioclip_exec::host_bridge::with_invoke_depth(invoke_depth, || {
+                        action_runner::run_module_service_with_callbacks(
+                            &ctx,
+                            &svc_name,
+                            &payload,
+                            move |fb| {
+                                if matches!(fb, action_runner::ActionFeedback::Ui { .. }) {
+                                    emitted_cb.store(true, Ordering::Release);
+                                }
+                                deliver_feedback_with_bubble(
+                                    Some(anchor),
+                                    None,
+                                    0,
+                                    bubble_id,
+                                    &c_fb,
+                                    fb,
+                                );
+                            },
+                        )
+                    })
+                });
+                if !found {
+                    tracing::warn!(ext = %ctx.extension_id, service = %svc_name, "service not implemented by module");
+                }
+                let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                if m.ui_cancels
+                    .get(&bubble_id)
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &cancel))
+                {
+                    m.ui_cancels.remove(&bubble_id);
+                }
+                if !found || !emitted_card.load(Ordering::Acquire) {
+                    m.ui_contexts.retain(|(id, _)| *id != bubble_id);
+                    m.detached_bubble_ids.remove(&bubble_id);
+                }
+            });
+        true
+    }
 }
 
 struct LiveHostActionBridge;
@@ -2616,6 +2761,7 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                 name: entry.name.clone(),
                 icon: ext.icon.clone(),
                 has_actions,
+                provides: ext.provides.clone(),
                 commands,
             });
         }
@@ -2648,8 +2794,12 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
 
         let next_depth = depth + 1;
 
-        // Snapshot extension state and decide command vs action dispatch.
+        // Snapshot extension state and decide service vs command vs action dispatch.
         enum DispatchPlan {
+            Service {
+                service_name: String,
+                payload: serde_json::Value,
+            },
             Command(String),
             Module {
                 target: Box<ModuleLiveTarget>,
@@ -2696,13 +2846,61 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                 };
             };
 
+            let explicit_service = req
+                .service
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_lowercase);
             let explicit_cmd = req
                 .command_id
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
 
-            if let Some(cmd_id) = explicit_cmd {
+            let classic_service_text = if let Some(svc) = explicit_service.as_deref() {
+                if !ext.provides.is_empty()
+                    && !ext.provides.iter().any(|p| p.eq_ignore_ascii_case(svc))
+                {
+                    return InvokeExtensionResult {
+                        ok: false,
+                        reason: Some("service_not_found".into()),
+                        error: None,
+                    };
+                }
+                if find_module_script_source(&ext.actions).is_some() {
+                    None
+                } else {
+                    let fb_text = req
+                        .payload
+                        .as_ref()
+                        .and_then(|p| p.get("text"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned)
+                        .or_else(|| req.text.clone());
+                    if fb_text.is_none() {
+                        return InvokeExtensionResult {
+                            ok: false,
+                            reason: Some("service_not_found".into()),
+                            error: None,
+                        };
+                    }
+                    fb_text
+                }
+            } else {
+                None
+            };
+
+            if let Some(svc) = explicit_service
+                && classic_service_text.is_none()
+            {
+                DispatchPlan::Service {
+                    service_name: svc,
+                    payload: req.payload.clone().unwrap_or(serde_json::Value::Null),
+                }
+            } else if classic_service_text.is_none()
+                && let Some(cmd_id) = explicit_cmd
+            {
                 if ext.commands.iter().any(|c| c.id == cmd_id)
                     && !m.prefs.is_command_disabled(&target_id, cmd_id)
                 {
@@ -2710,7 +2908,7 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                 } else {
                     DispatchPlan::Fail("command_not_found")
                 }
-            } else if req.text.is_none() {
+            } else if classic_service_text.is_none() && req.text.is_none() {
                 if let Some(cmd) = ext
                     .commands
                     .iter()
@@ -2721,7 +2919,9 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                     DispatchPlan::Fail("command_not_found")
                 }
             } else {
-                let text = req.text.clone().unwrap_or_default();
+                let text = classic_service_text
+                    .or_else(|| req.text.clone())
+                    .unwrap_or_default();
                 let effective_target = if req.target_hwnd != 0 {
                     req.target_hwnd
                 } else {
@@ -2847,6 +3047,23 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
         };
 
         match plan {
+            DispatchPlan::Service {
+                service_name,
+                payload,
+            } => {
+                let ok = LiveBackend.run_extension_service_with_depth(
+                    &target_id,
+                    &service_name,
+                    payload,
+                    req.target_hwnd,
+                    next_depth,
+                );
+                InvokeExtensionResult {
+                    ok,
+                    reason: (!ok).then(|| "service_not_found".into()),
+                    error: None,
+                }
+            }
             DispatchPlan::Command(cmd_id) => {
                 let ok = LiveBackend.run_extension_command_with_depth(
                     &target_id,

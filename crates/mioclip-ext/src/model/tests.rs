@@ -826,3 +826,28 @@ module: main.js
     );
     assert!(built.extension.lock_position_mode);
 }
+
+#[test]
+fn parses_and_normalizes_provides_capabilities() {
+    let loaded = crate::config::parse_str(
+        r#"name: Tool
+provides:
+  - OCR.Image
+  - translate.text
+  - " ocr.image "
+  - ""
+commands:
+  - id: open
+    title: Open
+module: main.js
+"#,
+        crate::config::Format::Yaml,
+        "Config.yaml",
+    )
+    .unwrap();
+    let built = Extension::from_value(&loaded.value).unwrap();
+    assert_eq!(
+        built.extension.provides,
+        vec!["ocr.image".to_string(), "translate.text".to_string()]
+    );
+}

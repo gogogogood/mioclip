@@ -665,6 +665,94 @@ pub fn run_module_command_with_callbacks<E>(
     }
 }
 
+/// Executes a declared cross-extension service (`exports.services[name]` or `exports.onService`).
+/// Returns `false` when the module does not implement the requested service.
+pub fn run_module_service_with_callbacks<E>(
+    ctx: &UiExecContext,
+    service_name: &str,
+    payload: &serde_json::Value,
+    on_feedback: E,
+) -> bool
+where
+    E: FnOnce(ActionFeedback),
+{
+    let app_name = ctx.process.strip_suffix(".exe").unwrap_or(&ctx.process);
+    let inv = mioclip_exec::Invocation {
+        full_text: &ctx.full_text,
+        matched: &ctx.matched,
+        html: None,
+        markdown: None,
+        options: &ctx.options,
+        boolean_options: Some(&ctx.boolean_options),
+        number_options: Some(&ctx.number_options),
+        item: ctx.item.as_ref(),
+        modifiers: Modifiers::default(),
+        can_paste: ctx.can_paste,
+        can_cut: ctx.can_cut,
+        app_name,
+        process: &ctx.process,
+        copy_shortcut: ctx.policy.copy_shortcut,
+        paste_shortcut: ctx.policy.paste_shortcut,
+        paste_settle_ms: ctx.policy.paste_settle_ms,
+    };
+    let res = mioclip_exec::with_extension_scope_full(
+        crate::settings::storage_dir(),
+        crate::settings::sync_storage_dir(),
+        crate::settings::secret_storage_dir(),
+        crate::settings::extension_data_dir(),
+        ctx.extension_id.clone(),
+        || {
+            mioclip_exec::host_bridge::with_target_hwnd(ctx.target_hwnd, || {
+                mioclip_exec::module_rt::execute_module_service(
+                    &ctx.script_source,
+                    ctx.base_dir.as_deref(),
+                    service_name,
+                    payload,
+                    Some(&ctx.secret_options),
+                    &inv,
+                )
+            })
+        },
+    );
+    match res {
+        Ok(Some(mioclip_exec::Effect::ShowUi(doc))) => {
+            on_feedback(ActionFeedback::Ui { doc });
+            true
+        }
+        Ok(Some(mioclip_exec::Effect::ShowResult {
+            text,
+            pastable,
+            large,
+            preview,
+            window,
+        })) => {
+            on_feedback(ActionFeedback::Result {
+                text,
+                pastable,
+                large,
+                preview,
+                window,
+            });
+            true
+        }
+        Ok(Some(mioclip_exec::Effect::ShowStatus { ok: false })) => {
+            on_feedback(ActionFeedback::Error {
+                message: String::new(),
+            });
+            true
+        }
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(mioclip_exec::ExecError::Cancelled) => true,
+        Err(e) => {
+            on_feedback(ActionFeedback::Error {
+                message: e.to_string(),
+            });
+            true
+        }
+    }
+}
+
 /// Dispatches a custom extension settings UI open (`event = None`) or interaction
 /// (`event = Some(ev)`) statelessly to a JS module extension.
 pub fn run_settings_ui_with_callbacks<E>(

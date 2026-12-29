@@ -51,6 +51,8 @@ pub struct ExtensionSummaryInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub has_actions: bool,
+    #[serde(default)]
+    pub provides: Vec<String>,
     pub commands: Vec<ExtensionCommandInfo>,
 }
 
@@ -58,6 +60,10 @@ pub struct ExtensionSummaryInfo {
 #[serde(rename_all = "camelCase")]
 pub struct InvokeExtensionRequest {
     pub extension_id: String,
+    #[serde(default)]
+    pub service: Option<String>,
+    #[serde(default)]
+    pub payload: Option<serde_json::Value>,
     #[serde(default)]
     pub text: Option<String>,
     #[serde(default)]

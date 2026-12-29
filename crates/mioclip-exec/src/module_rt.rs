@@ -1190,6 +1190,68 @@ if (!__shown && __ret && typeof __ret === "object" && (__ret.blocks || __ret.hea
     Ok(outcome_to_card_effect(outcome, inv.can_paste))
 }
 
+const SERVICE_NOT_FOUND_SENTINEL: &str = "__MIOCLIP_SERVICE_NOT_FOUND__";
+
+/// Statelessly executes a declared cross-extension service entry
+/// (`exports.services[service_name](payload, options, context)` or
+/// `exports.onService(service_name, payload, options, context)`).
+/// Returns `Ok(None)` when the module does not implement the requested service.
+pub fn execute_module_service(
+    source: &ScriptSource,
+    base: Option<&Path>,
+    service_name: &str,
+    payload: &serde_json::Value,
+    _secret_options: Option<&std::collections::HashSet<String>>,
+    inv: &Invocation<'_>,
+) -> Result<Option<Effect>, ExecError> {
+    let transformed = prepare_module_source(source, base)?;
+    let module_json = serde_json::to_string(&transformed).unwrap_or_else(|_| "\"\"".into());
+    let svc_json = serde_json::to_string(service_name).unwrap_or_else(|_| "\"\"".into());
+    let payload_json = serde_json::to_string(payload).unwrap_or_else(|_| "null".into());
+
+    let wrapper = format!(
+        r#"
+var module = {{ exports: {{}} }};
+var exports = module.exports;
+globalThis.defineExtension = function(def) {{ module.exports = def; return def; }};
+{MODULE_HELPERS_JS}
+eval({module_json});
+var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
+var __svcName = {svc_json};
+var __payload = {payload_json};
+var __shown = false;
+var __origShow = mioclip.showUI;
+var __wrappedShow = function(d) {{
+    __shown = true;
+    return __origShow(d);
+}};
+mioclip.showUI = __wrappedShow;
+if (typeof popclip === "object" && popclip) popclip.showUI = __wrappedShow;
+var __ret = null;
+if (__def && __def.services && typeof __def.services[__svcName] === "function") {{
+    __ret = await __def.services[__svcName](__payload, mioclip.options, mioclip.context);
+}} else if (__def && typeof __def.onService === "function") {{
+    __ret = await __def.onService(__svcName, __payload, mioclip.options, mioclip.context);
+}} else {{
+    return "{SERVICE_NOT_FOUND_SENTINEL}";
+}}
+if (!__shown && __ret && typeof __ret === "object" && (__ret.blocks || __ret.header || __ret.footer)) {{
+    __origShow(__ret);
+}}
+"#
+    );
+
+    let outcome = javascript::run_outcome(&ScriptSource::Inline(wrapper), base, None, inv)?;
+    if outcome.text.as_deref() == Some(SERVICE_NOT_FOUND_SENTINEL)
+        && !outcome.explicit_show
+        && outcome.show_ui.is_none()
+        && outcome.show_image.is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(outcome_to_card_effect(outcome, inv.can_paste)))
+}
+
 /// Statelessly opens an extension's custom settings UI (`exports.settingsUI`)
 /// or dispatches a settings UI event (`exports.onSettingsAction` / `exports.onUIAction`).
 pub fn execute_module_settings_ui(
@@ -2944,5 +3006,60 @@ module.exports = {
         assert!(!items[1].show_title);
         assert!(items[2].show_title);
         assert!(items[2].children[0].show_title);
+    }
+
+    #[test]
+    fn execute_module_service_routes_multiple_capabilities_and_missing() {
+        let src = ScriptSource::Inline(
+            r#"
+module.exports = {
+  services: {
+    "ocr.image"(payload) {
+      mioclip.showText("OCR:" + (payload && payload.imagePath ? payload.imagePath : ""));
+    },
+    "translate.text"(payload) {
+      mioclip.showText("TR:" + (payload && payload.text ? payload.text : ""));
+    }
+  }
+};
+"#
+            .into(),
+        );
+        let opts = HashMap::new();
+        let inv = test_inv("", &opts);
+        let r1 = super::execute_module_service(
+            &src,
+            None,
+            "ocr.image",
+            &serde_json::json!({ "imagePath": "C:/a.png" }),
+            None,
+            &inv,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(r1, Effect::ShowResult { text, .. } if text == "OCR:C:/a.png"));
+
+        let r2 = super::execute_module_service(
+            &src,
+            None,
+            "translate.text",
+            &serde_json::json!({ "text": "hello" }),
+            None,
+            &inv,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(r2, Effect::ShowResult { text, .. } if text == "TR:hello"));
+
+        let r3 = super::execute_module_service(
+            &src,
+            None,
+            "unknown.cap",
+            &serde_json::Value::Null,
+            None,
+            &inv,
+        )
+        .unwrap();
+        assert!(r3.is_none());
     }
 }

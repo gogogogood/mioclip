@@ -1246,6 +1246,7 @@ mod tests {
                 description: None,
                 platforms: Vec::new(),
                 entitlements: Vec::new(),
+                provides: Vec::new(),
                 events: Vec::new(),
                 commands: cmds,
                 position_mode: None,

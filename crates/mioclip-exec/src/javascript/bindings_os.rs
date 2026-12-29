@@ -199,11 +199,21 @@ pub(super) fn register_os_and_process_bindings<'js>(
         .set("__mioclip_native_clip_write_files", clip_write_files_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
-    let ext_list_fn = Function::new(ctx.clone(), || -> String {
+    let ext_list_fn = Function::new(ctx.clone(), |provides_filter: String| -> String {
         let Some(bridge) = crate::host_bridge::current_host_action_bridge() else {
             return "[]".to_owned();
         };
-        serde_json::to_string(&bridge.list_extensions()).unwrap_or_else(|_| "[]".to_owned())
+        let filter = provides_filter.trim();
+        let list = if filter.is_empty() {
+            bridge.list_extensions()
+        } else {
+            bridge
+                .list_extensions()
+                .into_iter()
+                .filter(|ext| ext.provides.iter().any(|p| p.eq_ignore_ascii_case(filter)))
+                .collect()
+        };
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned())
     })
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
@@ -231,6 +241,11 @@ pub(super) fn register_os_and_process_bindings<'js>(
         let parsed = serde_json::from_str::<serde_json::Value>(&opts_json).unwrap_or_default();
         let req = crate::host_bridge::InvokeExtensionRequest {
             extension_id: ext_id,
+            service: parsed
+                .get("service")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+            payload: parsed.get("payload").cloned(),
             text: parsed
                 .get("text")
                 .and_then(|v| v.as_str())

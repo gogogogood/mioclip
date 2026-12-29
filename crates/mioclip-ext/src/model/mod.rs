@@ -409,6 +409,7 @@ pub struct Extension {
     pub description: Option<String>,
     pub platforms: Vec<Platform>,
     pub entitlements: Vec<String>,
+    pub provides: Vec<String>,
     pub events: Vec<String>,
     pub commands: Vec<ExtensionCommand>,
     pub position_mode: Option<WindowPositionMode>,
@@ -527,6 +528,7 @@ impl Extension {
                 description: localized(root.get("description")),
                 platforms,
                 entitlements: string_list(root.get("entitlements")),
+                provides: normalize_provides(root.get("provides")),
                 events: string_list(root.get("events")),
                 commands: build_commands(root, &mut warnings),
                 position_mode: match root.get("position mode").and_then(Value::as_str) {
@@ -1407,6 +1409,17 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
         Some(Value::String(one)) => vec![one.clone()],
         _ => Vec::new(),
     }
+}
+
+fn normalize_provides(value: Option<&Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in string_list(value) {
+        let norm = raw.trim().to_ascii_lowercase();
+        if !norm.is_empty() && !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

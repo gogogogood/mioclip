@@ -601,3 +601,57 @@ mioclip://install-extension?name=<NAME>&data=<ENCODED_YAML_SNIPPET>
 * **参数说明**：
   * `data`：经过 URL 编码的完整 YAML 扩展配置文本。
 * **行为**：客户端接收到协议后直接在内存中解析并写入用户扩展目录，提示用户安装成功。
+
+---
+
+## 10. 跨扩展能力声明与服务调用 (`provides` / `services`)
+
+从 0.7.0 起，扩展可通过极简的「能力契约 + 服务入口」规范实现松耦合发现与结构化调用，**不污染划词动作条也不占用快捷工具栏**。
+
+### 10.1 在 `Config.yaml` 中声明能力 (`provides`)
+使用小写点分命名（`domain.action`），支持同时声明多项能力：
+```yaml
+provides:
+  - ocr.image
+  - translate.text
+```
+宿主对 `provides` 仅做 trim、小写归一化与去重透传，不硬编码具体业务能力名。
+
+### 10.2 在 `main.js` 中导出 `services`
+`provides` 中的每个能力名与 `module.exports.services` 中的函数键 **1 对 1 对应**（与 `commands: { id() {} }` 一致）：
+```javascript
+module.exports = {
+  services: {
+    "ocr.image"(payload, options, context) {
+      return handleRecognizeFile(payload && payload.imagePath);
+    },
+    "translate.text"(payload, options, context) {
+      return handleTranslate(payload && payload.text, payload && payload.to);
+    }
+  }
+};
+```
+也支持统一的 `onService(name, payload, options, context)` 兜底入口。对于无 `module.js` 的经典 YAML `actions:` 扩展，只要声明了 `provides`，宿主在收到 `service` 调用时会自动把 `payload.text`（或 `text`）映射到其动作匹配。
+
+### 10.3 发现与调用 API
+```javascript
+// 1. 精确发现声明了某能力的已启用扩展（每项含 provides: string[]）
+const ocrExts = mioclip.extensions.list({ provides: "ocr.image" });
+
+// 2. 结构化调用对应能力服务
+const res = mioclip.extensions.invoke(targetExtId, {
+  service: "ocr.image",
+  payload: { imagePath: "/path/to/image.png" }
+});
+```
+常见失败 `reason`：`not_installed`、`disabled`、`service_not_found`、`command_not_found`、`no_matching_action`、`depth_limit`。
+
+### 10.4 推荐标准能力与 Payload 约定
+| 能力名 | 推荐 `payload` | 说明 |
+| :--- | :--- | :--- |
+| `ocr.image` | `{ imagePath: string, language?: string }` | 识别本地图片文件文字 |
+| `translate.text` | `{ text: string, from?: string, to?: string }` | 翻译文本 |
+| `text.edit` | `{ text: string }` | 打开文本拆词/编辑工作台 |
+| `ai.ask` | `{ text: string, prompt?: string }` | AI 问答 / 润色 |
+| `tts.speak` | `{ text: string, lang?: string }` | 文本朗读 |
+| `image.upload` | `{ imagePath: string }` | 图床上传 |
