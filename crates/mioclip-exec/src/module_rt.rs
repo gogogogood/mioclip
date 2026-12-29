@@ -1191,23 +1191,36 @@ if (!__shown && __ret && typeof __ret === "object" && (__ret.blocks || __ret.hea
 }
 
 const SERVICE_NOT_FOUND_SENTINEL: &str = "__MIOCLIP_SERVICE_NOT_FOUND__";
+const SERVICE_DATA_SENTINEL: &str = "__MIOCLIP_SERVICE_DATA_V1__:";
+
+/// Result of executing a cross-extension service entry.
+#[derive(Debug)]
+pub struct ServiceRunOutcome {
+    pub effect: Effect,
+    pub data: Option<serde_json::Value>,
+}
 
 /// Statelessly executes a declared cross-extension service entry
 /// (`exports.services[service_name](payload, options, context)` or
 /// `exports.onService(service_name, payload, options, context)`).
 /// Returns `Ok(None)` when the module does not implement the requested service.
+#[allow(clippy::too_many_arguments)]
 pub fn execute_module_service(
     source: &ScriptSource,
     base: Option<&Path>,
     service_name: &str,
     payload: &serde_json::Value,
+    caller_extension_id: Option<&str>,
+    service_mode: &str,
     _secret_options: Option<&std::collections::HashSet<String>>,
     inv: &Invocation<'_>,
-) -> Result<Option<Effect>, ExecError> {
+) -> Result<Option<ServiceRunOutcome>, ExecError> {
     let transformed = prepare_module_source(source, base)?;
     let module_json = serde_json::to_string(&transformed).unwrap_or_else(|_| "\"\"".into());
     let svc_json = serde_json::to_string(service_name).unwrap_or_else(|_| "\"\"".into());
     let payload_json = serde_json::to_string(payload).unwrap_or_else(|_| "null".into());
+    let caller_json = serde_json::to_string(&caller_extension_id).unwrap_or_else(|_| "null".into());
+    let mode_json = serde_json::to_string(service_mode).unwrap_or_else(|_| "\"invoke\"".into());
 
     let wrapper = format!(
         r#"
@@ -1218,7 +1231,16 @@ globalThis.defineExtension = function(def) {{ module.exports = def; return def; 
 eval({module_json});
 var __def = (module.exports && module.exports.default) ? module.exports.default : module.exports;
 var __svcName = {svc_json};
+var __svcLower = String(__svcName || "").toLowerCase();
 var __payload = {payload_json};
+var __callerId = {caller_json};
+var __svcMode = {mode_json};
+mioclip.context.callerExtensionId = __callerId;
+mioclip.context.serviceMode = __svcMode;
+if (typeof popclip === "object" && popclip && popclip.context) {{
+    popclip.context.callerExtensionId = __callerId;
+    popclip.context.serviceMode = __svcMode;
+}}
 var __shown = false;
 var __origShow = mioclip.showUI;
 var __wrappedShow = function(d) {{
@@ -1227,9 +1249,23 @@ var __wrappedShow = function(d) {{
 }};
 mioclip.showUI = __wrappedShow;
 if (typeof popclip === "object" && popclip) popclip.showUI = __wrappedShow;
-var __ret = null;
-if (__def && __def.services && typeof __def.services[__svcName] === "function") {{
-    __ret = await __def.services[__svcName](__payload, mioclip.options, mioclip.context);
+var __fn = null;
+if (__def && __def.services && typeof __def.services === "object") {{
+    if (typeof __def.services[__svcName] === "function") {{
+        __fn = __def.services[__svcName];
+    }} else {{
+        var __skeys = Object.keys(__def.services);
+        for (var __si = 0; __si < __skeys.length; __si++) {{
+            if (__skeys[__si].toLowerCase() === __svcLower && typeof __def.services[__skeys[__si]] === "function") {{
+                __fn = __def.services[__skeys[__si]];
+                break;
+            }}
+        }}
+    }}
+}}
+var __ret;
+if (__fn) {{
+    __ret = await __fn(__payload, mioclip.options, mioclip.context);
 }} else if (__def && typeof __def.onService === "function") {{
     __ret = await __def.onService(__svcName, __payload, mioclip.options, mioclip.context);
 }} else {{
@@ -1237,11 +1273,16 @@ if (__def && __def.services && typeof __def.services[__svcName] === "function") 
 }}
 if (!__shown && __ret && typeof __ret === "object" && (__ret.blocks || __ret.header || __ret.footer)) {{
     __origShow(__ret);
+}} else if (!__shown && typeof __ret !== "undefined") {{
+    var __ser = JSON.stringify(__ret);
+    if (typeof __ser === "string") {{
+        return "{SERVICE_DATA_SENTINEL}" + __ser;
+    }}
 }}
 "#
     );
 
-    let outcome = javascript::run_outcome(&ScriptSource::Inline(wrapper), base, None, inv)?;
+    let mut outcome = javascript::run_outcome(&ScriptSource::Inline(wrapper), base, None, inv)?;
     if outcome.text.as_deref() == Some(SERVICE_NOT_FOUND_SENTINEL)
         && !outcome.explicit_show
         && outcome.show_ui.is_none()
@@ -1249,7 +1290,22 @@ if (!__shown && __ret && typeof __ret === "object" && (__ret.blocks || __ret.hea
     {
         return Ok(None);
     }
-    Ok(Some(outcome_to_card_effect(outcome, inv.can_paste)))
+    let data = if !outcome.explicit_show
+        && outcome.show_ui.is_none()
+        && outcome.show_image.is_none()
+        && let Some(raw) = outcome.text.as_deref()
+        && let Some(json_str) = raw.strip_prefix(SERVICE_DATA_SENTINEL)
+    {
+        let parsed = serde_json::from_str::<serde_json::Value>(json_str).ok();
+        outcome.text = None;
+        parsed
+    } else {
+        None
+    };
+    Ok(Some(ServiceRunOutcome {
+        effect: outcome_to_card_effect(outcome, inv.can_paste),
+        data,
+    }))
 }
 
 /// Statelessly opens an extension's custom settings UI (`exports.settingsUI`)
@@ -3014,7 +3070,10 @@ module.exports = {
             r#"
 module.exports = {
   services: {
-    "ocr.image"(payload) {
+    "ocr.Image"(payload, _opts, ctx) {
+      if (ctx.serviceMode === "call") {
+        return { text: "OCR:" + payload.imagePath, caller: ctx.callerExtensionId, mode: ctx.serviceMode };
+      }
       mioclip.showText("OCR:" + (payload && payload.imagePath ? payload.imagePath : ""));
     },
     "translate.text"(payload) {
@@ -3027,17 +3086,39 @@ module.exports = {
         );
         let opts = HashMap::new();
         let inv = test_inv("", &opts);
+        // Case-insensitive lookup + invoke UI mode
         let r1 = super::execute_module_service(
             &src,
             None,
             "ocr.image",
             &serde_json::json!({ "imagePath": "C:/a.png" }),
+            Some("com.caller.app"),
+            "invoke",
             None,
             &inv,
         )
         .unwrap()
         .unwrap();
-        assert!(matches!(r1, Effect::ShowResult { text, .. } if text == "OCR:C:/a.png"));
+        assert!(matches!(r1.effect, Effect::ShowResult { text, .. } if text == "OCR:C:/a.png"));
+        assert!(r1.data.is_none());
+
+        // Async request-response call mode returning structured JSON data + caller context
+        let r1_call = super::execute_module_service(
+            &src,
+            None,
+            "ocr.image",
+            &serde_json::json!({ "imagePath": "C:/b.png" }),
+            Some("com.caller.app"),
+            "call",
+            None,
+            &inv,
+        )
+        .unwrap()
+        .unwrap();
+        let data = r1_call.data.expect("expected structured data");
+        assert_eq!(data["text"], "OCR:C:/b.png");
+        assert_eq!(data["caller"], "com.caller.app");
+        assert_eq!(data["mode"], "call");
 
         let r2 = super::execute_module_service(
             &src,
@@ -3045,17 +3126,21 @@ module.exports = {
             "translate.text",
             &serde_json::json!({ "text": "hello" }),
             None,
+            "invoke",
+            None,
             &inv,
         )
         .unwrap()
         .unwrap();
-        assert!(matches!(r2, Effect::ShowResult { text, .. } if text == "TR:hello"));
+        assert!(matches!(r2.effect, Effect::ShowResult { text, .. } if text == "TR:hello"));
 
         let r3 = super::execute_module_service(
             &src,
             None,
             "unknown.cap",
             &serde_json::Value::Null,
+            None,
+            "call",
             None,
             &inv,
         )

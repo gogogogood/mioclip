@@ -241,6 +241,7 @@ pub(super) fn register_os_and_process_bindings<'js>(
         let parsed = serde_json::from_str::<serde_json::Value>(&opts_json).unwrap_or_default();
         let req = crate::host_bridge::InvokeExtensionRequest {
             extension_id: ext_id,
+            caller_extension_id: crate::current_extension_id(),
             service: parsed
                 .get("service")
                 .and_then(|v| v.as_str())
@@ -258,6 +259,7 @@ pub(super) fn register_os_and_process_bindings<'js>(
                 .get("actionId")
                 .and_then(|v| v.as_str())
                 .map(str::to_owned),
+            timeout_ms: None,
             target_hwnd: crate::host_bridge::current_target_hwnd(),
         };
         let res = bridge.invoke_extension(req);

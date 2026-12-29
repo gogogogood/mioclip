@@ -605,6 +605,9 @@ pub(super) fn run_outcome(
                                 (id, "screenCapture", v.to_string())
                             }
                             AsyncTaskResult::Ocr(id, v) => (id, "ocr", v.to_string()),
+                            AsyncTaskResult::ExtensionCall(id, v) => {
+                                (id, "extCall", v.to_string())
+                            }
                             AsyncTaskResult::Sleep(id) => (id, "sleep", String::new()),
                         };
                         if let Err(e) = resolve_fn.call::<_, Value>((id as f64, kind, payload)) {

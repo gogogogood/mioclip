@@ -888,6 +888,16 @@ globalThis.mioclip = {{
                 String(extId == null ? "" : extId),
                 JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
             ));
+        }},
+        call: function(extId, opts) {{
+            return new Promise(function(resolve, reject) {{
+                var id = __mioclip_native_extensions_call_async(
+                    String(extId == null ? "" : extId),
+                    JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+                );
+                if (id < 0) {{ reject(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                __mioclip_pending_tasks[id] = {{ resolve: resolve, reject: reject }};
+            }});
         }}
     }},
     net: {{
@@ -1184,6 +1194,10 @@ globalThis.__mioclip_resolve_task = function(id, kind, rawJson) {{
         return;
     }}
     var res = JSON.parse(rawJson);
+    if (kind === "extCall") {{
+        entry.resolve(res);
+        return;
+    }}
     if (res.error) {{
         entry.reject(new Error(res.error));
         return;

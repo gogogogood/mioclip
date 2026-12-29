@@ -69,6 +69,7 @@ pub(super) enum AsyncTaskResult {
     Dialog(u64, serde_json::Value),
     ScreenCapture(u64, serde_json::Value),
     Ocr(u64, serde_json::Value),
+    ExtensionCall(u64, serde_json::Value),
     Sleep(u64),
 }
 

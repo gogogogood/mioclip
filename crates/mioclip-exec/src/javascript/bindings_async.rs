@@ -592,11 +592,11 @@ pub(super) fn register_async_bindings<'js>(
         .set("__mioclip_native_screen_capture_async", screen_capture_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
-    let ocr_tx = async_tx;
-    let ocr_pending = pending_async;
-    let ocr_next = next_async_id;
-    let ocr_cancel = async_cancel;
-    let ocr_ext = ext_cancel;
+    let ocr_tx = async_tx.clone();
+    let ocr_pending = Rc::clone(&pending_async);
+    let ocr_next = Rc::clone(&next_async_id);
+    let ocr_cancel = Arc::clone(&async_cancel);
+    let ocr_ext = ext_cancel.clone();
     let ocr_fn = Function::new(
         ctx.clone(),
         move |raw_path: String, opts_json: String| -> f64 {
@@ -659,6 +659,103 @@ pub(super) fn register_async_bindings<'js>(
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_ocr_async", ocr_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let ec_tx = async_tx;
+    let ec_pending = pending_async;
+    let ec_next = next_async_id;
+    let ec_cancel = async_cancel;
+    let ec_ext = ext_cancel;
+    let ec_deadline = deadline_ms;
+    let ext_call_fn = Function::new(
+        ctx.clone(),
+        move |ext_id: String, opts_json: String| -> f64 {
+            if *ec_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+                return -1.0;
+            }
+            let id = ec_next.get();
+            ec_next.set(id + 1);
+            *ec_pending.borrow_mut() += 1;
+
+            let depth = crate::host_bridge::current_invoke_depth();
+            if depth >= crate::host_bridge::MAX_EXTENSION_INVOKE_DEPTH {
+                let _ = ec_tx.send(AsyncTaskResult::ExtensionCall(
+                    id,
+                    serde_json::json!({
+                        "ok": false,
+                        "reason": "depth_limit",
+                        "error": "maximum cross-extension invoke depth exceeded"
+                    }),
+                ));
+                return id as f64;
+            }
+            let Some(bridge) = crate::host_bridge::current_host_action_bridge() else {
+                let _ = ec_tx.send(AsyncTaskResult::ExtensionCall(
+                    id,
+                    serde_json::json!({
+                        "ok": false,
+                        "reason": "unsupported"
+                    }),
+                ));
+                return id as f64;
+            };
+            let parsed = serde_json::from_str::<serde_json::Value>(&opts_json).unwrap_or_default();
+            let timeout_ms = parsed
+                .get("timeout")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.clamp(1, MAX_FETCH_TIMEOUT.as_millis() as u64))
+                .unwrap_or(30_000);
+            let call_deadline_ms =
+                (started.elapsed() + Duration::from_millis(timeout_ms) + Duration::from_secs(5))
+                    .min(MAX_TOTAL_SCRIPT_TIMEOUT)
+                    .as_millis() as u64;
+            ec_deadline.fetch_max(call_deadline_ms, Ordering::Relaxed);
+            let req = crate::host_bridge::InvokeExtensionRequest {
+                extension_id: ext_id,
+                caller_extension_id: crate::current_extension_id(),
+                service: parsed
+                    .get("service")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned),
+                payload: parsed.get("payload").cloned(),
+                text: parsed
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned),
+                command_id: parsed
+                    .get("commandId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned),
+                action_id: parsed
+                    .get("actionId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned),
+                timeout_ms: Some(timeout_ms),
+                target_hwnd: crate::host_bridge::current_target_hwnd(),
+            };
+            let tx_w = ec_tx.clone();
+            let ac_w = Arc::clone(&ec_cancel);
+            let ec_w = ec_ext.clone();
+            let _ = std::thread::Builder::new()
+                .name("mioclip-js-ext-call".into())
+                .spawn(move || {
+                    let res =
+                        crate::host_bridge::with_invoke_depth(depth, || bridge.call_extension(req));
+                    if ac_w.load(Ordering::Acquire)
+                        || ec_w.as_ref().is_some_and(|f| f.load(Ordering::Acquire))
+                    {
+                        return;
+                    }
+                    let val = serde_json::to_value(res)
+                        .unwrap_or_else(|_| serde_json::json!({ "ok": false }));
+                    let _ = tx_w.send(AsyncTaskResult::ExtensionCall(id, val));
+                });
+            id as f64
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_extensions_call_async", ext_call_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     Ok(())

@@ -177,7 +177,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.crypto` | `object` | 原生加密与哈希 API：`hash(algo, data, encoding?)`、`hmac(algo, key, data, encodingOrOpts?, keyEncoding?)`（算法支持 `md5`/`sha1`/`sha256`/`sha512`，`keyEncoding` 支持 `"utf8"`/`"hex"`/`"base64"` 二进制密钥）、`uuid()`、`randomBytes(len, encoding?)` |
 | `mioclip.screen.captureRegion(opts?)` | `function(): Promise<{ path, width, height, bytes } \| null>` | **异步 Promise** 跨平台交互式区域截图（Windows / macOS）；取消返回 `null`，自动处理窗口层级防误弹主界面 |
 | `mioclip.ocr.recognize(imagePath, opts?)` | `function(path, opts?): Promise<{ text, lines, language }>` | **异步 Promise** 系统原生离线 OCR（Windows WinRT 含暗色背景反色预处理 / macOS 13+ Apple Vision） |
-| `mioclip.extensions.list(filter?)` / `invoke(extId, opts?)` | `function` | 跨扩展能力发现与松耦合调用（支持 `{ provides }` 过滤与 `{ service, payload }` 结构化调用），详见第 10 节 |
+| `mioclip.extensions.list(filter?)` / `invoke(extId, opts?)` / `call(extId, opts?)` | `function` | 跨扩展能力发现与松耦合调用（`list` 返回项含 `version` 与 `provides`；`invoke` 用于打开对方 UI/气泡；`await call(...)` 用于获取服务返回的 JSON/文本数据），详见第 10 节 |
 | `mioclip.net.resolveMirrorUrls(url)` | `function(url): string[]` | 按客户端「下载镜像」设置解析候选 URL 列表（镜像优先 + 原始地址保底） |
 | `mioclip.notify(titleOrOpts, body?)` | `function(title \| { title, body }, body?): boolean` | 非阻塞发送跨平台系统通知（别名 `popclip.notify`；`title ≤ 128`、`body ≤ 512`，5 秒最多 5 条防刷屏限流；Windows WinRT Toast / macOS `osascript` / Linux `notify-send`） |
 | `mioclip.triggerActions(text)` | `function(text: string): boolean` | 将非空文本交给划词动作条弹出处理 |
@@ -646,16 +646,27 @@ module.exports = {
 
 ### 10.3 发现与调用 API
 ```javascript
-// 1. 精确发现声明了某能力的已启用扩展（每项含 provides: string[]）
+// 1. 精确发现声明了某能力的已启用扩展（每项含 id/name/version/icon/hasActions/provides/commands）
 const ocrExts = mioclip.extensions.list({ provides: "ocr.image" });
 
-// 2. 结构化调用对应能力服务
+// 2. 弹窗/气泡型调用（fire-and-forget）：目标需在 Config.yaml 严格声明对应 provides
 const res = mioclip.extensions.invoke(targetExtId, {
   service: "ocr.image",
   payload: { imagePath: "/path/to/image.png" }
 });
+
+// 3. 数据管道型调用（请求-响应）：获取服务 return 的 JSON/文本结果（Promise，绝不 reject，统一返回 { ok, data?, reason?, error? }）
+const out = await mioclip.extensions.call(targetExtId, {
+  service: "ocr.image",
+  payload: { imagePath: "/path/to/image.png" },
+  timeout: 30000 // 可选，默认 30s，上限 60s
+});
+if (out.ok) {
+  console.log(out.data);
+}
 ```
-常见失败 `reason`：`not_installed`、`disabled`、`service_not_found`、`command_not_found`、`no_matching_action`、`depth_limit`。
+被调方会在 `context` 中收到 `callerExtensionId`（调用方扩展 ID，宿主/外部调用时为 `null`）与 `serviceMode`（`"invoke"` 或 `"call"`），可据此区分弹窗或纯数据返回。`services` 键名匹配大小写不敏感。
+常见失败 `reason`：`not_installed`、`disabled`、`service_not_found`、`command_not_found`、`no_matching_action`、`invalid_service`、`cancelled`、`execution_error`、`depth_limit`。
 
 ### 10.4 推荐标准能力与 Payload 约定
 | 能力名 | 推荐 `payload` | 说明 |

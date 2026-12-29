@@ -2423,6 +2423,7 @@ impl LiveBackend {
         ext_id: &str,
         service_name: &str,
         payload: serde_json::Value,
+        caller_extension_id: Option<String>,
         target_hwnd: isize,
         invoke_depth: u32,
     ) -> bool {
@@ -2529,6 +2530,7 @@ impl LiveBackend {
                             &ctx,
                             &svc_name,
                             &payload,
+                            caller_extension_id.as_deref(),
                             move |fb| {
                                 if matches!(fb, action_runner::ActionFeedback::Ui { .. }) {
                                     emitted_cb.store(true, Ordering::Release);
@@ -2546,7 +2548,19 @@ impl LiveBackend {
                     })
                 });
                 if !found {
-                    tracing::warn!(ext = %ctx.extension_id, service = %svc_name, "service not implemented by module");
+                    let msg = format!(
+                        "Extension `{}` declared `{}` in Config.yaml but does not implement it",
+                        ctx.extension_id, svc_name
+                    );
+                    tracing::warn!("{msg}");
+                    deliver_feedback_with_bubble(
+                        Some(anchor),
+                        None,
+                        0,
+                        bubble_id,
+                        &cancel,
+                        action_runner::ActionFeedback::Error { message: msg },
+                    );
                 }
                 let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
                 if m.ui_cancels
@@ -2760,6 +2774,7 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
             out.push(mioclip_exec::ExtensionSummaryInfo {
                 id,
                 name: entry.name.clone(),
+                version: ext.version.clone(),
                 icon: ext.icon.clone(),
                 has_actions,
                 provides: ext.provides.clone(),
@@ -2777,20 +2792,15 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
 
         let depth = mioclip_exec::host_bridge::current_invoke_depth();
         if depth >= mioclip_exec::MAX_EXTENSION_INVOKE_DEPTH {
-            return InvokeExtensionResult {
-                ok: false,
-                reason: Some("depth_limit".into()),
-                error: Some("maximum cross-extension invoke depth exceeded".into()),
-            };
+            return InvokeExtensionResult::err(
+                "depth_limit",
+                Some("maximum cross-extension invoke depth exceeded".into()),
+            );
         }
 
         let target_id = req.extension_id.trim().to_owned();
         if target_id.is_empty() {
-            return InvokeExtensionResult {
-                ok: false,
-                reason: Some("invalid_extension_id".into()),
-                error: None,
-            };
+            return InvokeExtensionResult::err("invalid_extension_id", None);
         }
 
         let next_depth = depth + 1;
@@ -2826,25 +2836,13 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
         let plan = {
             let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
             let Some(entry) = m.entries.iter().find(|e| entry_id(e) == target_id) else {
-                return InvokeExtensionResult {
-                    ok: false,
-                    reason: Some("not_installed".into()),
-                    error: None,
-                };
+                return InvokeExtensionResult::err("not_installed", None);
             };
             if !entry.is_enabled() {
-                return InvokeExtensionResult {
-                    ok: false,
-                    reason: Some("disabled".into()),
-                    error: None,
-                };
+                return InvokeExtensionResult::err("disabled", None);
             }
             let Some(ext) = entry.extension.as_ref() else {
-                return InvokeExtensionResult {
-                    ok: false,
-                    reason: Some("invalid_extension".into()),
-                    error: None,
-                };
+                return InvokeExtensionResult::err("invalid_extension", None);
             };
 
             let explicit_service = req
@@ -2860,14 +2858,8 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                 .filter(|s| !s.is_empty());
 
             let classic_service_text = if let Some(svc) = explicit_service.as_deref() {
-                if !ext.provides.is_empty()
-                    && !ext.provides.iter().any(|p| p.eq_ignore_ascii_case(svc))
-                {
-                    return InvokeExtensionResult {
-                        ok: false,
-                        reason: Some("service_not_found".into()),
-                        error: None,
-                    };
+                if !ext.provides.iter().any(|p| p.eq_ignore_ascii_case(svc)) {
+                    return InvokeExtensionResult::err("service_not_found", None);
                 }
                 if find_module_script_source(&ext.actions).is_some() {
                     None
@@ -2880,11 +2872,7 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                         .map(str::to_owned)
                         .or_else(|| req.text.clone());
                     if fb_text.is_none() {
-                        return InvokeExtensionResult {
-                            ok: false,
-                            reason: Some("service_not_found".into()),
-                            error: None,
-                        };
+                        return InvokeExtensionResult::err("service_not_found", None);
                     }
                     fb_text
                 }
@@ -3056,13 +3044,14 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                     &target_id,
                     &service_name,
                     payload,
+                    req.caller_extension_id.clone(),
                     req.target_hwnd,
                     next_depth,
                 );
-                InvokeExtensionResult {
-                    ok,
-                    reason: (!ok).then(|| "service_not_found".into()),
-                    error: None,
+                if ok {
+                    InvokeExtensionResult::ok_void()
+                } else {
+                    InvokeExtensionResult::err("service_not_found", None)
                 }
             }
             DispatchPlan::Command(cmd_id) => {
@@ -3074,10 +3063,10 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                     next_depth,
                     false,
                 );
-                InvokeExtensionResult {
-                    ok,
-                    reason: (!ok).then(|| "command_failed".into()),
-                    error: None,
+                if ok {
+                    InvokeExtensionResult::ok_void()
+                } else {
+                    InvokeExtensionResult::err("command_failed", None)
                 }
             }
             DispatchPlan::Module {
@@ -3224,11 +3213,7 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                             m.detached_bubble_ids.remove(&bubble_id);
                         }
                     });
-                InvokeExtensionResult {
-                    ok: true,
-                    reason: None,
-                    error: None,
-                }
+                InvokeExtensionResult::ok_void()
             }
             DispatchPlan::Job { job, anchor } => {
                 let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3396,17 +3381,252 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
                             m.detached_bubble_ids.remove(&bubble_id);
                         }
                     });
-                InvokeExtensionResult {
-                    ok: true,
-                    reason: None,
-                    error: None,
+                InvokeExtensionResult::ok_void()
+            }
+            DispatchPlan::Fail(reason) => InvokeExtensionResult::err(reason, None),
+        }
+    }
+
+    fn call_extension(
+        &self,
+        req: mioclip_exec::InvokeExtensionRequest,
+    ) -> mioclip_exec::InvokeExtensionResult {
+        use mioclip_exec::InvokeExtensionResult;
+
+        ensure_host_bridge_and_events();
+        let depth = mioclip_exec::host_bridge::current_invoke_depth();
+        if depth >= mioclip_exec::MAX_EXTENSION_INVOKE_DEPTH {
+            return InvokeExtensionResult::err(
+                "depth_limit",
+                Some("maximum cross-extension invoke depth exceeded".into()),
+            );
+        }
+        let target_id = req.extension_id.trim().to_owned();
+        if target_id.is_empty() {
+            return InvokeExtensionResult::err("invalid_extension_id", None);
+        }
+        let Some(svc_name) = req
+            .service
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase)
+        else {
+            return InvokeExtensionResult::err("invalid_service", None);
+        };
+        let payload = req.payload.clone().unwrap_or(serde_json::Value::Null);
+        let next_depth = depth + 1;
+
+        enum CallPlan {
+            Module(Box<action_runner::UiExecContext>),
+            Classic {
+                offer: Box<Offer>,
+                full_text: String,
+                matched: String,
+                process: String,
+                policy: mioclip_core::manifest::ProcessActionPolicy,
+            },
+        }
+
+        let plan = {
+            let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(entry) = m.entries.iter().find(|e| entry_id(e) == target_id) else {
+                return InvokeExtensionResult::err("not_installed", None);
+            };
+            if !entry.is_enabled() {
+                return InvokeExtensionResult::err("disabled", None);
+            }
+            let Some(ext) = entry.extension.as_ref() else {
+                return InvokeExtensionResult::err("invalid_extension", None);
+            };
+            if !ext
+                .provides
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&svc_name))
+            {
+                return InvokeExtensionResult::err("service_not_found", None);
+            }
+
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let effective_target = if req.target_hwnd != 0
+                && !win::is_current_process_window(win::to_hwnd(req.target_hwnd))
+            {
+                req.target_hwnd
+            } else if m.last_source != 0
+                && !win::is_current_process_window(win::to_hwnd(m.last_source))
+            {
+                m.last_source
+            } else {
+                0
+            };
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            let effective_target = if req.target_hwnd != 0 {
+                req.target_hwnd
+            } else {
+                m.last_source
+            };
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let (process, policy) = if effective_target != 0 {
+                let snap = win::window_snapshot(win::to_hwnd(effective_target), None);
+                let pol = m.compiled_rules.action_policy_for_window(&snap);
+                (snap.process, pol)
+            } else {
+                (
+                    String::new(),
+                    mioclip_core::manifest::ProcessActionPolicy::default(),
+                )
+            };
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            let (process, policy) = (
+                String::new(),
+                mioclip_core::manifest::ProcessActionPolicy::default(),
+            );
+
+            if let Some(script_source) = find_module_script_source(&ext.actions) {
+                let stored = m.prefs.merged_extension_options_for(&target_id);
+                let options = catalog::resolve_extension_options(ext, stored.as_ref());
+                let boolean_options = catalog::resolve_boolean_options(ext);
+                let number_options = catalog::resolve_number_options(ext);
+                let secret_options = catalog::resolve_secret_options(ext);
+                let base_dir = (!entry.path.as_os_str().is_empty()).then(|| entry.path.clone());
+                m.stats
+                    .record_extension(&target_id, crate::backend::stats::LocalNow::now());
+                CallPlan::Module(Box::new(action_runner::UiExecContext {
+                    extension_id: target_id.clone(),
+                    base_dir,
+                    script_source,
+                    is_module: true,
+                    options,
+                    boolean_options,
+                    number_options,
+                    secret_options,
+                    item: None,
+                    full_text: String::new(),
+                    matched: String::new(),
+                    can_paste: true,
+                    can_cut: false,
+                    process,
+                    policy,
+                    target_hwnd: effective_target,
+                    command_id: None,
+                }))
+            } else {
+                let Some(text) = payload
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+                    .or_else(|| req.text.clone())
+                else {
+                    return InvokeExtensionResult::err("service_not_found", None);
+                };
+                let selection = mioclip_core::Selection {
+                    text: text.clone(),
+                    is_editable: false,
+                    process: process.clone(),
+                    hwnd: effective_target,
+                    method: mioclip_core::CaptureMethod::Clipboard,
+                    pos_level: mioclip_core::PosLevel::MouseSingle,
+                    ..Default::default()
+                };
+                fn collect_offers_for_ext(offers: &[Offer], target_id: &str, out: &mut Vec<Offer>) {
+                    for offer in offers {
+                        if offer.extension_id == target_id {
+                            out.push(offer.clone());
+                        }
+                        if let Some(children) = offer.folder_children.as_deref() {
+                            collect_offers_for_ext(children, target_id, out);
+                        }
+                    }
+                }
+                let mut ext_offers: Vec<Offer> = Vec::new();
+                collect_offers_for_ext(&m.actions, &target_id, &mut ext_offers);
+                let matched = catalog::match_actions(&selection, &ext_offers, &m.options);
+                let picked = matched
+                    .into_iter()
+                    .flatten()
+                    .find_map(|btn| match btn.target {
+                        LiveAction::Top(idx) => ext_offers.get(idx).cloned().map(|o| (o, btn)),
+                        LiveAction::Inline(ref o) => Some((o.as_ref().clone(), btn)),
+                        _ => None,
+                    });
+                let Some((offer, btn)) = picked else {
+                    return InvokeExtensionResult::err("no_matching_action", None);
+                };
+                m.stats
+                    .record_extension(&target_id, crate::backend::stats::LocalNow::now());
+                CallPlan::Classic {
+                    offer: Box::new(offer),
+                    full_text: btn.full_text,
+                    matched: btn.text,
+                    process,
+                    policy,
                 }
             }
-            DispatchPlan::Fail(reason) => InvokeExtensionResult {
-                ok: false,
-                reason: Some(reason.into()),
-                error: None,
-            },
+        };
+
+        match plan {
+            CallPlan::Module(ctx) => {
+                mioclip_exec::host_bridge::with_invoke_depth(next_depth, || {
+                    action_runner::call_module_service(
+                        &ctx,
+                        &svc_name,
+                        &payload,
+                        req.caller_extension_id.as_deref(),
+                    )
+                })
+            }
+            CallPlan::Classic {
+                offer,
+                full_text,
+                matched,
+                process,
+                policy,
+            } => {
+                let app_name = process.strip_suffix(".exe").unwrap_or(&process);
+                let invocation = mioclip_exec::Invocation {
+                    full_text: &full_text,
+                    matched: &matched,
+                    html: None,
+                    markdown: None,
+                    options: &offer.options,
+                    boolean_options: Some(&offer.boolean_options),
+                    number_options: Some(&offer.number_options),
+                    item: offer.item.as_deref(),
+                    modifiers: mioclip_ext::Modifiers::default(),
+                    can_paste: false,
+                    can_cut: false,
+                    app_name,
+                    process: &process,
+                    copy_shortcut: policy.copy_shortcut,
+                    paste_shortcut: policy.paste_shortcut,
+                    paste_settle_ms: policy.paste_settle_ms,
+                };
+                let res = mioclip_exec::with_extension_scope_full(
+                    mioclip_runtime::settings::storage_dir(),
+                    mioclip_runtime::settings::sync_storage_dir(),
+                    mioclip_runtime::settings::secret_storage_dir(),
+                    mioclip_runtime::settings::extension_data_dir(),
+                    offer.extension_id.clone(),
+                    || {
+                        mioclip_exec::host_bridge::with_invoke_depth(next_depth, || {
+                            mioclip_exec::run(&offer.action, &invocation)
+                        })
+                    },
+                );
+                match res {
+                    Ok(mioclip_exec::Effect::ShowResult { text, .. }) => {
+                        InvokeExtensionResult::ok_data(Some(serde_json::Value::String(text)))
+                    }
+                    Ok(mioclip_exec::Effect::ShowStatus { ok: false }) => {
+                        InvokeExtensionResult::err("execution_error", None)
+                    }
+                    Ok(_) => InvokeExtensionResult::ok_void(),
+                    Err(mioclip_exec::ExecError::Cancelled) => {
+                        InvokeExtensionResult::err("cancelled", Some("cancelled".into()))
+                    }
+                    Err(e) => InvokeExtensionResult::err("execution_error", Some(e.to_string())),
+                }
+            }
         }
     }
 

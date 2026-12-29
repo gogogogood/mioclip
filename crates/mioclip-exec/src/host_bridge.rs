@@ -49,6 +49,8 @@ pub struct ExtensionSummaryInfo {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub has_actions: bool,
     #[serde(default)]
@@ -61,6 +63,8 @@ pub struct ExtensionSummaryInfo {
 pub struct InvokeExtensionRequest {
     pub extension_id: String,
     #[serde(default)]
+    pub caller_extension_id: Option<String>,
+    #[serde(default)]
     pub service: Option<String>,
     #[serde(default)]
     pub payload: Option<serde_json::Value>,
@@ -71,17 +75,50 @@ pub struct InvokeExtensionRequest {
     #[serde(default)]
     pub action_id: Option<String>,
     #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
     pub target_hwnd: isize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvokeExtensionResult {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+impl InvokeExtensionResult {
+    pub fn ok_void() -> Self {
+        Self {
+            ok: true,
+            data: None,
+            reason: None,
+            error: None,
+        }
+    }
+
+    pub fn ok_data(data: Option<serde_json::Value>) -> Self {
+        Self {
+            ok: true,
+            data,
+            reason: None,
+            error: None,
+        }
+    }
+
+    pub fn err(reason: impl Into<String>, error: Option<String>) -> Self {
+        Self {
+            ok: false,
+            data: None,
+            reason: Some(reason.into()),
+            error,
+        }
+    }
 }
 
 pub trait HostActionBridge: Send + Sync + 'static {
@@ -112,11 +149,10 @@ pub trait HostActionBridge: Send + Sync + 'static {
         Vec::new()
     }
     fn invoke_extension(&self, _req: InvokeExtensionRequest) -> InvokeExtensionResult {
-        InvokeExtensionResult {
-            ok: false,
-            reason: Some("unsupported".into()),
-            error: None,
-        }
+        InvokeExtensionResult::err("unsupported", None)
+    }
+    fn call_extension(&self, _req: InvokeExtensionRequest) -> InvokeExtensionResult {
+        InvokeExtensionResult::err("unsupported", None)
     }
     fn resolve_mirror_urls(&self, url: &str) -> Vec<String> {
         vec![url.to_owned()]

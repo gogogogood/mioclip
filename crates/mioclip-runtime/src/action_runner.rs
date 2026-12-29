@@ -671,6 +671,7 @@ pub fn run_module_service_with_callbacks<E>(
     ctx: &UiExecContext,
     service_name: &str,
     payload: &serde_json::Value,
+    caller_extension_id: Option<&str>,
     on_feedback: E,
 ) -> bool
 where
@@ -708,6 +709,8 @@ where
                     ctx.base_dir.as_deref(),
                     service_name,
                     payload,
+                    caller_extension_id,
+                    "invoke",
                     Some(&ctx.secret_options),
                     &inv,
                 )
@@ -715,33 +718,35 @@ where
         },
     );
     match res {
-        Ok(Some(mioclip_exec::Effect::ShowUi(doc))) => {
-            on_feedback(ActionFeedback::Ui { doc });
-            true
-        }
-        Ok(Some(mioclip_exec::Effect::ShowResult {
-            text,
-            pastable,
-            large,
-            preview,
-            window,
-        })) => {
-            on_feedback(ActionFeedback::Result {
+        Ok(Some(out)) => match out.effect {
+            mioclip_exec::Effect::ShowUi(doc) => {
+                on_feedback(ActionFeedback::Ui { doc });
+                true
+            }
+            mioclip_exec::Effect::ShowResult {
                 text,
                 pastable,
                 large,
                 preview,
                 window,
-            });
-            true
-        }
-        Ok(Some(mioclip_exec::Effect::ShowStatus { ok: false })) => {
-            on_feedback(ActionFeedback::Error {
-                message: String::new(),
-            });
-            true
-        }
-        Ok(Some(_)) => true,
+            } => {
+                on_feedback(ActionFeedback::Result {
+                    text,
+                    pastable,
+                    large,
+                    preview,
+                    window,
+                });
+                true
+            }
+            mioclip_exec::Effect::ShowStatus { ok: false } => {
+                on_feedback(ActionFeedback::Error {
+                    message: String::new(),
+                });
+                true
+            }
+            _ => true,
+        },
         Ok(None) => false,
         Err(mioclip_exec::ExecError::Cancelled) => true,
         Err(e) => {
@@ -750,6 +755,80 @@ where
             });
             true
         }
+    }
+}
+
+/// Runs a cross-extension service in request-response `call` mode and returns
+/// its structured JSON/text result directly to the caller extension.
+pub fn call_module_service(
+    ctx: &UiExecContext,
+    service_name: &str,
+    payload: &serde_json::Value,
+    caller_extension_id: Option<&str>,
+) -> mioclip_exec::InvokeExtensionResult {
+    let app_name = ctx.process.strip_suffix(".exe").unwrap_or(&ctx.process);
+    let inv = mioclip_exec::Invocation {
+        full_text: &ctx.full_text,
+        matched: &ctx.matched,
+        html: None,
+        markdown: None,
+        options: &ctx.options,
+        boolean_options: Some(&ctx.boolean_options),
+        number_options: Some(&ctx.number_options),
+        item: ctx.item.as_ref(),
+        modifiers: Modifiers::default(),
+        can_paste: ctx.can_paste,
+        can_cut: ctx.can_cut,
+        app_name,
+        process: &ctx.process,
+        copy_shortcut: ctx.policy.copy_shortcut,
+        paste_shortcut: ctx.policy.paste_shortcut,
+        paste_settle_ms: ctx.policy.paste_settle_ms,
+    };
+    let res = mioclip_exec::with_extension_scope_full(
+        crate::settings::storage_dir(),
+        crate::settings::sync_storage_dir(),
+        crate::settings::secret_storage_dir(),
+        crate::settings::extension_data_dir(),
+        ctx.extension_id.clone(),
+        || {
+            mioclip_exec::host_bridge::with_target_hwnd(ctx.target_hwnd, || {
+                mioclip_exec::module_rt::execute_module_service(
+                    &ctx.script_source,
+                    ctx.base_dir.as_deref(),
+                    service_name,
+                    payload,
+                    caller_extension_id,
+                    "call",
+                    Some(&ctx.secret_options),
+                    &inv,
+                )
+            })
+        },
+    );
+    match res {
+        Ok(Some(out)) => {
+            if let Some(data) = out.data {
+                mioclip_exec::InvokeExtensionResult::ok_data(Some(data))
+            } else {
+                match out.effect {
+                    mioclip_exec::Effect::ShowResult { text, .. } => {
+                        mioclip_exec::InvokeExtensionResult::ok_data(Some(
+                            serde_json::Value::String(text),
+                        ))
+                    }
+                    mioclip_exec::Effect::ShowStatus { ok: false } => {
+                        mioclip_exec::InvokeExtensionResult::err("execution_error", None)
+                    }
+                    _ => mioclip_exec::InvokeExtensionResult::ok_void(),
+                }
+            }
+        }
+        Ok(None) => mioclip_exec::InvokeExtensionResult::err("service_not_found", None),
+        Err(mioclip_exec::ExecError::Cancelled) => {
+            mioclip_exec::InvokeExtensionResult::err("cancelled", Some("cancelled".into()))
+        }
+        Err(e) => mioclip_exec::InvokeExtensionResult::err("execution_error", Some(e.to_string())),
     }
 }
 

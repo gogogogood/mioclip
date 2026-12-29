@@ -1631,6 +1631,7 @@ fn js_extensions_screen_and_ocr_bridge() {
                 crate::ExtensionSummaryInfo {
                     id: "com.mioclip.extension.todo".into(),
                     name: "Todo".into(),
+                    version: Some("1.1.0".into()),
                     icon: Some("check-square".into()),
                     has_actions: true,
                     provides: vec!["ocr.image".into()],
@@ -1643,6 +1644,7 @@ fn js_extensions_screen_and_ocr_bridge() {
                 crate::ExtensionSummaryInfo {
                     id: "com.mioclip.extension.tr".into(),
                     name: "Translate".into(),
+                    version: Some("1.0.0".into()),
                     icon: Some("translate".into()),
                     has_actions: true,
                     provides: vec!["translate.text".into()],
@@ -1655,10 +1657,19 @@ fn js_extensions_screen_and_ocr_bridge() {
             req: crate::InvokeExtensionRequest,
         ) -> crate::InvokeExtensionResult {
             self.invoked.lock().unwrap().push(req);
-            crate::InvokeExtensionResult {
-                ok: true,
-                reason: None,
-                error: None,
+            crate::InvokeExtensionResult::ok_void()
+        }
+        fn call_extension(
+            &self,
+            req: crate::InvokeExtensionRequest,
+        ) -> crate::InvokeExtensionResult {
+            if req.service.as_deref() == Some("ocr.image") {
+                crate::InvokeExtensionResult::ok_data(Some(serde_json::json!({
+                    "text": "hello from service",
+                    "caller": req.caller_extension_id
+                })))
+            } else {
+                crate::InvokeExtensionResult::err("service_not_found", None)
             }
         }
     }
@@ -1682,9 +1693,16 @@ fn js_extensions_screen_and_ocr_bridge() {
             payload: { imagePath: "a.png" },
             text: "Buy milk"
         });
+        const callOk = await mioclip.extensions.call("com.mioclip.extension.todo", {
+            service: "ocr.image",
+            payload: { imagePath: "a.png" }
+        });
+        const callMiss = await mioclip.extensions.call("com.mioclip.extension.todo", {
+            service: "unknown.cap"
+        });
         const cap = await mioclip.screen.captureRegion();
         const ocr = await mioclip.ocr.recognize(cap.path, { language: "zh-CN" });
-        return JSON.stringify({ exts, ocrExts, trExts, invOk, cap, ocr });
+        return JSON.stringify({ exts, ocrExts, trExts, invOk, callOk, callMiss, cap, ocr });
         "#
         .into(),
     );
@@ -1693,6 +1711,11 @@ fn js_extensions_screen_and_ocr_bridge() {
     });
     let v: serde_json::Value = serde_json::from_str(&res).unwrap();
     assert_eq!(v["exts"].as_array().unwrap().len(), 2);
+    assert_eq!(v["exts"][0]["version"], "1.1.0");
+    assert_eq!(v["callOk"]["ok"], true);
+    assert_eq!(v["callOk"]["data"]["text"], "hello from service");
+    assert_eq!(v["callMiss"]["ok"], false);
+    assert_eq!(v["callMiss"]["reason"], "service_not_found");
     assert_eq!(v["ocrExts"].as_array().unwrap().len(), 1);
     assert_eq!(v["ocrExts"][0]["id"], "com.mioclip.extension.todo");
     assert_eq!(v["trExts"].as_array().unwrap().len(), 1);
