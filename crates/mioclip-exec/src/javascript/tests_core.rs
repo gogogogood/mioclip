@@ -2195,3 +2195,50 @@ fn websocket_client_roundtrip_text_binary_ping_and_close() {
     assert_eq!(seen_header.lock().unwrap().as_deref(), Some("secret-ws"));
     assert_eq!(seen_bin.lock().unwrap().as_deref(), Some(&[1u8, 2, 3][..]));
 }
+
+#[test]
+#[ignore = "requires live internet access to public wss:// echo server"]
+fn live_wss_tls_echo_roundtrip() {
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(
+        r#"
+        const urls = ["wss://ws.postman-echo.com/raw", "wss://echo.websocket.org"];
+        let ws = null;
+        let usedUrl = "";
+        let lastErr = "";
+        for (const u of urls) {
+            try {
+                ws = await mioclip.net.wsConnect(u, { timeout: 10000 });
+                usedUrl = u;
+                break;
+            } catch (e) {
+                lastErr = String(e && e.message ? e.message : e);
+            }
+        }
+        if (!ws) throw new Error("All wss echo endpoints failed: " + lastErr);
+        // Exercise the 80ms read-timeout poll loop on a live rustls::StreamOwned socket
+        await sleep(150);
+        const token = "mioclip-wss-live-ping";
+        await ws.send(token);
+        let echoed = null;
+        for (let i = 0; i < 4; i++) {
+            const msg = await ws.recv(8000);
+            if (msg.type === "text" && msg.data === token) {
+                echoed = msg;
+                break;
+            }
+            if (msg.type === "close") break;
+        }
+        await ws.close();
+        return JSON.stringify({ usedUrl, echoed });
+        "#
+        .to_owned(),
+    );
+
+    let out = run(&code, None, None, &inv).unwrap().unwrap();
+    eprintln!("live_wss_tls_echo_roundtrip: {out}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["echoed"]["type"], "text");
+    assert_eq!(v["echoed"]["data"], "mioclip-wss-live-ping");
+}
