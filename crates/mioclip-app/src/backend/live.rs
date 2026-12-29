@@ -329,6 +329,20 @@ impl AppBackend for LiveBackend {
         }
     }
 
+    fn reset_accessibility_permission(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            std::thread::spawn(|| {
+                let _ = win::reset_accessibility_permission();
+            });
+            true
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     fn set_tutorial_stage(&self, stage: TutorialStage) {
         tutorial::set_stage(stage);
         let (mode, sens, has_cmds) = {

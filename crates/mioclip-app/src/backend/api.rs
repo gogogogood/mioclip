@@ -58,6 +58,10 @@ pub trait AppBackend: Send + Sync + 'static {
     fn open_accessibility_settings(&self) -> bool {
         false
     }
+    /// Reset stale macOS Accessibility permission entries and reopen System Settings.
+    fn reset_accessibility_permission(&self) -> bool {
+        false
+    }
     /// Update the active interactive onboarding wizard stage (virtual sandbox, never mutates prefs).
     fn set_tutorial_stage(&self, _stage: super::TutorialStage) {}
     /// Reset progress and virtual clipboard for a fresh onboarding run.

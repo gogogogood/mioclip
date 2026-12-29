@@ -69,6 +69,7 @@ pub struct OnboardingParams {
     pub headless: bool,
     pub needs_ax_permission: Signal<bool>,
     pub on_open_ax_settings: Rc<dyn Fn()>,
+    pub on_reset_ax_permission: Rc<dyn Fn()>,
     pub on_complete: Rc<dyn Fn()>,
     pub on_skip: Rc<dyn Fn()>,
 }
@@ -653,6 +654,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
     let open_body = params.open;
     let b_tools = params.backend.clone();
     let on_ax = Rc::clone(&params.on_open_ax_settings);
+    let on_reset_ax = Rc::clone(&params.on_reset_ax_permission);
     let headless = params.headless;
 
     let header = view()
@@ -696,6 +698,7 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
         let step = steps_body[idx];
         let b_t = b_tools.clone();
         let on_ax_b = Rc::clone(&on_ax);
+        let on_reset_ax_b = Rc::clone(&on_reset_ax);
         let is_alive = move || {
             untracked(|| open_body.try_get()).unwrap_or(false)
                 && untracked(|| step_idx.try_get()).unwrap_or(0) == idx
@@ -810,22 +813,62 @@ pub fn onboarding_view(params: OnboardingParams) -> impl IntoElement {
                             .into_element()
                         }))
                         .child(
-                            view().flex_row().justify_start().child(
-                                onboarding_primary_btn()
-                                    .test_id("onboarding-ax-btn")
-                                    .h(px(34.0))
-                                    .on_press(move || on_ax_b())
-                                    .child(
-                                        text(|| t_owned("Open System Settings"))
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(move || theme().primary_foreground),
-                                    )
-                                    .child(icon(IconName::ExternalLink, 13.0, 2.0, move || {
-                                        theme().primary_foreground
-                                    })),
-                            ),
-                        ),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_start()
+                                .gap(px(8.0))
+                                .child(
+                                    onboarding_primary_btn()
+                                        .test_id("onboarding-ax-btn")
+                                        .h(px(34.0))
+                                        .on_press(move || on_ax_b())
+                                        .child(
+                                            text(|| t_owned("Open System Settings"))
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(move || theme().primary_foreground),
+                                        )
+                                        .child(icon(IconName::ExternalLink, 13.0, 2.0, move || {
+                                            theme().primary_foreground
+                                        })),
+                                )
+                                .child(when(
+                                    move || needs_ax.get(),
+                                    move || {
+                                        let on_reset = Rc::clone(&on_reset_ax_b);
+                                        onboarding_secondary_btn()
+                                            .test_id("onboarding-ax-reset-btn")
+                                            .accessibility_label(move || {
+                                                Some(t_owned("Reset Permission"))
+                                            })
+                                            .h(px(34.0))
+                                            .on_press(move || on_reset())
+                                            .child(icon(
+                                                IconName::RotateCcw,
+                                                13.0,
+                                                2.0,
+                                                text_primary,
+                                            ))
+                                            .child(
+                                                text(|| t_owned("Reset Permission"))
+                                                    .text_size(px(13.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(text_primary),
+                                            )
+                                    },
+                                )),
+                        )
+                        .child(when(
+                            move || needs_ax.get(),
+                            move || {
+                                text(|| {
+                                    t_owned("Reset stale macOS permission records after updating or reinstalling.")
+                                })
+                                .text_size(px(11.5))
+                                .text_color(text_muted)
+                            },
+                        )),
                 )
                 .into_element(),
 

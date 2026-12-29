@@ -76,6 +76,31 @@ pub fn open_accessibility_settings() -> bool {
         .unwrap_or(false)
 }
 
+/// Clear stale Accessibility TCC entries for this app's bundle ID (useful after
+/// ad-hoc signed updates/overwrites), wait briefly for `tccd` to flush, then
+/// re-register and open System Settings -> Privacy & Security -> Accessibility.
+pub fn reset_accessibility_permission() -> bool {
+    let bundle_id = autoreleasepool(|_| {
+        let cls = AnyClass::get(c"NSBundle")?;
+        let bundle: *mut AnyObject = unsafe { msg_send![cls, mainBundle] };
+        if bundle.is_null() {
+            return None;
+        }
+        let bid: *mut AnyObject = unsafe { msg_send![bundle, bundleIdentifier] };
+        ns_to_string(bid).filter(|s| !s.is_empty())
+    })
+    .unwrap_or_else(|| "com.unifan.mioclip".to_owned());
+
+    let reset_ok = std::process::Command::new("/usr/bin/tccutil")
+        .args(["reset", "Accessibility", &bundle_id])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    tracing::info!(bundle_id = %bundle_id, reset_ok, "reset macOS Accessibility TCC entries");
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    open_accessibility_settings()
+}
+
 fn frontmost_pid_inner(pump_runloop: bool) -> i32 {
     autoreleasepool(|_| {
         // Non-blocking run-loop pass so NSWorkspace refreshes activation notifications

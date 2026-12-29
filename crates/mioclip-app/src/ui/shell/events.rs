@@ -234,11 +234,13 @@ pub(crate) fn selection_bar_frame(state: &ActionBarState) -> (f32, f32, f32, f32
 pub(super) fn accessibility_permission_banner(
     visible: Signal<bool>,
     on_open_settings: Rc<dyn Fn()>,
+    on_reset_permission: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     when(
         move || visible.get(),
         move || {
             let on_open = Rc::clone(&on_open_settings);
+            let on_reset = Rc::clone(&on_reset_permission);
             view()
                 .test_id("ax-permission-banner")
                 .flex_row()
@@ -298,30 +300,69 @@ pub(super) fn accessibility_permission_banner(
                         ),
                 )
                 .child(
-                    button()
-                        .test_id("ax-permission-open-btn")
-                        .accessibility_label(move || Some(t_owned("Open Settings")))
-                        .flex_shrink_0()
-                        .h(px(30.0))
-                        .px(px(12.0))
-                        .rounded(px(8.0))
+                    view()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
-                        .bg(move || theme().primary)
-                        .hover(|s| s.opacity(0.90))
-                        .active(|s| s.opacity(0.80))
-                        .focus_visible(|s| s.border_1().border_color(move || theme().ring))
-                        .on_press(move || on_open())
+                        .gap(px(8.0))
+                        .flex_shrink_0()
                         .child(
-                            text(move || t_owned("Open Settings"))
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().primary_foreground),
+                            button()
+                                .test_id("ax-permission-reset-btn")
+                                .accessibility_label(move || Some(t_owned("Reset Permission")))
+                                .flex_shrink_0()
+                                .h(px(30.0))
+                                .px(px(10.0))
+                                .rounded(px(8.0))
+                                .border_1()
+                                .border_color(AdaptiveColor::new(
+                                    rgb(0x000000).opacity(0.14),
+                                    rgb(0xFFFFFF).opacity(0.18),
+                                ))
+                                .bg(AdaptiveColor::new(
+                                    rgb(0xFFFFFF).opacity(0.75),
+                                    rgb(0xFFFFFF).opacity(0.08),
+                                ))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.0))
+                                .hover(|s| s.opacity(0.88))
+                                .active(|s| s.opacity(0.76))
+                                .focus_visible(|s| s.border_1().border_color(move || theme().ring))
+                                .on_press(move || on_reset())
+                                .child(icon(IconName::RotateCcw, 12.5, 2.0, text_primary))
+                                .child(
+                                    text(move || t_owned("Reset Permission"))
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_primary),
+                                ),
                         )
-                        .child(icon(IconName::ExternalLink, 12.5, 2.0, move || {
-                            theme().primary_foreground
-                        })),
+                        .child(
+                            button()
+                                .test_id("ax-permission-open-btn")
+                                .accessibility_label(move || Some(t_owned("Open Settings")))
+                                .flex_shrink_0()
+                                .h(px(30.0))
+                                .px(px(12.0))
+                                .rounded(px(8.0))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .bg(move || theme().primary)
+                                .hover(|s| s.opacity(0.90))
+                                .active(|s| s.opacity(0.80))
+                                .focus_visible(|s| s.border_1().border_color(move || theme().ring))
+                                .on_press(move || on_open())
+                                .child(
+                                    text(move || t_owned("Open Settings"))
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().primary_foreground),
+                                )
+                                .child(icon(IconName::ExternalLink, 12.5, 2.0, move || {
+                                    theme().primary_foreground
+                                })),
+                        ),
                 )
         },
     )

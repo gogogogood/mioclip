@@ -72,6 +72,7 @@ pub(crate) struct MockState {
     pub(crate) needs_ax_permission: bool,
     pub(crate) grant_ax_on_open: bool,
     pub(crate) ax_settings_opened: usize,
+    pub(crate) ax_permission_resets: usize,
     pub(crate) settings_ui_doc: Option<mioclip_exec::ui::UiDoc>,
     pub(crate) settings_ui_events: Vec<String>,
     pub(crate) ext_data_bytes: HashMap<String, u64>,
@@ -932,6 +933,14 @@ impl AppBackend for MockBackend {
     fn open_accessibility_settings(&self) -> bool {
         let mut st = self.state.lock().unwrap();
         st.ax_settings_opened += 1;
+        if st.grant_ax_on_open {
+            st.needs_ax_permission = false;
+        }
+        true
+    }
+    fn reset_accessibility_permission(&self) -> bool {
+        let mut st = self.state.lock().unwrap();
+        st.ax_permission_resets += 1;
         if st.grant_ax_on_open {
             st.needs_ax_permission = false;
         }
