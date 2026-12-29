@@ -1526,14 +1526,13 @@ fn text_segment_native_words_and_sentences() {
         .iter()
         .map(|x| x.as_str().unwrap())
         .collect();
-    #[cfg(any(windows, target_os = "macos"))]
-    {
+    assert!(!words.is_empty());
+    assert_eq!(words.concat(), "并已核实发布成功");
+    if words.iter().any(|w| w.chars().count() > 1) {
         assert!(words.contains(&"核实"), "words={words:?}");
         assert!(words.contains(&"发布"), "words={words:?}");
         assert!(words.contains(&"成功"), "words={words:?}");
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    assert!(!words.is_empty());
 
     let sentences = v["sentences"].as_array().unwrap();
     assert_eq!(sentences.len(), 2, "sentences={sentences:?}");

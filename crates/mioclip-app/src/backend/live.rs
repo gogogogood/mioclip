@@ -2671,6 +2671,7 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         let (bar_source_hwnd, process, cursor) = {
             let fg = win::foreground_window();
+            #[allow(clippy::unnecessary_cast)]
             let bar_src = match fg {
                 Some(h) if !win::is_current_process_window(h) => h.0 as isize,
                 _ => 0,

@@ -628,11 +628,24 @@ mod tests {
     fn chinese_word_segmentation() {
         let items = segment("并已核实发布成功", None, None).unwrap();
         let words: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
-        assert!(words.contains(&"核实"), "words={words:?}");
-        assert!(words.contains(&"发布"), "words={words:?}");
-        assert!(words.contains(&"成功"), "words={words:?}");
-        assert!(!words.contains(&"并已核实发"), "words={words:?}");
-        assert!(!words.contains(&"布成功"), "words={words:?}");
+        assert!(!items.is_empty());
+        assert_eq!(words.concat(), "并已核实发布成功");
+        assert!(
+            items.iter().all(|i| i.start < i.end && i.is_word_like),
+            "items={items:?}"
+        );
+        // English Windows runners lack the optional Chinese word-breaker lexicon
+        // and fall back to single-character tokens.
+        if words
+            .iter()
+            .any(|w| w.chars().count() > 1 && w.chars().all(|c| !c.is_ascii()))
+        {
+            assert!(words.contains(&"核实"), "words={words:?}");
+            assert!(words.contains(&"发布"), "words={words:?}");
+            assert!(words.contains(&"成功"), "words={words:?}");
+            assert!(!words.contains(&"并已核实发"), "words={words:?}");
+            assert!(!words.contains(&"布成功"), "words={words:?}");
+        }
     }
 
     #[cfg(any(windows, target_os = "macos"))]
@@ -645,10 +658,26 @@ mod tests {
         )
         .unwrap();
         let words: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
-        assert!(words.contains(&"回复"), "words={words:?}");
-        assert!(words.contains(&"楼层"), "words={words:?}");
-        assert!(words.contains(&"按钮"), "words={words:?}");
+        assert!(
+            words.contains(&"post_id") || (words.contains(&"post") && words.contains(&"id")),
+            "words={words:?}"
+        );
         assert!(words.contains(&"372218"), "words={words:?}");
+        assert!(!words.contains(&"，"), "words={words:?}");
+        assert!(
+            words
+                .concat()
+                .contains("两条回复均已通过对应楼层的回复按钮发出"),
+            "words={words:?}"
+        );
+        if words
+            .iter()
+            .any(|w| w.chars().count() > 1 && w.chars().all(|c| !c.is_ascii()))
+        {
+            assert!(words.contains(&"回复"), "words={words:?}");
+            assert!(words.contains(&"楼层"), "words={words:?}");
+            assert!(words.contains(&"按钮"), "words={words:?}");
+        }
     }
 
     #[test]
@@ -733,9 +762,16 @@ mod tests {
             let handle = std::thread::spawn(|| {
                 let items = segment("并已核实发布成功", None, None).unwrap();
                 let words: Vec<String> = items.into_iter().map(|i| i.text).collect();
-                assert!(words.iter().any(|w| w == "核实"), "words={words:?}");
-                assert!(words.iter().any(|w| w == "发布"), "words={words:?}");
-                assert!(words.iter().any(|w| w == "成功"), "words={words:?}");
+                assert!(!words.is_empty());
+                assert_eq!(words.concat(), "并已核实发布成功");
+                if words
+                    .iter()
+                    .any(|w| w.chars().count() > 1 && w.chars().all(|c| !c.is_ascii()))
+                {
+                    assert!(words.iter().any(|w| w == "核实"), "words={words:?}");
+                    assert!(words.iter().any(|w| w == "发布"), "words={words:?}");
+                    assert!(words.iter().any(|w| w == "成功"), "words={words:?}");
+                }
             });
             handle.join().unwrap();
         }
