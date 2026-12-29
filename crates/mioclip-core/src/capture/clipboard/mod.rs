@@ -580,14 +580,23 @@ pub(super) fn read_auto_copy(
     use crate::win;
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let hwnd = win::to_hwnd(trigger.hwnd);
+    let _wait_guard = crate::hook::enter_auto_copy_wait();
+    let baseline_input_seq = crate::hook::left_up_input_seq();
+    let no_newer_input = || crate::hook::input_activity_seq() == baseline_input_seq;
     let same_fg = || win::foreground_window().is_some_and(|fg| win::same_root_window(fg, hwnd));
-    let current = || same_fg() && win::tick_count().wrapping_sub(trigger.release_ms) <= window_ms;
+    let current = || {
+        same_fg()
+            && no_newer_input()
+            && win::tick_count().wrapping_sub(trigger.release_ms) <= window_ms
+    };
     let max_cold_ms = window_ms.max(2_000);
     let mut checked_seq: Option<u32> = None;
     let mut attempted_initial_sample = false;
     while {
         let elapsed = win::tick_count().wrapping_sub(trigger.release_ms);
-        same_fg() && (elapsed <= window_ms || (!attempted_initial_sample && elapsed <= max_cold_ms))
+        same_fg()
+            && no_newer_input()
+            && (elapsed <= window_ms || (!attempted_initial_sample && elapsed <= max_cold_ms))
     } {
         let is_initial_sample = !attempted_initial_sample;
         attempted_initial_sample = true;
@@ -628,7 +637,7 @@ pub(super) fn read_auto_copy(
                     trigger.clipboard_sequence,
                     locked_seq,
                     seq_after,
-                    same_fg() && (within_window || is_initial_sample),
+                    same_fg() && no_newer_input() && (within_window || is_initial_sample),
                     text,
                 ))
             };
@@ -655,6 +664,7 @@ pub(super) fn read_auto_copy(
         elapsed_ms = win::tick_count().wrapping_sub(trigger.release_ms),
         window_ms,
         same_fg = same_fg(),
+        interrupted_by_input = !no_newer_input(),
         "auto-copy window elapsed without readable text"
     );
     None

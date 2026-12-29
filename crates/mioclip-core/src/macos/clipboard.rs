@@ -591,6 +591,9 @@ pub(crate) fn read_auto_copy(
     if trigger.clipboard_sequence == 0 || window_ms == 0 {
         return None;
     }
+    let _wait_guard = crate::hook::enter_auto_copy_wait();
+    let baseline_input_seq = crate::hook::left_up_input_seq();
+    let no_newer_input = || crate::hook::input_activity_seq() == baseline_input_seq;
     let same_fg = || {
         crate::win::foreground_window().is_some_and(|fg| trigger.hwnd == 0 || fg.0 == trigger.hwnd)
     };
@@ -599,7 +602,9 @@ pub(crate) fn read_auto_copy(
     let mut attempted_initial_sample = false;
     while {
         let elapsed = crate::win::tick_count().wrapping_sub(trigger.release_ms);
-        same_fg() && (elapsed <= window_ms || (!attempted_initial_sample && elapsed <= max_cold_ms))
+        same_fg()
+            && no_newer_input()
+            && (elapsed <= window_ms || (!attempted_initial_sample && elapsed <= max_cold_ms))
     } {
         attempted_initial_sample = true;
         let seq = change_count();
@@ -608,7 +613,7 @@ pub(crate) fn read_auto_copy(
             if let Some(raw) = read_text() {
                 let cleaned = crate::capture::text::clean(&raw);
                 if crate::capture::text::is_meaningful(&cleaned) {
-                    return Some((cleaned, read_html()));
+                    return no_newer_input().then(|| (cleaned, read_html()));
                 }
             }
         }

@@ -6,6 +6,57 @@
 
 pub mod gesture;
 
+#[cfg(any(windows, target_os = "macos"))]
+mod input_activity {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    static INPUT_ACTIVITY_SEQ: AtomicU64 = AtomicU64::new(0);
+    static LEFT_UP_INPUT_SEQ: AtomicU64 = AtomicU64::new(0);
+    static AUTO_COPY_WAITING: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) struct AutoCopyWaitGuard;
+
+    impl Drop for AutoCopyWaitGuard {
+        fn drop(&mut self) {
+            AUTO_COPY_WAITING.store(false, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn enter_auto_copy_wait() -> AutoCopyWaitGuard {
+        AUTO_COPY_WAITING.store(true, Ordering::Release);
+        AutoCopyWaitGuard
+    }
+
+    pub(crate) fn is_auto_copy_waiting() -> bool {
+        AUTO_COPY_WAITING.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn input_activity_seq() -> u64 {
+        INPUT_ACTIVITY_SEQ.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn left_up_input_seq() -> u64 {
+        LEFT_UP_INPUT_SEQ.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn record_input_activity() {
+        INPUT_ACTIVITY_SEQ.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn record_left_up_input_seq() {
+        LEFT_UP_INPUT_SEQ.store(
+            INPUT_ACTIVITY_SEQ.load(Ordering::Acquire),
+            Ordering::Release,
+        );
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use input_activity::{
+    enter_auto_copy_wait, input_activity_seq, is_auto_copy_waiting, left_up_input_seq,
+    record_input_activity, record_left_up_input_seq,
+};
+
 #[cfg(windows)]
 mod windows_impl {
     use std::sync::OnceLock;
@@ -194,9 +245,10 @@ mod windows_impl {
 
     unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let bar_active = BAR_ACTIVE.load(Ordering::Relaxed);
             if code == HC_ACTION as i32
                 && lparam.0 != 0
-                && BAR_ACTIVE.load(Ordering::Relaxed)
+                && (bar_active || super::is_auto_copy_waiting())
                 && matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)
             {
                 // SAFETY: for HC_ACTION the hook contract guarantees lparam points at a
@@ -205,11 +257,11 @@ mod windows_impl {
                 // Ignore synthetic/injected events (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)
                 // so MioClip's own SendInput Ctrl+C/V/X never dismisses the bar.
                 let is_injected = (info.flags.0 & (LLKHF_INJECTED.0 | 0x02)) != 0;
-                if !is_injected
-                    && is_dismiss_key(info.vkCode)
-                    && let Some(tx) = SENDER.get()
-                {
-                    let _ = tx.try_send(RawMouseEvent::key_down(info.time));
+                if !is_injected && is_dismiss_key(info.vkCode) {
+                    super::record_input_activity();
+                    if bar_active && let Some(tx) = SENDER.get() {
+                        let _ = tx.try_send(RawMouseEvent::key_down(info.time));
+                    }
                 }
             }
         }));
@@ -249,6 +301,7 @@ mod windows_impl {
         let mut saw_ibeam = false;
         let kind = match message {
             WM_LBUTTONDOWN => {
+                super::record_input_activity();
                 DOWN_X.store(info.pt.x, Ordering::Relaxed);
                 DOWN_Y.store(info.pt.y, Ordering::Relaxed);
                 LAST_MOVE_X.store(info.pt.x, Ordering::Relaxed);
@@ -261,6 +314,7 @@ mod windows_impl {
                 MouseEventKind::LeftDown
             }
             WM_LBUTTONUP => {
+                super::record_left_up_input_seq();
                 LEFT_DOWN.store(false, Ordering::Relaxed);
                 DRAG_EXCEEDED.store(false, Ordering::Relaxed);
                 saw_ibeam = DRAG_SAW_IBEAM.swap(false, Ordering::Relaxed);
@@ -307,8 +361,12 @@ mod windows_impl {
                     MouseEventKind::Move
                 }
             }
-            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => MouseEventKind::Wheel,
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                super::record_input_activity();
+                MouseEventKind::Wheel
+            }
             WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
+                super::record_input_activity();
                 LEFT_DOWN.store(false, Ordering::Relaxed);
                 DRAG_EXCEEDED.store(false, Ordering::Relaxed);
                 DRAG_SAW_IBEAM.store(false, Ordering::Relaxed);
@@ -501,3 +559,24 @@ pub use crate::macos::hook::{MouseHook, QUEUE_SIZE, callback_hits};
 
 #[cfg(target_os = "linux")]
 pub use crate::linux::hook::{MouseHook, QUEUE_SIZE, callback_hits};
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod input_activity_tests {
+    use super::*;
+
+    #[test]
+    fn auto_copy_wait_guard_and_input_seq_track_newer_input() {
+        assert!(!is_auto_copy_waiting());
+        {
+            let _guard = enter_auto_copy_wait();
+            assert!(is_auto_copy_waiting());
+        }
+        assert!(!is_auto_copy_waiting());
+
+        record_left_up_input_seq();
+        let baseline = left_up_input_seq();
+        assert_eq!(input_activity_seq(), baseline);
+        record_input_activity();
+        assert_ne!(input_activity_seq(), baseline);
+    }
+}

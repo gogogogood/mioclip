@@ -244,7 +244,8 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
     let now_ms = crate::win::tick_count();
 
     if event_type == K_CG_EVENT_KEY_DOWN {
-        if !BAR_ACTIVE.load(Ordering::Relaxed) {
+        let bar_active = BAR_ACTIVE.load(Ordering::Relaxed);
+        if !bar_active && !crate::hook::is_auto_copy_waiting() {
             return None;
         }
         // Ignore MioClip's own synthetic keystrokes (e.g. Cmd+C fallback delivered
@@ -257,7 +258,8 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
         if !is_dismiss_keycode(keycode) {
             return None;
         }
-        return Some(RawMouseEvent::key_down(now_ms));
+        crate::hook::record_input_activity();
+        return bar_active.then(|| RawMouseEvent::key_down(now_ms));
     }
 
     let loc = unsafe { CGEventGetLocation(event) };
@@ -267,6 +269,7 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
 
     let kind = match event_type {
         K_CG_EVENT_LEFT_MOUSE_DOWN => {
+            crate::hook::record_input_activity();
             DOWN_X.store(point.x, Ordering::Relaxed);
             DOWN_Y.store(point.y, Ordering::Relaxed);
             LAST_MOVE_X.store(point.x, Ordering::Relaxed);
@@ -283,6 +286,7 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
             MouseEventKind::LeftDown
         }
         K_CG_EVENT_LEFT_MOUSE_UP => {
+            crate::hook::record_left_up_input_seq();
             LEFT_DOWN.store(false, Ordering::Relaxed);
             DRAG_EXCEEDED.store(false, Ordering::Relaxed);
             saw_ibeam = DRAG_SAW_IBEAM.swap(false, Ordering::Relaxed);
@@ -328,8 +332,12 @@ fn snapshot(event_type: CGEventType, event: CGEventRef) -> Option<RawMouseEvent>
             }
             MouseEventKind::Move
         }
-        K_CG_EVENT_SCROLL_WHEEL => MouseEventKind::Wheel,
+        K_CG_EVENT_SCROLL_WHEEL => {
+            crate::hook::record_input_activity();
+            MouseEventKind::Wheel
+        }
         K_CG_EVENT_RIGHT_MOUSE_DOWN | K_CG_EVENT_OTHER_MOUSE_DOWN => {
+            crate::hook::record_input_activity();
             LEFT_DOWN.store(false, Ordering::Relaxed);
             DRAG_EXCEEDED.store(false, Ordering::Relaxed);
             DRAG_SAW_IBEAM.store(false, Ordering::Relaxed);

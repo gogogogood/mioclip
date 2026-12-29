@@ -20,12 +20,12 @@ fn seed_official_manifest_parses_cleanly_with_zero_incompatibilities() {
     let manifest = &mgr.manifests[OFFICIAL_SUBSCRIPTION_ID];
     #[cfg(target_os = "linux")]
     {
-        assert_eq!(manifest.version, "1.3.5");
+        assert_eq!(manifest.version, "1.3.6");
         assert!(manifest.items.is_empty());
     }
     #[cfg(target_os = "macos")]
     {
-        assert_eq!(manifest.version, "1.3.5");
+        assert_eq!(manifest.version, "1.3.6");
         assert_eq!(manifest.items.len(), 9);
         assert!(manifest.items.iter().all(|i| i.status
             == mioclip_core::manifest::RuleSupportStatus::Supported
@@ -83,7 +83,7 @@ fn seed_official_manifest_parses_cleanly_with_zero_incompatibilities() {
             None,
             None,
         );
-        assert_eq!(herdr_profile.auto_copy_ms, Some(350));
+        assert_eq!(herdr_profile.auto_copy_ms, Some(700));
         let wt_profile = compiled.resolve_capture_profile(
             &mioclip_core::manifest::WindowSnapshot::from_process("windowsterminal.exe"),
             None,
@@ -135,7 +135,7 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
         RulePlatform::Macos,
     )
     .expect("seed_official.json should parse cleanly for macOS");
-    assert_eq!(parsed.version, "1.3.5");
+    assert_eq!(parsed.version, "1.3.6");
     assert_eq!(parsed.items.len(), 9);
     assert!(
         parsed
@@ -211,7 +211,7 @@ fn seed_official_manifest_macos_rules_compile_and_match() {
     let herdr_profile = compiled.resolve_capture_profile(&herdr, None, None, None, None);
     assert_eq!(herdr_profile.mode, Some(AppCaptureMode::Aggressive));
     assert!(herdr_profile.uia_skip);
-    assert_eq!(herdr_profile.auto_copy_ms, Some(350));
+    assert_eq!(herdr_profile.auto_copy_ms, Some(700));
     assert!(!herdr_profile.allow_ctrl_c);
     assert!(!herdr_profile.allow_deferred);
     assert_eq!(herdr_profile.editable, EditablePolicy::ClientCursors);
@@ -431,7 +431,7 @@ fn seed_upgrade_replaces_older_cached_official_and_blocks_remote_downgrade() {
 
     let mut mgr = SubscriptionManager::load_in(Some(dir.clone()));
     let manifest = &mgr.manifests[OFFICIAL_SUBSCRIPTION_ID];
-    assert_eq!(manifest.version, "1.3.5");
+    assert_eq!(manifest.version, "1.3.6");
     #[cfg(windows)]
     {
         assert!(manifest.items.iter().any(|i| i.id == "fork-git-client"));
@@ -457,7 +457,7 @@ fn seed_upgrade_replaces_older_cached_official_and_blocks_remote_downgrade() {
     }]);
 
     let after = SubscriptionManager::load_in(Some(dir.clone()));
-    assert_eq!(after.manifests[OFFICIAL_SUBSCRIPTION_ID].version, "1.3.5");
+    assert_eq!(after.manifests[OFFICIAL_SUBSCRIPTION_ID].version, "1.3.6");
     #[cfg(windows)]
     assert!(
         after.manifests[OFFICIAL_SUBSCRIPTION_ID]
