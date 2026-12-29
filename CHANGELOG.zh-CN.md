@@ -7,7 +7,7 @@
 ## [0.7.0] - 2026-12-29
 
 ### 新增
-- **跨扩展能力协议（`provides` / `services`）与松耦合调用**：扩展清单支持声明标准化能力列表 `provides`（如 `translate.text`、`ocr.image`、`text.edit`、`ai.ask`），模块可导出 `services[capability]` 入口（经典 YAML 动作扩展亦支持 `provides` 自动映射）；新增 `mioclip.extensions.list({ provides? })` 与 `mioclip.extensions.invoke(id, { service, payload })`（支持递归文件夹查找、结果气泡/流式 UI 透传与调用深度防循环保护）。
+- **跨扩展能力协议（`provides` / `services`）与松耦合调用**：扩展清单支持声明标准化能力列表 `provides`（如 `translate.text`、`ocr.image`、`text.edit`、`ai.ask`、`tts.speak`），模块可导出 `services[capability]` 入口（经典 YAML 动作扩展亦支持 `provides` 自动映射）；新增 `mioclip.extensions.list({ provides? })`（含 `version`）、弹窗型 `mioclip.extensions.invoke(id, { service, payload })` 及异步请求-响应型 `await mioclip.extensions.call(id, { service, payload, timeout? })`（统一返回 `{ ok, data?, reason?, error? }`），严格校验 `provides` 声明，注入 `context.{callerExtensionId, serviceMode}`，并支持递归文件夹查找、结果气泡/流式 UI 透传与调用深度防循环保护。
 - **交互式区域截图与原生系统 OCR**：新增跨平台选区截图与系统原生 OCR 接口（`mioclip.screen.captureRegion`、`mioclip.ocr.recognize`，Windows WinRT OCR 含暗色背景反色预处理，macOS 13+ Apple Vision 框架），并处理截图/重截时的窗口层级（Z-order）与最小化恢复防误弹主界面。
 - **音频播放、TTS 宿主 API 与二进制 `fetch`**：向扩展 JS 暴露 `mioclip.audio.{play, playBase64, speak, stop, isPlaying}`（支持播放本地音频文件且不删除原文件、`http(s)` 链接、base64/data-URI 音频，上限 `16 MiB`，以及系统原生 TTS）；`mioclip.fetch` 新增 `responseType: "base64"`（上限 `16 MiB`），方便社区扩展接入 OpenAI / Azure / 火山 / 硅基流动等 TTS 服务。
 - **原生 WebSocket 客户端 API**：新增异步 `mioclip.net.wsConnect(url, { headers?, timeout? })`（支持 `ws://` / `wss://`，复用宿主现有 `tungstenite` + `rustls` 系统证书校验），提供 `send(text)`、`sendBase64(b64)`、`recv(timeoutMs?)`、`close()`、自动 Ping/Pong 处理与脚本退出自动清理（上限 `8` 连接、单消息 `16 MiB`），便于纯 JS 扩展接入 Edge TTS、实时语音等流式服务。
@@ -26,6 +26,7 @@
 - **Windows 重命名/编辑框拖出选区可编辑态保留**：修复资源管理器重命名或输入框内拖拽超出控件边缘时丢失可编辑态判断的问题。
 - **多级子菜单展开方向锁定与向上空间预留**：按最大嵌套深度锁定子菜单方向，避免窄屏/贴边翻转抖动。
 - **UI 引擎与交互体验修复**：修复多行 `Input` 写入长文本后自动滚到底部及无法 `flex` 撑满容器的问题；修复 `mioclip.triggerActions` 唤出的动作条生命周期异常导致一闪而过的问题。
+- **macOS 权限恢复、中键长按与暗屏截图修复**：覆盖安装后辅助功能/录屏权限统一收口为单按钮重置并主线程重新注册 TCC；macOS 长按中键监听改为后台自动重试，授权后无需重启即可生效；基于原生 AppKit `ClassBuilder` 补齐全屏冻结暗屏选区 OCR 截图（避免额外引入 `NSView`/`NSWindow` feature 带来的包体膨胀）。
 
 ## [0.6.0] - 2026-12-28
 
