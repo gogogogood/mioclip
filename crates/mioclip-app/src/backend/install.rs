@@ -340,9 +340,23 @@ pub fn finish(key: &str, confirm: bool) -> Result<()> {
         }
         return Err(error);
     }
-    if old.is_some() {
+    let is_update = old.is_some();
+    let new_version = model
+        .entries
+        .iter()
+        .find(|e| entry_id(e) == id)
+        .and_then(|e| e.extension.as_ref().and_then(|x| x.version.clone()));
+    if is_update {
         crate::backend::revoke_extension_uis(&mut model, &id);
     }
+    drop(model);
+    crate::backend::event_bus::dispatch_extension_installed(
+        &id,
+        if is_update { "update" } else { "install" },
+        new_version.as_deref(),
+        old.flatten().as_deref(),
+        false,
+    );
     Ok(())
 }
 
@@ -433,6 +447,14 @@ pub fn install_from_store(
     if updated {
         crate::backend::revoke_extension_uis(&mut model, &id);
     }
+    drop(model);
+    crate::backend::event_bus::dispatch_extension_installed(
+        &id,
+        if updated { "update" } else { "install" },
+        new_version.as_deref(),
+        old.as_ref().and_then(|v| v.as_deref()),
+        false,
+    );
 
     Ok(crate::backend::types::StoreInstallResult {
         id,
@@ -623,6 +645,7 @@ pub fn finish_update_all(ticket: &str, confirm: bool, selected_ids: &[String]) -
 
     let mut model = MODEL.lock().unwrap();
     let mut updated: usize = 0;
+    let mut updated_events: Vec<(String, Option<String>, Option<String>)> = Vec::new();
     let mut failed = Vec::new();
 
     for item in items {
@@ -636,7 +659,7 @@ pub fn finish_update_all(ticket: &str, confirm: bool, selected_ids: &[String]) -
             name,
             source,
             old,
-            ..
+            version,
         } = item;
         let backup = temp.path().join("previous");
         let new_dir = temp.path().join("incoming.mioclipext");
@@ -664,6 +687,7 @@ pub fn finish_update_all(ticket: &str, confirm: bool, selected_ids: &[String]) -
         match step {
             Ok(()) => {
                 crate::backend::revoke_extension_uis(&mut model, &id);
+                updated_events.push((id, version, old));
                 updated += 1;
             }
             Err(e) => failed.push(json!({
@@ -678,6 +702,16 @@ pub fn finish_update_all(ticket: &str, confirm: bool, selected_ids: &[String]) -
         model
             .change("refresh", "", true)
             .map_err(anyhow::Error::msg)?;
+    }
+    drop(model);
+    for (id, ver, prev) in updated_events {
+        crate::backend::event_bus::dispatch_extension_installed(
+            &id,
+            "update",
+            ver.as_deref(),
+            prev.as_deref(),
+            true,
+        );
     }
 
     Ok(json!({ "updated": updated, "failed": failed }).to_string())

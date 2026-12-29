@@ -6,8 +6,9 @@ use std::{
 };
 
 use nsh_base::{
-    ButtonElement, PopoverEvent, SelectEntry, SelectItem, SliderValue, TooltipElement, button,
-    dialog, number_input, popover, select, slider, switch, theme, tooltip,
+    ButtonElement, ComboboxElement, PopoverEvent, SelectEntry, SelectGroup, SelectItem,
+    SliderValue, TooltipElement, button, combobox, dialog, number_input, popover, select, slider,
+    switch, theme, tooltip,
 };
 use nsh_core::prelude::*;
 
@@ -1239,6 +1240,7 @@ pub fn apple_select(
             s.rounded(px(11.0 * sc))
                 .p(px(4.0 * sc))
                 .min_w(px(130.0 * sc))
+                .max_h(px(280.0 * sc))
                 .border_1()
                 .bg(AdaptiveColor::new(
                     rgb(0xFFFFFF).opacity(0.95),
@@ -1283,6 +1285,187 @@ pub fn apple_select(
                     },
                 ))
         })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apple_combobox(
+    items: Vec<SelectItem>,
+    value: impl Fn() -> SharedString + 'static,
+    placeholder: Option<SharedString>,
+    empty_text: SharedString,
+    a11y_label: impl IntoReactive<SharedString>,
+    disabled: impl IntoReactive<bool>,
+    clearable: bool,
+    width: Option<f32>,
+    on_change: impl Fn(&str) + 'static,
+) -> ComboboxElement {
+    let has_empty_opt = items.iter().any(|i| i.value.is_empty());
+    let val_fn: Rc<dyn Fn() -> SharedString> = Rc::new(value);
+    let val_prop = val_fn.clone();
+    let val_item = val_fn.clone();
+    let a11y_rx = a11y_label.into_reactive();
+    let disabled_rx = disabled.into_reactive();
+    let disabled_style_rx = disabled_rx.clone();
+    let sc = crate::ui::surface::ui_scale();
+
+    let mut cb = combobox()
+        .items(items)
+        .multiple(false)
+        .filterable(true)
+        .cleanable(clearable)
+        .value(move || {
+            let cur = val_prop();
+            if cur.is_empty() && !has_empty_opt {
+                Some(Vec::new())
+            } else {
+                Some(vec![cur])
+            }
+        })
+        .disabled(move || disabled_rx.get())
+        .accessibility_label(move || Some(a11y_rx.get()))
+        .clear_button_accessibility_label(Some(t_owned("Clear selection")))
+        .on_change(move |vals: &Vec<SharedString>| {
+            if let Some(v) = vals.first() {
+                on_change(v.as_ref());
+            } else if clearable {
+                on_change("");
+            }
+        })
+        .placeholder(placeholder)
+        .h(px(30.0))
+        .px(px(8.0))
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .rounded(px(8.0))
+        .border_1()
+        .shadow_2xs()
+        .bg(move || {
+            if is_frosted_glass() {
+                AdaptiveColor::new(rgb(0xFFFFFF).opacity(0.58), rgb(0xFFFFFF).opacity(0.10))
+            } else {
+                AdaptiveColor::new(rgb(0xFFFFFF), rgb(0xFFFFFF).opacity(0.11))
+            }
+        })
+        .border_color(move || {
+            if is_frosted_glass() {
+                AdaptiveColor::new(rgb(0x000000).opacity(0.09), rgb(0xFFFFFF).opacity(0.13))
+            } else {
+                AdaptiveColor::new(rgb(0x000000).opacity(0.12), rgb(0xFFFFFF).opacity(0.13))
+            }
+        })
+        .hover(|s| {
+            s.bg(move || {
+                if is_frosted_glass() {
+                    AdaptiveColor::new(rgb(0xFFFFFF).opacity(0.76), rgb(0xFFFFFF).opacity(0.15))
+                } else {
+                    AdaptiveColor::new(rgb(0xFAFAFC), rgb(0xFFFFFF).opacity(0.15))
+                }
+            })
+        })
+        .focus_within(|s| s.border_color(move || theme().ring))
+        .style_with(move |s| {
+            if disabled_style_rx.get() {
+                s.opacity(0.55)
+            } else {
+                s
+            }
+        })
+        .input_class("flex-1 min-w-0 h-full px-0.5 text-[12.5px] font-normal text-foreground placeholder:text-muted-foreground")
+        .clear_button_class("w-[20px] h-[20px] rounded shrink-0 flex flex-row items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.10]")
+        .clear_button(icon(IconName::X, 11.5, 1.8, move || theme().muted_foreground))
+        .trigger_button(
+            view()
+                .size(px(20.0))
+                .flex_shrink_0()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .child(icon(IconName::ChevronDown, 13.0, 1.8, move || {
+                    theme().muted_foreground
+                })),
+        )
+        .offset(px(4.0))
+        .popup_style(move |s| {
+            s.rounded(px(11.0 * sc))
+                .p(px(4.0 * sc))
+                .min_w(px(200.0 * sc))
+                .max_h(px(280.0 * sc))
+                .border_1()
+                .bg(AdaptiveColor::new(
+                    rgb(0xFFFFFF).opacity(0.96),
+                    rgb(0x2C2C2E).opacity(0.96),
+                ))
+                .border_color(AdaptiveColor::new(
+                    rgb(0x000000).opacity(0.09),
+                    rgb(0xFFFFFF).opacity(0.12),
+                ))
+                .shadow_lg()
+        })
+        .item_class("rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-foreground focus:bg-black/[0.08] dark:focus:bg-white/[0.14] selected:font-semibold flex-row items-center justify-between")
+        .render_item(move |item: &SelectEntry| {
+            let item_val = item.value.clone();
+            let val_check = val_item.clone();
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0 * sc))
+                .w_full()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(
+                    text(item.title.clone())
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(12.5 * sc))
+                        .text_color(text_primary),
+                )
+                .child(when(
+                    move || val_check() == item_val,
+                    move || {
+                        view()
+                            .flex_shrink_0()
+                            .child(icon(IconName::Check, 13.0 * sc, 1.8, move || {
+                                theme().primary
+                            }))
+                    },
+                ))
+        })
+        .render_group(move |g: &SelectGroup| {
+            view()
+                .px(px(8.0 * sc))
+                .pt(px(6.0 * sc))
+                .pb(px(2.0 * sc))
+                .child(
+                    text(g.title.clone())
+                        .text_size(px(10.5 * sc))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(text_muted)
+                        .number_of_lines(1),
+                )
+        })
+        .empty(
+            view()
+                .h(px(34.0 * sc))
+                .px(px(10.0 * sc))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .child(
+                    text(empty_text)
+                        .text_size(px(12.0 * sc))
+                        .text_color(text_muted),
+                ),
+        );
+
+    cb = if let Some(w) = width {
+        cb.w(px(w))
+    } else {
+        cb.w_full()
+    };
+    cb
 }
 
 pub fn style_toolbar_button(b: ButtonElement) -> ButtonElement {

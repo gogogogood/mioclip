@@ -12,8 +12,8 @@ use crate::ExecError;
 
 use super::download::{
     DEFAULT_DOWNLOAD_CONCURRENCY, MAX_DOWNLOAD_BATCH_TASKS, MAX_DOWNLOAD_BYTES,
-    MAX_DOWNLOAD_CONCURRENCY, current_cache_dir_quota, current_data_dir_quota,
-    current_download_secret_dir, execute_single_download,
+    MAX_DOWNLOAD_CONCURRENCY, MAX_SEGMENT_THREADS, current_cache_dir_quota, current_data_dir_quota,
+    current_download_secret_dir, execute_download_with_candidates,
 };
 use super::http::{
     MAX_STREAM_BODY_BYTES, ParsedFetchOpts, drain_valid_utf8, parse_fetch_opts,
@@ -487,6 +487,10 @@ pub(super) fn register_sync_net_bindings<'js>(
                 max_bytes: Option<u64>,
                 #[serde(default)]
                 overwrite: Option<bool>,
+                #[serde(default, rename = "useMirror")]
+                use_mirror: Option<bool>,
+                #[serde(default)]
+                threads: Option<usize>,
             }
 
             let tasks: Vec<BatchDownloadTask> = match serde_json::from_str(&tasks_json) {
@@ -520,6 +524,15 @@ pub(super) fn register_sync_net_bindings<'js>(
                 .get("overwrite")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
+            let default_use_mirror = opts_val
+                .get("useMirror")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let default_threads = opts_val
+                .get("threads")
+                .and_then(|v| v.as_u64())
+                .map(|n| (n as usize).clamp(1, MAX_SEGMENT_THREADS))
+                .unwrap_or(1);
             let default_timeout_ms = opts_val
                 .get("timeout")
                 .and_then(|v| v.as_u64())
@@ -574,6 +587,7 @@ pub(super) fn register_sync_net_bindings<'js>(
             let data_dir_quota = current_data_dir_quota();
             let cache_dir_quota = current_cache_dir_quota();
             let secret_dir = current_download_secret_dir(data_dir_quota.as_ref());
+            let mirror_bridge = crate::host_bridge::current_host_action_bridge();
             let (tx, rx) = std::sync::mpsc::channel::<(usize, serde_json::Value)>();
             let worker_count = concurrency.min(total);
             let mut handles = Vec::with_capacity(worker_count);
@@ -587,6 +601,7 @@ pub(super) fn register_sync_net_bindings<'js>(
                 let quota_w = data_dir_quota.clone();
                 let cache_quota_w = cache_dir_quota.clone();
                 let secret_dir_w = secret_dir.clone();
+                let mirror_bridge_w = mirror_bridge.clone();
                 if let Ok(h) = std::thread::Builder::new()
                     .name("js-download-all".to_owned())
                     .spawn(move || {
@@ -629,8 +644,27 @@ pub(super) fn register_sync_net_bindings<'js>(
                             .max_bytes
                             .map(|n| (n as usize).clamp(1, MAX_DOWNLOAD_BYTES))
                             .unwrap_or(default_max_bytes);
-                        let val = match execute_single_download(
-                            &task.url,
+                        let use_mirror = task.use_mirror.unwrap_or(default_use_mirror);
+                        let threads = task
+                            .threads
+                            .map(|n| n.clamp(1, MAX_SEGMENT_THREADS))
+                            .unwrap_or(default_threads);
+                        let candidate_urls: Vec<String> = if use_mirror {
+                            mirror_bridge_w
+                                .as_ref()
+                                .map(|b| b.resolve_mirror_urls(&task.url))
+                                .map(|v| {
+                                    v.into_iter()
+                                        .filter(|s| !s.trim().is_empty())
+                                        .collect::<Vec<_>>()
+                                })
+                                .filter(|v| !v.is_empty())
+                                .unwrap_or_else(|| vec![task.url.clone()])
+                        } else {
+                            vec![task.url.clone()]
+                        };
+                        let val = match execute_download_with_candidates(
+                            &candidate_urls,
                             &task.path,
                             &fetch_opts,
                             overwrite,
@@ -640,6 +674,8 @@ pub(super) fn register_sync_net_bindings<'js>(
                             quota_w.as_ref(),
                             cache_quota_w.as_ref(),
                             secret_dir_w.as_deref(),
+                            threads,
+                            None,
                         ) {
                             Ok(r) => serde_json::json!({
                                 "status": r.status,

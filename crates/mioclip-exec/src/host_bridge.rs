@@ -1,12 +1,15 @@
 //! Generic host action bridge for JS extensions (`clipboard.writeImage`,
 //! `paste` with target window focus restore, `triggerActions`, and `notifyUI`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use mioclip_core::manifest::PasteShortcut;
 use serde_json::Value;
+
+/// Maximum recursion depth allowed for `mioclip.extensions.invoke(...)`.
+pub const MAX_EXTENSION_INVOKE_DEPTH: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +18,64 @@ pub struct ClipboardImageInfo {
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrLine {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrResult {
+    pub text: String,
+    pub lines: Vec<OcrLine>,
+    pub language: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionCommandInfo {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSummaryInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub has_actions: bool,
+    pub commands: Vec<ExtensionCommandInfo>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvokeExtensionRequest {
+    pub extension_id: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub command_id: Option<String>,
+    #[serde(default)]
+    pub action_id: Option<String>,
+    #[serde(default)]
+    pub target_hwnd: isize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvokeExtensionResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 pub trait HostActionBridge: Send + Sync + 'static {
@@ -28,6 +89,32 @@ pub trait HostActionBridge: Send + Sync + 'static {
     fn focus_and_paste(&self, target_hwnd: isize, shortcut: PasteShortcut) -> bool;
     fn trigger_actions(&self, text: String, target_hwnd: isize) -> bool;
     fn notify_ui(&self, extension_id: &str, payload: Value) -> bool;
+    fn capture_screen_region(
+        &self,
+        _dest_dir: &Path,
+    ) -> Result<Option<ClipboardImageInfo>, String> {
+        Err("screen capture unavailable".into())
+    }
+    fn recognize_ocr(
+        &self,
+        _image_path: &Path,
+        _language: Option<&str>,
+    ) -> Result<OcrResult, String> {
+        Err("OCR unavailable".into())
+    }
+    fn list_extensions(&self) -> Vec<ExtensionSummaryInfo> {
+        Vec::new()
+    }
+    fn invoke_extension(&self, _req: InvokeExtensionRequest) -> InvokeExtensionResult {
+        InvokeExtensionResult {
+            ok: false,
+            reason: Some("unsupported".into()),
+            error: None,
+        }
+    }
+    fn resolve_mirror_urls(&self, url: &str) -> Vec<String> {
+        vec![url.to_owned()]
+    }
 }
 
 static GLOBAL_BRIDGE: OnceLock<Arc<dyn HostActionBridge>> = OnceLock::new();
@@ -35,6 +122,25 @@ static GLOBAL_BRIDGE: OnceLock<Arc<dyn HostActionBridge>> = OnceLock::new();
 thread_local! {
     static SCOPED_BRIDGE: RefCell<Option<Arc<dyn HostActionBridge>>> = const { RefCell::new(None) };
     static ACTIVE_TARGET_HWND: RefCell<isize> = const { RefCell::new(0) };
+    static INVOKE_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Returns the current cross-extension invocation nesting depth on this thread.
+pub fn current_invoke_depth() -> u32 {
+    INVOKE_DEPTH.with(Cell::get)
+}
+
+/// Runs `f` with the cross-extension invocation nesting depth set to `depth`.
+pub fn with_invoke_depth<R>(depth: u32, f: impl FnOnce() -> R) -> R {
+    struct Guard(u32);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            INVOKE_DEPTH.with(|slot| slot.set(self.0));
+        }
+    }
+    let prev = INVOKE_DEPTH.with(|slot| slot.replace(depth));
+    let _guard = Guard(prev);
+    f()
 }
 
 /// Registers the process-wide host action bridge.

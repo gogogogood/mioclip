@@ -385,11 +385,15 @@ pub enum UiActionRef {
     Inline(Box<UiActionSpec>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSelectOption {
     pub label: String,
     pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -752,6 +756,7 @@ pub enum UiNode {
         #[serde(default)]
         items: Vec<UiMenuItem>,
     },
+    #[serde(rename_all = "camelCase")]
     Select {
         #[serde(flatten)]
         common: NodeCommon,
@@ -763,6 +768,12 @@ pub enum UiNode {
         variant: Option<String>,
         #[serde(default)]
         options: Vec<UiSelectOption>,
+        #[serde(default)]
+        searchable: bool,
+        #[serde(default)]
+        clearable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        empty_text: Option<String>,
         #[serde(default)]
         disabled: bool,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]

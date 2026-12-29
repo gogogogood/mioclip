@@ -174,6 +174,50 @@ pub fn write_image(_rgba: &[u8], _width: u32, _height: u32, png_bytes: Option<&[
     })
 }
 
+/// Reads file paths currently on `NSPasteboard` (`public.file-url`).
+pub fn read_file_drop() -> Option<Vec<String>> {
+    autoreleasepool(|_| {
+        let pb = general_pasteboard();
+        let Some(url_cls) = AnyClass::get(c"NSURL") else {
+            return None;
+        };
+        if pb.is_null() {
+            return None;
+        }
+        let items: *mut AnyObject = unsafe { msg_send![pb, pasteboardItems] };
+        if items.is_null() {
+            return None;
+        }
+        let uti = ns_string("public.file-url");
+        if uti.is_null() {
+            return None;
+        }
+        let count: usize = unsafe { msg_send![items, count] };
+        let mut paths = Vec::new();
+        for idx in 0..count.min(256) {
+            let item: *mut AnyObject = unsafe { msg_send![items, objectAtIndex: idx] };
+            if item.is_null() {
+                continue;
+            }
+            let url_str: *mut AnyObject = unsafe { msg_send![item, stringForType: uti] };
+            if url_str.is_null() {
+                continue;
+            }
+            let url: *mut AnyObject = unsafe { msg_send![url_cls, URLWithString: url_str] };
+            if url.is_null() {
+                continue;
+            }
+            let path_obj: *mut AnyObject = unsafe { msg_send![url, path] };
+            if let Some(p) = ns_to_string(path_obj)
+                && !p.is_empty()
+            {
+                paths.push(p);
+            }
+        }
+        (!paths.is_empty()).then_some(paths)
+    })
+}
+
 /// Writes file URLs to `NSPasteboard` (`writeObjects:`) so animated GIFs paste natively.
 pub fn write_file_drop(paths: &[&Path]) -> bool {
     if paths.is_empty() {
@@ -607,6 +651,9 @@ pub(crate) fn read_for_history(
         let source_app = crate::win::foreground_window()
             .and_then(crate::win::process_name)
             .unwrap_or_default();
+        if let Some(paths) = read_file_drop() {
+            return Some(crate::clipboard_monitor::ClipboardCaptured::Files { paths, source_app });
+        }
         if let Some(text) = read_text()
             && !text.trim().is_empty()
         {

@@ -266,6 +266,7 @@ pub(super) fn deliver_feedback_with_bubble(
     };
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if !is_detached_stream
+        && source_hwnd != 0
         && win::foreground_window() != Some(win::to_hwnd(source_hwnd))
         && !(bubble_id != 0 && win::foreground_window().is_some_and(win::is_current_process_window))
     {

@@ -98,6 +98,10 @@ pub enum ClipboardCaptured {
         rgba: Option<(Vec<u8>, u32, u32)>,
         source_app: String,
     },
+    Files {
+        paths: Vec<String>,
+        source_app: String,
+    },
 }
 
 /// Attempts to bring `hwnd` to the foreground so a subsequent paste targets the previous window.
@@ -398,6 +402,9 @@ mod platform {
             return None;
         }
         let source_app = current_source_app();
+        if let Some(paths) = crate::capture::clipboard::read_file_drop_locked() {
+            return Some(ClipboardCaptured::Files { paths, source_app });
+        }
         if let Some(text) = crate::capture::clipboard::read_text_locked()
             && !text.trim().is_empty()
         {

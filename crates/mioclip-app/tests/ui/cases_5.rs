@@ -643,10 +643,12 @@ fn card_tabs_list_item_hidden_and_select_options_work() -> Result<(), String> {
                                         mioclip_exec::ui::UiSelectOption {
                                             label: "English".into(),
                                             value: "en".into(),
+                                            ..Default::default()
                                         },
                                         mioclip_exec::ui::UiSelectOption {
                                             label: "日本語".into(),
                                             value: "ja".into(),
+                                            ..Default::default()
                                         },
                                     ]),
                                     value: Some("ja".into()),

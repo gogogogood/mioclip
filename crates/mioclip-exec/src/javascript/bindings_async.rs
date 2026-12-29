@@ -14,8 +14,8 @@ use rquickjs::{Ctx, Function, Object};
 use crate::ExecError;
 
 use super::download::{
-    MAX_DOWNLOAD_BYTES, current_cache_dir_quota, current_data_dir_quota,
-    current_download_secret_dir, execute_single_download,
+    DEFAULT_SEGMENT_THREADS, MAX_DOWNLOAD_BYTES, MAX_SEGMENT_THREADS, current_cache_dir_quota,
+    current_data_dir_quota, current_download_secret_dir, execute_download_with_candidates,
 };
 use super::http::{AsyncSemaphore, AsyncTaskResult, execute_single_fetch, parse_fetch_opts};
 use super::process::allow_foreground_process;
@@ -296,6 +296,32 @@ pub(super) fn register_async_bindings<'js>(
                 .get("overwrite")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
+            let use_mirror = opts_val
+                .get("useMirror")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let threads = opts_val
+                .get("threads")
+                .and_then(|v| v.as_u64())
+                .map(|n| (n as usize).clamp(1, MAX_SEGMENT_THREADS))
+                .unwrap_or(DEFAULT_SEGMENT_THREADS);
+            let has_progress = opts_val
+                .get("hasProgress")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let candidate_urls: Vec<String> = if use_mirror {
+                crate::host_bridge::current_host_action_bridge()
+                    .map(|b| b.resolve_mirror_urls(&url))
+                    .map(|v| {
+                        v.into_iter()
+                            .filter(|s| !s.trim().is_empty())
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| vec![url.clone()])
+            } else {
+                vec![url.clone()]
+            };
             let max_bytes = opts_val
                 .get("maxBytes")
                 .and_then(|v| v.as_u64())
@@ -351,8 +377,22 @@ pub(super) fn register_async_bindings<'js>(
                         ));
                         return;
                     };
-                    let val = match execute_single_download(
-                        &url,
+                    let progress_tx = tx_w.clone();
+                    let progress_cb = move |loaded: u64, total: Option<u64>| {
+                        let percent = total
+                            .filter(|&t| t > 0)
+                            .map(|t| ((loaded as f64 / t as f64) * 100.0).min(100.0));
+                        let _ = progress_tx.send(AsyncTaskResult::DownloadProgress(
+                            id,
+                            serde_json::json!({
+                                "loaded": loaded,
+                                "total": total,
+                                "percent": percent
+                            }),
+                        ));
+                    };
+                    let val = match execute_download_with_candidates(
+                        &candidate_urls,
                         &dest_path,
                         &fetch_opts,
                         overwrite,
@@ -362,6 +402,8 @@ pub(super) fn register_async_bindings<'js>(
                         data_dir_quota.as_ref(),
                         cache_dir_quota.as_ref(),
                         secret_dir.as_deref(),
+                        threads,
+                        has_progress.then_some(&progress_cb as &super::download::ProgressCallback),
                     ) {
                         Ok(r) => {
                             tracing::info!(
@@ -415,12 +457,12 @@ pub(super) fn register_async_bindings<'js>(
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     // Async native file/folder dialog launcher (dispatched to host UI main thread).
-    let dlg_tx = async_tx;
+    let dlg_tx = async_tx.clone();
     let dlg_pending = Rc::clone(&pending_async);
     let dlg_count = Arc::clone(&state.pending_dialogs);
     let dlg_next = Rc::clone(&next_async_id);
     let dlg_cancel = Arc::clone(&async_cancel);
-    let dlg_ext = ext_cancel;
+    let dlg_ext = ext_cancel.clone();
     let dialog_async_fn =
         Function::new(ctx.clone(), move |kind: String, opts_json: String| -> f64 {
             if *dlg_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
@@ -486,6 +528,137 @@ pub(super) fn register_async_bindings<'js>(
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_dialog_async", dialog_async_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let cap_tx = async_tx.clone();
+    let cap_pending = Rc::clone(&pending_async);
+    let cap_count = Arc::clone(&state.pending_dialogs);
+    let cap_next = Rc::clone(&next_async_id);
+    let cap_cancel = Arc::clone(&async_cancel);
+    let cap_ext = ext_cancel.clone();
+    let screen_capture_fn = Function::new(ctx.clone(), move |_opts_json: String| -> f64 {
+        if *cap_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+            return -1.0;
+        }
+        let id = cap_next.get();
+        cap_next.set(id + 1);
+        *cap_pending.borrow_mut() += 1;
+
+        let Some(bridge) = crate::host_bridge::current_host_action_bridge() else {
+            let _ = cap_tx.send(AsyncTaskResult::ScreenCapture(
+                id,
+                serde_json::json!({ "error": "screen capture unavailable" }),
+            ));
+            return id as f64;
+        };
+        let dest_dir = if let Some((root, ext_id)) = crate::current_cache_dir_target() {
+            crate::storage::extension_cache_dir(&root, &ext_id).join("screen")
+        } else {
+            std::env::temp_dir().join("mioclip-screen")
+        };
+        cap_count.fetch_add(1, Ordering::AcqRel);
+        struct PauseGuard(Option<Arc<AtomicUsize>>);
+        impl Drop for PauseGuard {
+            fn drop(&mut self) {
+                if let Some(c) = self.0.take() {
+                    c.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+        }
+        let guard = PauseGuard(Some(Arc::clone(&cap_count)));
+        let tx_w = cap_tx.clone();
+        let ac_w = Arc::clone(&cap_cancel);
+        let ec_w = cap_ext.clone();
+        let _ = std::thread::Builder::new()
+            .name("mioclip-js-cap".into())
+            .spawn(move || {
+                let _guard = guard;
+                let res = bridge.capture_screen_region(&dest_dir);
+                if ac_w.load(Ordering::Acquire)
+                    || ec_w.as_ref().is_some_and(|f| f.load(Ordering::Acquire))
+                {
+                    return;
+                }
+                let val = match res {
+                    Ok(info) => serde_json::json!({ "value": info }),
+                    Err(e) => serde_json::json!({ "error": e }),
+                };
+                let _ = tx_w.send(AsyncTaskResult::ScreenCapture(id, val));
+            });
+        id as f64
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_screen_capture_async", screen_capture_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let ocr_tx = async_tx;
+    let ocr_pending = pending_async;
+    let ocr_next = next_async_id;
+    let ocr_cancel = async_cancel;
+    let ocr_ext = ext_cancel;
+    let ocr_fn = Function::new(
+        ctx.clone(),
+        move |raw_path: String, opts_json: String| -> f64 {
+            if *ocr_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+                return -1.0;
+            }
+            let id = ocr_next.get();
+            ocr_next.set(id + 1);
+            *ocr_pending.borrow_mut() += 1;
+
+            let path = match crate::fs_ops::resolve_path(&raw_path) {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ =
+                        ocr_tx.send(AsyncTaskResult::Ocr(id, serde_json::json!({ "error": e })));
+                    return id as f64;
+                }
+            };
+            if let Err(e) = crate::fs_ops::guard_not_protected_secret_path(&path) {
+                let _ = ocr_tx.send(AsyncTaskResult::Ocr(id, serde_json::json!({ "error": e })));
+                return id as f64;
+            }
+            let Some(bridge) = crate::host_bridge::current_host_action_bridge() else {
+                let _ = ocr_tx.send(AsyncTaskResult::Ocr(
+                    id,
+                    serde_json::json!({ "error": "OCR unavailable" }),
+                ));
+                return id as f64;
+            };
+            let language = serde_json::from_str::<serde_json::Value>(&opts_json)
+                .ok()
+                .and_then(|v| {
+                    v.get("language")
+                        .and_then(|s| s.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                });
+            let tx_w = ocr_tx.clone();
+            let ac_w = Arc::clone(&ocr_cancel);
+            let ec_w = ocr_ext.clone();
+            let _ = std::thread::Builder::new()
+                .name("mioclip-js-ocr".into())
+                .spawn(move || {
+                    let res = bridge.recognize_ocr(&path, language.as_deref());
+                    if ac_w.load(Ordering::Acquire)
+                        || ec_w.as_ref().is_some_and(|f| f.load(Ordering::Acquire))
+                    {
+                        return;
+                    }
+                    let val = match res {
+                        Ok(info) => serde_json::json!({ "value": info }),
+                        Err(e) => serde_json::json!({ "error": e }),
+                    };
+                    let _ = tx_w.send(AsyncTaskResult::Ocr(id, val));
+                });
+            id as f64
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_ocr_async", ocr_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     Ok(())

@@ -152,6 +152,119 @@ pub(super) fn register_os_and_process_bindings<'js>(
         .set("__mioclip_native_clip_read", clip_read_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
+    let clip_read_files_fn = Function::new(ctx.clone(), || -> String {
+        let Some(paths) = mioclip_core::capture::clipboard::read_file_drop() else {
+            return "[]".to_owned();
+        };
+        let safe: Vec<String> = paths
+            .into_iter()
+            .filter(|raw| {
+                crate::fs_ops::resolve_path(raw)
+                    .ok()
+                    .is_some_and(|p| crate::fs_ops::guard_not_protected_secret_path(&p).is_ok())
+            })
+            .collect();
+        serde_json::to_string(&safe).unwrap_or_else(|_| "[]".to_owned())
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_clip_read_files", clip_read_files_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let clip_write_files_fn = Function::new(ctx.clone(), |paths_json: String| -> bool {
+        let Ok(raw_paths) = serde_json::from_str::<Vec<String>>(&paths_json) else {
+            return false;
+        };
+        let mut resolved = Vec::new();
+        for raw in raw_paths.into_iter().take(256) {
+            let Ok(p) = crate::fs_ops::resolve_path(&raw) else {
+                continue;
+            };
+            if crate::fs_ops::guard_not_protected_secret_path(&p).is_err() {
+                continue;
+            }
+            if p.exists() {
+                resolved.push(p);
+            }
+        }
+        if resolved.is_empty() {
+            return false;
+        }
+        let refs: Vec<&std::path::Path> = resolved.iter().map(|p| p.as_path()).collect();
+        let _internal = mioclip_core::clipboard_monitor::begin_internal_write();
+        mioclip_core::capture::clipboard::write_file_drop(&refs)
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_clip_write_files", clip_write_files_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let ext_list_fn = Function::new(ctx.clone(), || -> String {
+        let Some(bridge) = crate::host_bridge::current_host_action_bridge() else {
+            return "[]".to_owned();
+        };
+        serde_json::to_string(&bridge.list_extensions()).unwrap_or_else(|_| "[]".to_owned())
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_extensions_list", ext_list_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let ext_invoke_fn = Function::new(ctx.clone(), |ext_id: String, opts_json: String| -> String {
+        if crate::host_bridge::current_invoke_depth()
+            >= crate::host_bridge::MAX_EXTENSION_INVOKE_DEPTH
+        {
+            return serde_json::json!({
+                "ok": false,
+                "reason": "depth_limit",
+                "error": "maximum cross-extension invoke depth exceeded"
+            })
+            .to_string();
+        }
+        let Some(bridge) = crate::host_bridge::current_host_action_bridge() else {
+            return serde_json::json!({
+                "ok": false,
+                "reason": "unsupported"
+            })
+            .to_string();
+        };
+        let parsed = serde_json::from_str::<serde_json::Value>(&opts_json).unwrap_or_default();
+        let req = crate::host_bridge::InvokeExtensionRequest {
+            extension_id: ext_id,
+            text: parsed
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+            command_id: parsed
+                .get("commandId")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+            action_id: parsed
+                .get("actionId")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+            target_hwnd: crate::host_bridge::current_target_hwnd(),
+        };
+        let res = bridge.invoke_extension(req);
+        serde_json::to_string(&res).unwrap_or_else(|_| r#"{"ok":false}"#.to_owned())
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_extensions_invoke", ext_invoke_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let resolve_mirror_fn = Function::new(ctx.clone(), |url: String| -> String {
+        let candidates = crate::host_bridge::current_host_action_bridge()
+            .map(|b| b.resolve_mirror_urls(&url))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec![url]);
+        serde_json::to_string(&candidates).unwrap_or_else(|_| "[]".to_owned())
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_resolve_mirror_urls", resolve_mirror_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
     // 5. Native paste honoring rule-configured paste shortcut and optional target window focus restore
     let paste_shortcut = inv.paste_shortcut;
     let paste_fn = Function::new(ctx.clone(), move |text: String| -> bool {

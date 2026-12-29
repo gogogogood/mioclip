@@ -162,6 +162,9 @@ pub(crate) fn apply_box_style_refinement(
         if st.min_width.is_none() {
             s = s.min_w(px(0.0));
         }
+        if st.min_height.is_none() {
+            s = s.min_h(px(0.0));
+        }
     }
     if let Some(op) = st.opacity {
         s = s.opacity(op);

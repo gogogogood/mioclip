@@ -212,6 +212,25 @@ fn dispatch_clipboard_capture() {
                 });
             }
         }
+        ClipboardCaptured::Files { paths, source_app } => {
+            if paths.is_empty() {
+                return;
+            }
+            let hash = hex_digest(b"F:", paths.join("\n").as_bytes());
+            let count = paths.len();
+            EVENT_HOST.dispatch_event(ExtensionEvent {
+                event_type: "clipboard.change".to_owned(),
+                payload: serde_json::json!({
+                    "kind": "files",
+                    "files": paths,
+                    "count": count,
+                    "hash": hash,
+                    "sourceApp": source_app,
+                    "timestamp": timestamp,
+                }),
+                target_extension_id: None,
+            });
+        }
     }
 }
 
@@ -351,6 +370,30 @@ pub fn collect_garbage() {
     if EVENT_HOST_STARTED.load(std::sync::atomic::Ordering::Acquire) {
         EVENT_HOST.collect_garbage();
     }
+}
+
+/// Dispatches an `extension.installed` lifecycle event exclusively to `ext_id`.
+pub fn dispatch_extension_installed(
+    ext_id: &str,
+    reason: &str,
+    version: Option<&str>,
+    previous_version: Option<&str>,
+    batch: bool,
+) {
+    if !EVENT_HOST_STARTED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    EVENT_HOST.dispatch_event(ExtensionEvent {
+        event_type: "extension.installed".to_owned(),
+        payload: serde_json::json!({
+            "reason": reason,
+            "version": version,
+            "previousVersion": previous_version,
+            "batch": batch,
+            "timestamp": now_millis(),
+        }),
+        target_extension_id: Some(ext_id.to_owned()),
+    });
 }
 
 /// Synchronizes subscribed stateful event extensions and starts/stops OS producers on demand.

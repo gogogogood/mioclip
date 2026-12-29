@@ -13,6 +13,7 @@ mod model;
 mod notify;
 mod preview_deliver;
 pub mod protocol;
+mod screen_ocr;
 #[cfg(any(windows, test))]
 pub(crate) mod screens;
 pub mod stats;

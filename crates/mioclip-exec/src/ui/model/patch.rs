@@ -328,10 +328,19 @@ impl UiModel {
                 disabled,
                 ..
             } => {
-                if let PatchField::Set(Value::String(v)) = patch.value {
-                    *value = v.clone();
-                    new_form_val = Some(Value::String(v));
-                    bump_ext_rev = true;
+                match patch.value {
+                    PatchField::Absent => {}
+                    PatchField::Clear => {
+                        value.clear();
+                        new_form_val = Some(Value::String(String::new()));
+                        bump_ext_rev = true;
+                    }
+                    PatchField::Set(Value::String(v)) => {
+                        *value = v.clone();
+                        new_form_val = Some(Value::String(v));
+                        bump_ext_rev = true;
+                    }
+                    PatchField::Set(_) => {}
                 }
                 if let Some(mut opts) = patch.options {
                     sanitize_select_options(&mut opts);

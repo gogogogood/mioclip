@@ -7,6 +7,38 @@ use std::path::{Path, PathBuf};
 pub const MAX_TEXT_FILE_BYTES: usize = 4 * 1024 * 1024;
 /// Safety limit on decoded binary file size for `readBase64` / `writeBase64` (8 MiB).
 pub const MAX_BINARY_FILE_BYTES: usize = 8 * 1024 * 1024;
+/// Safety limit on single file size for `mioclip.fs.copyFile` (64 MiB).
+pub const MAX_COPY_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Safety limit on entries returned by `mioclip.fs.readDir`.
+pub const MAX_READ_DIR_ENTRIES: usize = 4096;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsStat {
+    pub exists: bool,
+    pub is_file: bool,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ms: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsDirEntry {
+    pub name: String,
+    pub path: String,
+    pub is_file: bool,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ms: u64,
+}
+
+fn modified_ms_of(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
+}
 
 pub(crate) fn resolve_path(raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
@@ -118,7 +150,7 @@ fn check_dir_quota_with_limit(
     Ok(())
 }
 
-fn enforce_local_dir_quota(path: &Path, new_file_bytes: u64) -> Result<(), String> {
+pub(crate) fn enforce_local_dir_quota(path: &Path, new_file_bytes: u64) -> Result<(), String> {
     if let Some((root, ext_id)) = crate::current_data_dir_target() {
         let data_dir = crate::storage::extension_data_dir(&root, &ext_id);
         check_dir_quota_with_limit(
@@ -142,7 +174,7 @@ fn enforce_local_dir_quota(path: &Path, new_file_bytes: u64) -> Result<(), Strin
     Ok(())
 }
 
-fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn unique_tmp_path(path: &Path) -> PathBuf {
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -150,7 +182,11 @@ fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp_name = format!(".{file_name}.mioclip-tmp-{}-{seq}", std::process::id());
-    let tmp_path = path.with_file_name(tmp_name);
+    path.with_file_name(tmp_name)
+}
+
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp_path = unique_tmp_path(path);
     if std::fs::write(&tmp_path, bytes).is_ok() {
         if std::fs::rename(&tmp_path, path).is_ok() {
             return Ok(());
@@ -158,6 +194,108 @@ fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp_path);
     }
     std::fs::write(path, bytes).map_err(|e| format!("failed to write file: {e}"))
+}
+
+/// Returns metadata for a file or directory at `raw_path` after `~`/env expansion.
+pub fn stat(raw_path: &str) -> Result<FsStat, String> {
+    let path = resolve_path(raw_path)?;
+    guard_not_protected_secret_path(&path)?;
+    match std::fs::metadata(&path) {
+        Ok(meta) => Ok(FsStat {
+            exists: true,
+            is_file: meta.is_file(),
+            is_dir: meta.is_dir(),
+            size: if meta.is_file() { meta.len() } else { 0 },
+            modified_ms: modified_ms_of(&meta),
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FsStat {
+            exists: false,
+            is_file: false,
+            is_dir: false,
+            size: 0,
+            modified_ms: 0,
+        }),
+        Err(e) => Err(format!("failed to stat path: {e}")),
+    }
+}
+
+/// Lists immediate entries inside a directory, skipping protected secret paths.
+pub fn read_dir(raw_path: &str) -> Result<Vec<FsDirEntry>, String> {
+    let path = resolve_path(raw_path)?;
+    guard_not_protected_secret_path(&path)?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("failed to stat directory: {e}"))?;
+    if !meta.is_dir() {
+        return Err("target path is not a directory".into());
+    }
+    let rd = std::fs::read_dir(&path).map_err(|e| format!("failed to read directory: {e}"))?;
+    let mut entries = Vec::new();
+    for item in rd {
+        let entry = item.map_err(|e| format!("failed to read directory entry: {e}"))?;
+        let child_path = entry.path();
+        if guard_not_protected_secret_path(&child_path).is_err() {
+            continue;
+        }
+        let child_meta = match std::fs::symlink_metadata(&child_path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if child_meta.file_type().is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_file = child_meta.is_file();
+        let is_dir = child_meta.is_dir();
+        entries.push(FsDirEntry {
+            name,
+            path: child_path.to_string_lossy().into_owned(),
+            is_file,
+            is_dir,
+            size: if is_file { child_meta.len() } else { 0 },
+            modified_ms: modified_ms_of(&child_meta),
+        });
+        if entries.len() >= MAX_READ_DIR_ENTRIES {
+            break;
+        }
+    }
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(entries)
+}
+
+/// Copies a regular file up to [`MAX_COPY_FILE_BYTES`] atomically via a temp file in `dst`'s parent.
+pub fn copy_file(src_raw: &str, dst_raw: &str, overwrite: bool) -> Result<u64, String> {
+    let src = resolve_path(src_raw)?;
+    let dst = resolve_path(dst_raw)?;
+    guard_not_protected_secret_path(&src)?;
+    guard_not_protected_secret_path(&dst)?;
+    let src_meta =
+        std::fs::metadata(&src).map_err(|e| format!("failed to stat source file: {e}"))?;
+    if !src_meta.is_file() {
+        return Err("source path is not a regular file".into());
+    }
+    if src_meta.len() > MAX_COPY_FILE_BYTES {
+        return Err(format!(
+            "file exceeds {MAX_COPY_FILE_BYTES} bytes limit ({} bytes)",
+            src_meta.len()
+        ));
+    }
+    if !overwrite && dst.exists() {
+        return Err("destination file already exists".into());
+    }
+    enforce_local_dir_quota(&dst, src_meta.len())?;
+    ensure_parent_dir(&dst)?;
+    let tmp_path = unique_tmp_path(&dst);
+    let copied = match std::fs::copy(&src, &tmp_path) {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("failed to copy file: {e}"));
+        }
+    };
+    if let Err(e) = std::fs::rename(&tmp_path, &dst) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("failed to finalize copied file: {e}"));
+    }
+    Ok(copied)
 }
 
 /// Atomically writes UTF-8 text up to [`MAX_TEXT_FILE_BYTES`], creating parent directories.
@@ -400,6 +538,95 @@ mod tests {
                 let s = secret_file.to_string_lossy().into_owned();
                 assert!(read_base64(&s).is_err());
                 assert!(write_base64(&s, &b64).is_err());
+            },
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stat_read_dir_and_copy_file_with_guards_and_quota() {
+        let root = std::env::temp_dir().join(format!("mioclip_fs_extra_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let local_dir = root.join("local");
+        let secret_dir = local_dir.join("secret_storage");
+        let data_dir = local_dir.join("data").join("ext.demo");
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let visible_file = local_dir.join("hello.txt");
+        let secrets_json = local_dir.join("secrets.json");
+        std::fs::write(&visible_file, b"hello world").unwrap();
+        std::fs::write(&secrets_json, b"{}").unwrap();
+        std::fs::write(secret_dir.join("k.json"), b"{}").unwrap();
+
+        let missing_stat = stat(&local_dir.join("missing.txt").to_string_lossy()).unwrap();
+        assert!(!missing_stat.exists);
+
+        let file_stat = stat(&visible_file.to_string_lossy()).unwrap();
+        assert!(file_stat.exists && file_stat.is_file && !file_stat.is_dir);
+        assert_eq!(file_stat.size, 11);
+
+        let dir_stat = stat(&local_dir.to_string_lossy()).unwrap();
+        assert!(dir_stat.exists && dir_stat.is_dir && !dir_stat.is_file);
+
+        let dst_file = data_dir.join("copied.txt");
+        let copied = copy_file(
+            &visible_file.to_string_lossy(),
+            &dst_file.to_string_lossy(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(copied, 11);
+        assert!(
+            copy_file(
+                &visible_file.to_string_lossy(),
+                &dst_file.to_string_lossy(),
+                false
+            )
+            .is_err()
+        );
+        assert_eq!(
+            copy_file(
+                &visible_file.to_string_lossy(),
+                &dst_file.to_string_lossy(),
+                true
+            )
+            .unwrap(),
+            11
+        );
+        assert_eq!(std::fs::read(&dst_file).unwrap(), b"hello world");
+
+        crate::with_extension_scope_full(
+            None,
+            None,
+            Some(secret_dir.clone()),
+            Some(data_dir.clone()),
+            "ext.demo".into(),
+            || {
+                let entries = read_dir(&local_dir.to_string_lossy()).unwrap();
+                let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+                assert!(names.contains(&"hello.txt"));
+                assert!(!names.contains(&"secret_storage"));
+                assert!(!names.contains(&"secrets.json"));
+
+                assert!(stat(&secrets_json.to_string_lossy()).is_err());
+                assert!(
+                    copy_file(
+                        &secrets_json.to_string_lossy(),
+                        &data_dir.join("steal.json").to_string_lossy(),
+                        true
+                    )
+                    .is_err()
+                );
+                assert!(
+                    copy_file(
+                        &visible_file.to_string_lossy(),
+                        &secret_dir.join("inject.txt").to_string_lossy(),
+                        true
+                    )
+                    .is_err()
+                );
             },
         );
 

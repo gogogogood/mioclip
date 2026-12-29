@@ -677,6 +677,10 @@ pub fn write_image(_rgba: &[u8], _width: u32, _height: u32, png_bytes: Option<&[
     wl_copy(Some("image/png"), png)
 }
 
+pub fn read_file_drop() -> Option<Vec<String>> {
+    None
+}
+
 pub fn write_file_drop(paths: &[&Path]) -> bool {
     if paths.is_empty() {
         return false;

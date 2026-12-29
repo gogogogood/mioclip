@@ -61,6 +61,96 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         }
     })
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let fs_stat_fn = Function::new(ctx.clone(), |path: String| -> String {
+        match crate::fs_ops::stat(&path) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let fs_read_dir_fn = Function::new(ctx.clone(), |path: String| -> String {
+        match crate::fs_ops::read_dir(&path) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let fs_copy_file_fn = Function::new(
+        ctx.clone(),
+        |src: String, dst: String, overwrite: bool| -> String {
+            match crate::fs_ops::copy_file(&src, &dst, overwrite) {
+                Ok(n) => serde_json::json!({ "ok": true, "bytes": n }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let archive_zip_fn = Function::new(
+        ctx.clone(),
+        |sources_json: String, dest_path: String, opts_json: String| -> String {
+            let sources: Vec<crate::archive_ops::ZipSourceInput> =
+                match serde_json::from_str(&sources_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid archive.zip sources: {e}")
+                        })
+                        .to_string();
+                    }
+                };
+            let opts: crate::archive_ops::ZipOptions = if opts_json.trim().is_empty() {
+                Default::default()
+            } else {
+                match serde_json::from_str(&opts_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid archive.zip options: {e}")
+                        })
+                        .to_string();
+                    }
+                }
+            };
+            match crate::archive_ops::zip_paths(&sources, &dest_path, &opts) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let archive_unzip_fn = Function::new(
+        ctx.clone(),
+        |zip_path: String, dest_dir: String, opts_json: String| -> String {
+            let opts: crate::archive_ops::UnzipOptions = if opts_json.trim().is_empty() {
+                Default::default()
+            } else {
+                match serde_json::from_str(&opts_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid archive.unzip options: {e}")
+                        })
+                        .to_string();
+                    }
+                }
+            };
+            match crate::archive_ops::unzip_to_dir(&zip_path, &dest_dir, &opts) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let archive_list_fn = Function::new(ctx.clone(), |zip_path: String| -> String {
+        match crate::archive_ops::list_zip(&zip_path) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_fs_exists", fs_exists_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
@@ -81,6 +171,84 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_fs_write_base64", fs_write_b64_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_fs_stat", fs_stat_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_fs_read_dir", fs_read_dir_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_fs_copy_file", fs_copy_file_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_archive_zip", archive_zip_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_archive_unzip", archive_unzip_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_archive_list", archive_list_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let crypto_hash_fn = Function::new(
+        ctx.clone(),
+        |algo: String, data: String, encoding: String| -> String {
+            let enc = (!encoding.trim().is_empty()).then_some(encoding.as_str());
+            match crate::crypto_ops::hash(&algo, &data, enc) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let crypto_hmac_fn = Function::new(
+        ctx.clone(),
+        |algo: String,
+         key: String,
+         data: String,
+         encoding: String,
+         key_encoding: String|
+         -> String {
+            let enc = (!encoding.trim().is_empty()).then_some(encoding.as_str());
+            let key_enc = (!key_encoding.trim().is_empty()).then_some(key_encoding.as_str());
+            match crate::crypto_ops::hmac_with_key_encoding(&algo, &key, &data, enc, key_enc) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let crypto_uuid_fn = Function::new(ctx.clone(), || -> String {
+        match crate::crypto_ops::uuid_v4() {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let crypto_rand_fn = Function::new(ctx.clone(), |len: f64, encoding: String| -> String {
+        if !len.is_finite() || len < 1.0 {
+            return serde_json::json!({ "ok": false, "error": "len must be a positive integer" })
+                .to_string();
+        }
+        let enc = (!encoding.trim().is_empty()).then_some(encoding.as_str());
+        match crate::crypto_ops::random_bytes(len.floor() as usize, enc) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_crypto_hash", crypto_hash_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_crypto_hmac", crypto_hmac_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_crypto_uuid", crypto_uuid_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_crypto_random_bytes", crypto_rand_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     // 7c. Native storage (per-extension local KV cache with TTL + syncable JSON store + OS-encrypted secret store)

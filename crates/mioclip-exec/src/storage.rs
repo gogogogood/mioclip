@@ -255,7 +255,7 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn normalize_path_for_compare(path: &Path) -> PathBuf {
+pub(crate) fn normalize_path_for_compare(path: &Path) -> PathBuf {
     use std::path::Component;
 
     // Fast path for existing targets: always defer to OS resolution first.

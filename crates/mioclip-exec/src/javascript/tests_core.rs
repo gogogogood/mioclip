@@ -1354,3 +1354,533 @@ fn js_notify_read_image_base64_fs_and_multipart_upload() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn js_fs_extra_and_archive_roundtrip() {
+    let root = std::env::temp_dir().join(format!("mioclip_js_archive_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let src_dir = root.join("src");
+    let blobs = src_dir.join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    let idx_path = src_dir.join("index.json");
+    let blob_path = blobs.join("item1.txt");
+    std::fs::write(&idx_path, r#"[{"id":1,"text":"hello"}]"#).unwrap();
+    std::fs::write(&blob_path, "large clip payload").unwrap();
+
+    let copy_path = root.join("index_copy.json");
+    let zip_path = root.join("backup.zip");
+    let extract_dir = root.join("out");
+
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const st = mioclip.fs.stat({idx});
+        const entries = mioclip.fs.readDir({src});
+        const copiedBytes = mioclip.fs.copyFile({idx}, {copy}, {{ overwrite: false }});
+        const z = mioclip.archive.zip(
+            [
+                {idx},
+                {{ path: {blobs}, name: "blobs" }},
+                {{ path: {copy}, name: "meta/copy.json" }}
+            ],
+            {zip},
+            {{ level: 6 }}
+        );
+        const listed = mioclip.archive.list({zip});
+        const u = mioclip.archive.unzip({zip}, {out}, {{ overwrite: true }});
+        const extractedBlob = mioclip.fs.readText({out_blob});
+        const extractedCopy = mioclip.fs.readText({out_copy});
+        return JSON.stringify({{
+            st,
+            entryNames: entries.map(e => e.name),
+            copiedBytes,
+            zipEntries: z.entries,
+            zipBytes: z.bytes,
+            listNames: listed.map(e => e.name),
+            unzipEntries: u.entries,
+            extractedBlob,
+            extractedCopy
+        }});
+        "#,
+        idx = serde_json::to_string(&idx_path.to_string_lossy().into_owned()).unwrap(),
+        src = serde_json::to_string(&src_dir.to_string_lossy().into_owned()).unwrap(),
+        copy = serde_json::to_string(&copy_path.to_string_lossy().into_owned()).unwrap(),
+        blobs = serde_json::to_string(&blobs.to_string_lossy().into_owned()).unwrap(),
+        zip = serde_json::to_string(&zip_path.to_string_lossy().into_owned()).unwrap(),
+        out = serde_json::to_string(&extract_dir.to_string_lossy().into_owned()).unwrap(),
+        out_blob = serde_json::to_string(
+            &extract_dir
+                .join("blobs")
+                .join("item1.txt")
+                .to_string_lossy()
+                .into_owned()
+        )
+        .unwrap(),
+        out_copy = serde_json::to_string(
+            &extract_dir
+                .join("meta")
+                .join("copy.json")
+                .to_string_lossy()
+                .into_owned()
+        )
+        .unwrap(),
+    ));
+    let res = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(v["st"]["exists"], true);
+    assert_eq!(v["st"]["isFile"], true);
+    assert_eq!(v["copiedBytes"], 25);
+    assert_eq!(v["zipEntries"], 3);
+    assert_eq!(v["unzipEntries"], 3);
+    assert_eq!(v["extractedBlob"], "large clip payload");
+    assert_eq!(v["extractedCopy"], r#"[{"id":1,"text":"hello"}]"#);
+    let entry_names = v["entryNames"].as_array().unwrap();
+    assert!(entry_names.iter().any(|x| x == "blobs"));
+    assert!(entry_names.iter().any(|x| x == "index.json"));
+    let list_names = v["listNames"].as_array().unwrap();
+    assert!(list_names.iter().any(|x| x == "blobs/item1.txt"));
+    assert!(list_names.iter().any(|x| x == "meta/copy.json"));
+    assert!(list_names.iter().any(|x| x == "index.json"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn js_crypto_apis_roundtrip() {
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(
+        r#"
+        const kDateHex = mioclip.crypto.hmac("sha256", "TC3testSecretKey", "2026-12-29", "hex");
+        const kDateB64 = mioclip.crypto.hmac("sha256", "TC3testSecretKey", "2026-12-29", { encoding: "base64" });
+        const kSvcHex = mioclip.crypto.hmac("sha256", kDateHex, "ocr", { encoding: "hex", keyEncoding: "hex" });
+        const kSvcFromB64 = mioclip.crypto.hmac("sha256", kDateB64, "ocr", "hex", "base64");
+        const kSign = mioclip.crypto.hmac("sha256", kSvcHex, "tc3_request", { encoding: "hex", keyEncoding: "hex" });
+        const tc3Sig = mioclip.crypto.hmac("sha256", kSign, "string-to-sign", { encoding: "hex", keyEncoding: "hex" });
+        return JSON.stringify({
+            md5: mioclip.crypto.hash("md5", "abc"),
+            sha1: mioclip.crypto.hash("sha1", "abc"),
+            sha256: mioclip.crypto.hash("sha256", "abc"),
+            sha256B64: mioclip.crypto.hash("sha256", "abc", "base64"),
+            hmac256: mioclip.crypto.hmac("sha256", "Jefe", "what do ya want for nothing?"),
+            tc3Sig,
+            kSvcFromB64,
+            uuid: mioclip.crypto.uuid(),
+            randHex: mioclip.crypto.randomBytes(16),
+            randB64: mioclip.crypto.randomBytes(16, "base64"),
+        });
+        "#
+        .into(),
+    );
+    let res = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(v["md5"], "900150983cd24fb0d6963f7d28e17f72");
+    assert_eq!(v["sha1"], "a9993e364706816aba3e25717850c26c9cd0d89d");
+    assert_eq!(
+        v["sha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        v["sha256B64"],
+        "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+    );
+    assert_eq!(
+        v["hmac256"],
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+    assert_eq!(
+        v["kSvcFromB64"],
+        "bceb0c3e00c07c9b881706980d4f16428bdb2ba3c2698f0d369da6e2207ba738"
+    );
+    assert_eq!(
+        v["tc3Sig"],
+        "0076a30c43d2319831ac7f8e2a98bccf7e0ef121c9849fe17a892de514a3841e"
+    );
+    assert_eq!(v["uuid"].as_str().unwrap().len(), 36);
+    assert_eq!(v["randHex"].as_str().unwrap().len(), 32);
+    assert_eq!(v["randB64"].as_str().unwrap().len(), 24);
+}
+
+#[test]
+fn js_extensions_screen_and_ocr_bridge() {
+    use std::sync::{Arc, Mutex};
+
+    struct MockV07Bridge {
+        invoked: Arc<Mutex<Vec<crate::InvokeExtensionRequest>>>,
+        cancel_cap: Arc<Mutex<bool>>,
+    }
+
+    impl crate::host_bridge::HostActionBridge for MockV07Bridge {
+        fn write_clipboard_image(&self, _path: &std::path::Path) -> bool {
+            false
+        }
+        fn focus_and_paste(
+            &self,
+            _target_hwnd: isize,
+            _shortcut: mioclip_core::manifest::PasteShortcut,
+        ) -> bool {
+            false
+        }
+        fn trigger_actions(&self, _text: String, _target_hwnd: isize) -> bool {
+            false
+        }
+        fn notify_ui(&self, _extension_id: &str, _payload: serde_json::Value) -> bool {
+            false
+        }
+        fn capture_screen_region(
+            &self,
+            _dest_dir: &std::path::Path,
+        ) -> Result<Option<crate::ClipboardImageInfo>, String> {
+            if *self.cancel_cap.lock().unwrap() {
+                return Ok(None);
+            }
+            Ok(Some(crate::ClipboardImageInfo {
+                path: "/tmp/cap.png".into(),
+                width: 320,
+                height: 180,
+                bytes: 2048,
+            }))
+        }
+        fn recognize_ocr(
+            &self,
+            _image_path: &std::path::Path,
+            language: Option<&str>,
+        ) -> Result<crate::OcrResult, String> {
+            Ok(crate::OcrResult {
+                text: "Hello\nWorld".into(),
+                lines: vec![
+                    crate::OcrLine {
+                        text: "Hello".into(),
+                    },
+                    crate::OcrLine {
+                        text: "World".into(),
+                    },
+                ],
+                language: language.unwrap_or("en-US").into(),
+            })
+        }
+        fn list_extensions(&self) -> Vec<crate::ExtensionSummaryInfo> {
+            vec![crate::ExtensionSummaryInfo {
+                id: "com.mioclip.extension.todo".into(),
+                name: "Todo".into(),
+                icon: Some("check-square".into()),
+                has_actions: true,
+                commands: vec![crate::ExtensionCommandInfo {
+                    id: "open".into(),
+                    title: "Open".into(),
+                    icon: None,
+                }],
+            }]
+        }
+        fn invoke_extension(
+            &self,
+            req: crate::InvokeExtensionRequest,
+        ) -> crate::InvokeExtensionResult {
+            self.invoked.lock().unwrap().push(req);
+            crate::InvokeExtensionResult {
+                ok: true,
+                reason: None,
+                error: None,
+            }
+        }
+    }
+
+    let invoked = Arc::new(Mutex::new(Vec::new()));
+    let cancel_cap = Arc::new(Mutex::new(false));
+    let bridge = Arc::new(MockV07Bridge {
+        invoked: Arc::clone(&invoked),
+        cancel_cap: Arc::clone(&cancel_cap),
+    });
+
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(
+        r#"
+        const exts = mioclip.extensions.list();
+        const invOk = mioclip.extensions.invoke("com.mioclip.extension.todo", { text: "Buy milk" });
+        const cap = await mioclip.screen.captureRegion();
+        const ocr = await mioclip.ocr.recognize(cap.path, { language: "zh-CN" });
+        return JSON.stringify({ exts, invOk, cap, ocr });
+        "#
+        .into(),
+    );
+    let res = crate::host_bridge::with_host_action_bridge(bridge.clone(), || {
+        run(&code, None, None, &inv).unwrap().unwrap()
+    });
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(v["exts"][0]["id"], "com.mioclip.extension.todo");
+    assert_eq!(v["invOk"]["ok"], true);
+    assert_eq!(v["cap"]["width"], 320);
+    assert_eq!(v["ocr"]["text"], "Hello\nWorld");
+    assert_eq!(v["ocr"]["language"], "zh-CN");
+    assert_eq!(invoked.lock().unwrap().len(), 1);
+    assert_eq!(invoked.lock().unwrap()[0].text.as_deref(), Some("Buy milk"));
+
+    // Cancelled capture returns null, and depth limit blocks recursion.
+    *cancel_cap.lock().unwrap() = true;
+    let code2 = ScriptSource::Inline(
+        r#"
+        const cap = await mioclip.screen.captureRegion();
+        const blocked = mioclip.extensions.invoke("com.mioclip.extension.todo", { text: "loop" });
+        return JSON.stringify({ cap, blocked });
+        "#
+        .into(),
+    );
+    let res2 = crate::host_bridge::with_host_action_bridge(bridge, || {
+        crate::host_bridge::with_invoke_depth(crate::MAX_EXTENSION_INVOKE_DEPTH, || {
+            run(&code2, None, None, &inv).unwrap().unwrap()
+        })
+    });
+    let v2: serde_json::Value = serde_json::from_str(&res2).unwrap();
+    assert!(v2["cap"].is_null());
+    assert_eq!(v2["blocked"]["ok"], false);
+    assert_eq!(v2["blocked"]["reason"], "depth_limit");
+}
+
+#[test]
+fn js_download_use_mirror_fallback_and_resolve_urls() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    struct MirrorBridge {
+        urls: Vec<String>,
+    }
+
+    impl crate::host_bridge::HostActionBridge for MirrorBridge {
+        fn write_clipboard_image(&self, _path: &std::path::Path) -> bool {
+            false
+        }
+        fn focus_and_paste(
+            &self,
+            _target_hwnd: isize,
+            _shortcut: mioclip_core::manifest::PasteShortcut,
+        ) -> bool {
+            false
+        }
+        fn trigger_actions(&self, _text: String, _target_hwnd: isize) -> bool {
+            false
+        }
+        fn notify_ui(&self, _extension_id: &str, _payload: serde_json::Value) -> bool {
+            false
+        }
+        fn resolve_mirror_urls(&self, _url: &str) -> Vec<String> {
+            self.urls.clone()
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            if req.starts_with("GET /mirror-fail ") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail",
+                );
+            } else {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 9\r\nConnection: close\r\n\r\nmirror-ok",
+                );
+            }
+        }
+    });
+
+    let root = std::env::temp_dir().join(format!("mioclip_js_mirror_dl_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let dest = root.join("asset.bin");
+    let mirror_url = format!("http://{addr}/mirror-fail");
+    let official_url = format!("http://{addr}/official-ok");
+    let bridge = Arc::new(MirrorBridge {
+        urls: vec![mirror_url.clone(), official_url.clone()],
+    });
+
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const resolved = mioclip.net.resolveMirrorUrls({official});
+        const dl = await mioclip.download({official}, {dest}, {{ useMirror: true }});
+        return JSON.stringify({{ resolved, dl, content: mioclip.fs.readText({dest}) }});
+        "#,
+        official = serde_json::to_string(&official_url).unwrap(),
+        dest = serde_json::to_string(&dest.to_string_lossy().into_owned()).unwrap(),
+    ));
+    let res = crate::host_bridge::with_host_action_bridge(bridge, || {
+        run(&code, None, None, &inv).unwrap().unwrap()
+    });
+    srv.join().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(v["resolved"][0], mirror_url);
+    assert_eq!(v["resolved"][1], official_url);
+    assert_eq!(v["dl"]["ok"], true);
+    assert_eq!(v["dl"]["status"], 200);
+    assert_eq!(v["content"], "mirror-ok");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn js_download_segmented_range_progress_and_download_all_mirror() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct MirrorBridge {
+        urls: Vec<String>,
+    }
+
+    impl crate::host_bridge::HostActionBridge for MirrorBridge {
+        fn write_clipboard_image(&self, _path: &std::path::Path) -> bool {
+            false
+        }
+        fn focus_and_paste(
+            &self,
+            _target_hwnd: isize,
+            _shortcut: mioclip_core::manifest::PasteShortcut,
+        ) -> bool {
+            false
+        }
+        fn trigger_actions(&self, _text: String, _target_hwnd: isize) -> bool {
+            false
+        }
+        fn notify_ui(&self, _extension_id: &str, _payload: serde_json::Value) -> bool {
+            false
+        }
+        fn resolve_mirror_urls(&self, _url: &str) -> Vec<String> {
+            self.urls.clone()
+        }
+    }
+
+    let payload: Vec<u8> = (0..65_536u32)
+        .map(|i| (i.wrapping_mul(31) % 251) as u8)
+        .collect();
+    let payload_srv = payload.clone();
+    let range_hits = Arc::new(AtomicUsize::new(0));
+    let range_hits_srv = Arc::clone(&range_hits);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = std::thread::spawn(move || {
+        // Expect: 1 initial GET /seg.bin + 4 Range GET /seg.bin + 1 GET /mirror-503 + 1 GET /ok.bin
+        for _ in 0..7 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let p_clone = payload_srv.clone();
+            let rh = Arc::clone(&range_hits_srv);
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("GET /mirror-503 ") {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail",
+                    );
+                    return;
+                }
+                if req.starts_with("GET /ok.bin ") {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nall-ok!",
+                    );
+                    return;
+                }
+                let range_hdr = req.lines().find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("range")
+                        .then(|| v.trim().strip_prefix("bytes="))
+                        .flatten()
+                });
+                if let Some(spec) = range_hdr
+                    && let Some((s_str, e_str)) = spec.split_once('-')
+                    && let (Ok(start), Ok(end)) =
+                        (s_str.trim().parse::<usize>(), e_str.trim().parse::<usize>())
+                {
+                    rh.fetch_add(1, Ordering::Relaxed);
+                    let slice = &p_clone[start..=end];
+                    let hdr = format!(
+                        "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        p_clone.len(),
+                        slice.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(slice);
+                } else {
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        p_clone.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(&p_clone);
+                }
+            });
+        }
+    });
+
+    let root = std::env::temp_dir().join(format!("mioclip_js_seg_dl_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let seg_dest = root.join("seg.bin");
+    let batch_dest = root.join("batch.bin");
+    let seg_url = format!("http://{addr}/seg.bin");
+    let mirror_503 = format!("http://{addr}/mirror-503");
+    let ok_url = format!("http://{addr}/ok.bin");
+    let bridge = Arc::new(MirrorBridge {
+        urls: vec![mirror_503, ok_url.clone()],
+    });
+
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const events = [];
+        const dl = await mioclip.download({seg_url}, {seg_dest}, {{
+            threads: 4,
+            onProgress: (ev) => events.push(ev)
+        }});
+        const batch = mioclip.downloadAll([{{ url: {ok_url}, path: {batch_dest} }}], {{ useMirror: true }});
+        return JSON.stringify({{ dl, events, batch, batchContent: mioclip.fs.readText({batch_dest}) }});
+        "#,
+        seg_url = serde_json::to_string(&seg_url).unwrap(),
+        seg_dest = serde_json::to_string(&seg_dest.to_string_lossy().into_owned()).unwrap(),
+        ok_url = serde_json::to_string(&ok_url).unwrap(),
+        batch_dest = serde_json::to_string(&batch_dest.to_string_lossy().into_owned()).unwrap(),
+    ));
+
+    let res = crate::host_bridge::with_host_action_bridge(bridge, || {
+        crate::javascript::download::TEST_MIN_SEGMENT_BYTES_OVERRIDE
+            .store(16 * 1024, Ordering::Relaxed);
+        let r = run(&code, None, None, &inv);
+        crate::javascript::download::TEST_MIN_SEGMENT_BYTES_OVERRIDE.store(0, Ordering::Relaxed);
+        r.unwrap().unwrap()
+    });
+    let _ = srv.join();
+
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(v["dl"]["ok"], true);
+    assert_eq!(v["dl"]["bytes"], 65_536);
+    assert!(range_hits.load(Ordering::Relaxed) >= 4);
+    assert_eq!(std::fs::read(&seg_dest).unwrap(), payload);
+
+    let evs = v["events"].as_array().unwrap();
+    assert!(!evs.is_empty());
+    let last = evs.last().unwrap();
+    assert_eq!(last["loaded"], 65_536);
+    assert_eq!(last["total"], 65_536);
+    assert_eq!(last["percent"], 100);
+
+    assert_eq!(v["batch"][0]["ok"], true);
+    assert_eq!(v["batch"][0]["status"], 200);
+    assert_eq!(v["batchContent"], "all-ok!");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

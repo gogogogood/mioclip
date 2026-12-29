@@ -712,6 +712,8 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                                         let _ = exiting_confirm_rev
                                                             .try_with(|r| *r = None);
                                                         ref_async();
+                                                    } else if outcome == "close" {
+                                                        close_async();
                                                     } else {
                                                         ctrl_async.play_exit(ExitRequest {
                                                             delay_ms: None,

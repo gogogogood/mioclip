@@ -560,11 +560,30 @@ pub(super) fn run_outcome(
                 }
                 match async_rx.recv_timeout(HTTP_CANCEL_POLL) {
                     Ok(task_res) => {
+                        if let AsyncTaskResult::DownloadProgress(id, v) = task_res {
+                            let step_deadline_ms = (started.elapsed() + SCRIPT_TIMEOUT)
+                                .as_millis()
+                                .min(
+                                    MAX_TOTAL_SCRIPT_TIMEOUT.as_millis()
+                                        + u128::from(dialog_paused_ms),
+                                ) as u64;
+                            deadline_ms.fetch_max(step_deadline_ms, Ordering::Relaxed);
+                            if let Err(e) = resolve_fn.call::<_, Value>((
+                                id as f64,
+                                "downloadProgress",
+                                v.to_string(),
+                            )) {
+                                break Err(e);
+                            }
+                            continue;
+                        }
                         let mut p = pending_async.borrow_mut();
                         *p = p.saturating_sub(1);
                         drop(p);
-                        if matches!(task_res, AsyncTaskResult::Dialog(..))
-                            && pending_dialogs.load(Ordering::Acquire) == 0
+                        if matches!(
+                            task_res,
+                            AsyncTaskResult::Dialog(..) | AsyncTaskResult::ScreenCapture(..)
+                        ) && pending_dialogs.load(Ordering::Acquire) == 0
                             && let Some(ws) = dialog_wait_started.take()
                         {
                             dialog_paused_ms =
@@ -580,7 +599,12 @@ pub(super) fn run_outcome(
                         let (id, kind, payload) = match task_res {
                             AsyncTaskResult::Fetch(id, v) => (id, "fetch", v.to_string()),
                             AsyncTaskResult::Download(id, v) => (id, "download", v.to_string()),
+                            AsyncTaskResult::DownloadProgress(..) => continue,
                             AsyncTaskResult::Dialog(id, v) => (id, "dialog", v.to_string()),
+                            AsyncTaskResult::ScreenCapture(id, v) => {
+                                (id, "screenCapture", v.to_string())
+                            }
+                            AsyncTaskResult::Ocr(id, v) => (id, "ocr", v.to_string()),
                             AsyncTaskResult::Sleep(id) => (id, "sleep", String::new()),
                         };
                         if let Err(e) = resolve_fn.call::<_, Value>((id as f64, kind, payload)) {

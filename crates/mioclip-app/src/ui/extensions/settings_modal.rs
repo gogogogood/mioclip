@@ -831,11 +831,8 @@ fn render_host_settings_section(
                                 }),
                                 move || t_owned(if is_silent { "Run" } else { "Open" }),
                                 false,
-                                !cmd.enabled,
+                                !ext.enabled,
                                 move || {
-                                    if !cmd_enabled_sig.get_untracked() {
-                                        return;
-                                    }
                                     close_for_run();
                                     run_cb(
                                         ext_id_run.clone(),

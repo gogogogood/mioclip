@@ -95,12 +95,35 @@ pub(crate) fn sanitize_action_map(on: &mut HashMap<String, UiActionRef>) {
 
 pub(crate) fn sanitize_select_options(options: &mut Vec<UiSelectOption>) {
     const MAX_SELECT_OPTIONS: usize = 256;
+    const MAX_SELECT_KEYWORDS: usize = 16;
     if options.len() > MAX_SELECT_OPTIONS {
         options.truncate(MAX_SELECT_OPTIONS);
     }
     for opt in options.iter_mut() {
         clamp_text(&mut opt.label);
         clamp_text(&mut opt.value);
+        if let Some(mut g) = opt.group.take() {
+            clamp_text(&mut g);
+            let trimmed = g.trim();
+            if !trimmed.is_empty() {
+                opt.group = Some(trimmed.to_owned());
+            }
+        }
+        if opt.keywords.len() > MAX_SELECT_KEYWORDS {
+            opt.keywords.truncate(MAX_SELECT_KEYWORDS);
+        }
+        opt.keywords.retain_mut(|kw| {
+            clamp_text(kw);
+            let trimmed = kw.trim();
+            if trimmed.is_empty() {
+                false
+            } else {
+                if trimmed.len() != kw.len() {
+                    *kw = trimmed.to_owned();
+                }
+                true
+            }
+        });
     }
 }
 
@@ -541,7 +564,19 @@ pub(crate) fn sanitize_node(
                 .map(|x| x.clamp(120.0, 360.0));
             sanitize_menu_items(items);
         }
-        UiNode::Select { options, on, .. } => {
+        UiNode::Select {
+            placeholder,
+            empty_text,
+            options,
+            on,
+            ..
+        } => {
+            if let Some(ph) = placeholder {
+                clamp_text(ph);
+            }
+            if let Some(et) = empty_text {
+                clamp_text(et);
+            }
             sanitize_select_options(options);
             sanitize_action_map(on);
         }
@@ -727,5 +762,53 @@ impl UiDoc {
             collect_defaults_from_node(footer, &mut out);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_combobox_fields_deserialize_and_sanitize() {
+        let mut raw_keywords: Vec<String> = (0..20).map(|i| format!(" kw-{i} ")).collect();
+        raw_keywords.push("   ".to_owned());
+        let doc: UiDoc = serde_json::from_value::<UiDoc>(serde_json::json!({
+            "blocks": [{
+                "type": "select",
+                "id": "model",
+                "value": "",
+                "placeholder": "Pick a model",
+                "searchable": true,
+                "clearable": true,
+                "emptyText": "No models",
+                "options": [{
+                    "label": "GPT-4o mini",
+                    "value": "gpt-4o-mini",
+                    "group": " OpenAI ",
+                    "keywords": raw_keywords
+                }]
+            }]
+        }))
+        .expect("deserialize combobox select")
+        .sanitize()
+        .expect("sanitize combobox select");
+
+        let UiNode::Select {
+            searchable,
+            clearable,
+            empty_text,
+            options,
+            ..
+        } = &doc.blocks[0]
+        else {
+            panic!("expected UiNode::Select");
+        };
+        assert!(*searchable);
+        assert!(*clearable);
+        assert_eq!(empty_text.as_deref(), Some("No models"));
+        assert_eq!(options[0].group.as_deref(), Some("OpenAI"));
+        assert_eq!(options[0].keywords.len(), 16);
+        assert_eq!(options[0].keywords[0], "kw-0");
     }
 }

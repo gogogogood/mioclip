@@ -21,8 +21,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
+sha2 = "0.11"
 regex = "1"
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 

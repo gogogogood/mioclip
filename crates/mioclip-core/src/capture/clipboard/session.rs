@@ -420,6 +420,91 @@ pub(crate) fn build_cf_hdrop(paths: &[&std::path::Path]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn strip_win_extended_prefix(path: String) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        path
+    }
+}
+
+/// Parses a Win32 `CF_HDROP` (`DROPFILES` + UTF-16LE or ANSI NUL-separated list) payload.
+pub(crate) fn parse_cf_hdrop(bytes: &[u8]) -> Option<Vec<String>> {
+    const MAX_HDROP_PATHS: usize = 256;
+    if bytes.len() < 20 {
+        return None;
+    }
+    let p_files = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
+    let f_wide = u32::from_le_bytes(bytes[16..20].try_into().ok()?) != 0;
+    if p_files < 20 || p_files >= bytes.len() {
+        return None;
+    }
+    let payload = &bytes[p_files..];
+    let mut paths = Vec::new();
+    if f_wide {
+        let mut cur = Vec::new();
+        for pair in payload.as_chunks::<2>().0 {
+            let unit = u16::from_le_bytes([pair[0], pair[1]]);
+            if unit == 0 {
+                if cur.is_empty() {
+                    break;
+                }
+                let s = String::from_utf16_lossy(&cur);
+                if !s.is_empty() {
+                    paths.push(strip_win_extended_prefix(s));
+                    if paths.len() >= MAX_HDROP_PATHS {
+                        break;
+                    }
+                }
+                cur.clear();
+            } else {
+                cur.push(unit);
+            }
+        }
+    } else {
+        for segment in payload.split(|&b| b == 0) {
+            if segment.is_empty() {
+                break;
+            }
+            let s = String::from_utf8_lossy(segment).into_owned();
+            if !s.is_empty() {
+                paths.push(strip_win_extended_prefix(s));
+                if paths.len() >= MAX_HDROP_PATHS {
+                    break;
+                }
+            }
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
+/// Reads `CF_HDROP` file paths while the caller already holds the clipboard lock.
+pub(crate) fn read_file_drop_locked() -> Option<Vec<String>> {
+    const MAX_HDROP_BYTES: usize = 2 * 1024 * 1024;
+    let handle = unsafe { GetClipboardData(CF_HDROP.0 as u32) }.ok()?;
+    let hglobal = HGLOBAL(handle.0);
+    let size = unsafe { GlobalSize(hglobal) };
+    if !(20..=MAX_HDROP_BYTES).contains(&size) {
+        return None;
+    }
+    let ptr = unsafe { GlobalLock(hglobal) } as *const u8;
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: bounded by GlobalSize(hglobal) and unlocked immediately below.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
+    let _ = unsafe { GlobalUnlock(hglobal) };
+    parse_cf_hdrop(&bytes)
+}
+
+/// Reads file paths currently on the Windows clipboard (`CF_HDROP`), if any.
+pub fn read_file_drop() -> Option<Vec<String>> {
+    let _session = ClipboardSession::open()?;
+    read_file_drop_locked()
+}
+
 /// Writes file paths to the Windows clipboard as pure `CF_HDROP` + `"Preferred DropEffect"` (`DROPEFFECT_COPY`).
 ///
 /// Deliberately omits `CF_DIB`/`"PNG"` so Chromium, Electron, and chat apps preserve animated GIFs.
@@ -659,6 +744,21 @@ mod html_tests {
         }
         expected.extend_from_slice(&[0u8, 0u8]);
         assert_eq!(&payload[20..], expected.as_slice());
+        let parsed = super::parse_cf_hdrop(&payload).expect("parse_cf_hdrop");
+        assert_eq!(
+            parsed,
+            vec![
+                r"C:\temp\anim.gif".to_string(),
+                r"\\server\share\clip.gif".to_string()
+            ]
+        );
+        let p_cn = std::path::Path::new(r"D:\文档\测试文件.png");
+        let payload_cn = super::build_cf_hdrop(&[p_cn]).expect("build_cf_hdrop cn");
+        assert_eq!(
+            super::parse_cf_hdrop(&payload_cn).unwrap(),
+            vec![r"D:\文档\测试文件.png".to_string()]
+        );
+        assert!(super::parse_cf_hdrop(&[0u8; 8]).is_none());
     }
 
     #[test]

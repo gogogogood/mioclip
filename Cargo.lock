@@ -2116,16 +2116,19 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "getrandom 0.3.4",
  "mioclip-core",
  "mioclip-ext",
  "quickjs-jit",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "tracing",
  "ureq",
  "windows",
  "x11rb",
+ "zip",
 ]
 
 [[package]]

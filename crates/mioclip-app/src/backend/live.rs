@@ -140,6 +140,7 @@ impl AppBackend for LiveBackend {
 
     fn poll(&self) -> String {
         let mut m = MODEL.lock().unwrap();
+        let mut bar_alive = !m.buttons.is_empty();
         if m.source != 0 {
             #[cfg(target_os = "macos")]
             let fg = win::foreground_window_no_pump();
@@ -152,16 +153,18 @@ impl AppBackend for LiveBackend {
                     "poll dismissing bar: foreground window changed"
                 );
                 m.dismiss();
-            } else if m.shared.bar_hwnd.load(Ordering::Acquire) == 0 {
-                #[cfg(windows)]
-                // SAFETY: only register our own non-activating tool window.
-                unsafe {
-                    if let Ok(hwnd) = FindWindowW(None, windows::core::w!("MioClip Actions")) {
-                        let mut pid = 0;
-                        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                        if pid == std::process::id() {
-                            m.shared.set_bar_hwnd(hwnd.0 as isize);
-                        }
+                bar_alive = false;
+            }
+        }
+        if bar_alive && m.shared.bar_hwnd.load(Ordering::Acquire) == 0 {
+            #[cfg(windows)]
+            // SAFETY: only register our own non-activating tool window.
+            unsafe {
+                if let Ok(hwnd) = FindWindowW(None, windows::core::w!("MioClip Actions")) {
+                    let mut pid = 0;
+                    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                    if pid == std::process::id() {
+                        m.shared.set_bar_hwnd(hwnd.0 as isize);
                     }
                 }
             }
@@ -614,7 +617,7 @@ impl AppBackend for LiveBackend {
                     item_id.as_deref(),
                     target_hwnd,
                 );
-                "done".into()
+                "close".into()
             }
             PreparedAction::RunModule {
                 target,
@@ -850,7 +853,7 @@ impl AppBackend for LiveBackend {
                         item_id.as_deref(),
                         target_hwnd,
                     );
-                    "done".into()
+                    "close".into()
                 }
                 PreparedAction::RunModule {
                     target,
@@ -2243,7 +2246,7 @@ impl AppBackend for LiveBackend {
     }
 
     fn run_extension_command(&self, ext_id: &str, command_id: &str, target_hwnd: isize) -> bool {
-        self.run_extension_command_with_item(ext_id, command_id, None, target_hwnd)
+        self.run_extension_command_with_depth(ext_id, command_id, None, target_hwnd, 0, true)
     }
 }
 
@@ -2254,6 +2257,18 @@ impl LiveBackend {
         command_id: &str,
         item_id: Option<&str>,
         target_hwnd: isize,
+    ) -> bool {
+        self.run_extension_command_with_depth(ext_id, command_id, item_id, target_hwnd, 0, false)
+    }
+
+    fn run_extension_command_with_depth(
+        &self,
+        ext_id: &str,
+        command_id: &str,
+        item_id: Option<&str>,
+        target_hwnd: isize,
+        invoke_depth: u32,
+        allow_disabled_command: bool,
     ) -> bool {
         ensure_host_bridge_and_events();
         let (x, y) = self
@@ -2275,7 +2290,7 @@ impl LiveBackend {
                 return false;
             };
             if !ext.commands.iter().any(|c| c.id == command_id)
-                || m.prefs.is_command_disabled(ext_id, command_id)
+                || (!allow_disabled_command && m.prefs.is_command_disabled(ext_id, command_id))
             {
                 return false;
             }
@@ -2367,24 +2382,26 @@ impl LiveBackend {
                 let emitted_card = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let emitted_cb = Arc::clone(&emitted_card);
                 mioclip_exec::with_cancel(Arc::clone(&cancel), || {
-                    action_runner::run_module_command_with_callbacks(
-                        &ctx,
-                        &cmd_id,
-                        item_owned.as_deref(),
-                        move |fb| {
-                            if matches!(fb, action_runner::ActionFeedback::Ui { .. }) {
-                                emitted_cb.store(true, Ordering::Release);
-                            }
-                            deliver_feedback_with_bubble(
-                                Some(anchor),
-                                None,
-                                0,
-                                bubble_id,
-                                &c_fb,
-                                fb,
-                            );
-                        },
-                    );
+                    mioclip_exec::host_bridge::with_invoke_depth(invoke_depth, || {
+                        action_runner::run_module_command_with_callbacks(
+                            &ctx,
+                            &cmd_id,
+                            item_owned.as_deref(),
+                            move |fb| {
+                                if matches!(fb, action_runner::ActionFeedback::Ui { .. }) {
+                                    emitted_cb.store(true, Ordering::Release);
+                                }
+                                deliver_feedback_with_bubble(
+                                    Some(anchor),
+                                    None,
+                                    0,
+                                    bubble_id,
+                                    &c_fb,
+                                    fb,
+                                );
+                            },
+                        );
+                    });
                 });
                 let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
                 if m.ui_cancels
@@ -2507,21 +2524,35 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
 
     fn trigger_actions(&self, text: String, target_hwnd: isize) -> bool {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-        let (process, cursor) = {
-            let proc_name = if target_hwnd != 0 {
-                win::process_name(win::to_hwnd(target_hwnd)).unwrap_or_default()
+        let (bar_source_hwnd, process, cursor) = {
+            let fg = win::foreground_window();
+            let bar_src = match fg {
+                Some(h) if !win::is_current_process_window(h) => h.0 as isize,
+                _ => 0,
+            };
+            let proc_hwnd = if target_hwnd != 0 {
+                target_hwnd
+            } else {
+                bar_src
+            };
+            let proc_name = if proc_hwnd != 0 {
+                win::process_name(win::to_hwnd(proc_hwnd)).unwrap_or_default()
             } else {
                 String::new()
             };
-            (proc_name, win::cursor_pos())
+            (bar_src, proc_name, win::cursor_pos())
         };
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-        let (process, cursor) = (String::new(), mioclip_core::Point { x: 0, y: 0 });
+        let (bar_source_hwnd, process, cursor) = (
+            target_hwnd,
+            String::new(),
+            mioclip_core::Point { x: 0, y: 0 },
+        );
         let selection = mioclip_core::Selection {
             text,
             is_editable: false,
             process,
-            hwnd: target_hwnd,
+            hwnd: bar_source_hwnd,
             mouse_start: cursor,
             mouse_end: cursor,
             method: mioclip_core::CaptureMethod::Clipboard,
@@ -2541,6 +2572,643 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
             .push_back((extension_id.to_owned(), payload));
         EVENT_WAITER.notify();
         true
+    }
+
+    fn capture_screen_region(
+        &self,
+        dest_dir: &std::path::Path,
+    ) -> Result<Option<mioclip_exec::ClipboardImageInfo>, String> {
+        super::screen_ocr::capture_screen_region(dest_dir)
+    }
+
+    fn recognize_ocr(
+        &self,
+        image_path: &std::path::Path,
+        language: Option<&str>,
+    ) -> Result<mioclip_exec::OcrResult, String> {
+        super::screen_ocr::recognize_ocr(image_path, language)
+    }
+
+    fn list_extensions(&self) -> Vec<mioclip_exec::ExtensionSummaryInfo> {
+        let m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        for entry in &m.entries {
+            if !entry.is_enabled() || is_builtin(entry) || is_separator(entry) || is_folder(entry) {
+                continue;
+            }
+            let Some(ext) = entry.extension.as_ref() else {
+                continue;
+            };
+            let id = entry_id(entry);
+            let commands = ext
+                .commands
+                .iter()
+                .filter(|c| !m.prefs.is_command_disabled(&id, &c.id))
+                .map(|c| mioclip_exec::ExtensionCommandInfo {
+                    id: c.id.clone(),
+                    title: c.title.clone(),
+                    icon: c.icon.clone(),
+                })
+                .collect();
+            let has_actions = !ext.actions.is_empty();
+            out.push(mioclip_exec::ExtensionSummaryInfo {
+                id,
+                name: entry.name.clone(),
+                icon: ext.icon.clone(),
+                has_actions,
+                commands,
+            });
+        }
+        out
+    }
+
+    fn invoke_extension(
+        &self,
+        req: mioclip_exec::InvokeExtensionRequest,
+    ) -> mioclip_exec::InvokeExtensionResult {
+        use mioclip_exec::InvokeExtensionResult;
+
+        let depth = mioclip_exec::host_bridge::current_invoke_depth();
+        if depth >= mioclip_exec::MAX_EXTENSION_INVOKE_DEPTH {
+            return InvokeExtensionResult {
+                ok: false,
+                reason: Some("depth_limit".into()),
+                error: Some("maximum cross-extension invoke depth exceeded".into()),
+            };
+        }
+
+        let target_id = req.extension_id.trim().to_owned();
+        if target_id.is_empty() {
+            return InvokeExtensionResult {
+                ok: false,
+                reason: Some("invalid_extension_id".into()),
+                error: None,
+            };
+        }
+
+        let next_depth = depth + 1;
+
+        // Snapshot extension state and decide command vs action dispatch.
+        enum DispatchPlan {
+            Command(String),
+            Module {
+                target: Box<ModuleLiveTarget>,
+                full_text: String,
+                matched: String,
+                process: String,
+                policy: mioclip_core::manifest::ProcessActionPolicy,
+                anchor: PopupAnchor,
+            },
+            Job {
+                job: Job,
+                anchor: PopupAnchor,
+            },
+            Fail(&'static str),
+        }
+
+        let (cursor_x, cursor_y) = LiveBackend
+            .cursor_pos_dip()
+            .map(|(cx, cy)| (cx as f64, cy as f64))
+            .unwrap_or((320.0, 220.0));
+        let work_area = LiveBackend.cursor_work_area_dip();
+
+        let plan = {
+            let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(entry) = m.entries.iter().find(|e| entry_id(e) == target_id) else {
+                return InvokeExtensionResult {
+                    ok: false,
+                    reason: Some("not_installed".into()),
+                    error: None,
+                };
+            };
+            if !entry.is_enabled() {
+                return InvokeExtensionResult {
+                    ok: false,
+                    reason: Some("disabled".into()),
+                    error: None,
+                };
+            }
+            let Some(ext) = entry.extension.as_ref() else {
+                return InvokeExtensionResult {
+                    ok: false,
+                    reason: Some("invalid_extension".into()),
+                    error: None,
+                };
+            };
+
+            let explicit_cmd = req
+                .command_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            if let Some(cmd_id) = explicit_cmd {
+                if ext.commands.iter().any(|c| c.id == cmd_id)
+                    && !m.prefs.is_command_disabled(&target_id, cmd_id)
+                {
+                    DispatchPlan::Command(cmd_id.to_owned())
+                } else {
+                    DispatchPlan::Fail("command_not_found")
+                }
+            } else if req.text.is_none() {
+                if let Some(cmd) = ext
+                    .commands
+                    .iter()
+                    .find(|c| !m.prefs.is_command_disabled(&target_id, &c.id))
+                {
+                    DispatchPlan::Command(cmd.id.clone())
+                } else {
+                    DispatchPlan::Fail("command_not_found")
+                }
+            } else {
+                let text = req.text.clone().unwrap_or_default();
+                let effective_target = if req.target_hwnd != 0 {
+                    req.target_hwnd
+                } else {
+                    m.last_source
+                };
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                let (process, policy) = if effective_target != 0 {
+                    let snap = win::window_snapshot(win::to_hwnd(effective_target), None);
+                    let pol = m.compiled_rules.action_policy_for_window(&snap);
+                    (snap.process, pol)
+                } else {
+                    (
+                        String::new(),
+                        mioclip_core::manifest::ProcessActionPolicy::default(),
+                    )
+                };
+                #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+                let (process, policy) = (
+                    String::new(),
+                    mioclip_core::manifest::ProcessActionPolicy::default(),
+                );
+                let selection = mioclip_core::Selection {
+                    text: text.clone(),
+                    is_editable: false,
+                    process: process.clone(),
+                    hwnd: effective_target,
+                    method: mioclip_core::CaptureMethod::Clipboard,
+                    pos_level: mioclip_core::PosLevel::MouseSingle,
+                    ..Default::default()
+                };
+                fn collect_offers_for_extension(
+                    offers: &[Offer],
+                    target_id: &str,
+                    out: &mut Vec<Offer>,
+                ) {
+                    for offer in offers {
+                        if offer.extension_id == target_id {
+                            out.push(offer.clone());
+                        }
+                        if let Some(children) = offer.folder_children.as_deref() {
+                            collect_offers_for_extension(children, target_id, out);
+                        }
+                    }
+                }
+                let mut ext_offers: Vec<Offer> = Vec::new();
+                collect_offers_for_extension(&m.actions, &target_id, &mut ext_offers);
+                let matched_buttons = catalog::match_actions(&selection, &ext_offers, &m.options);
+                let want_action = req
+                    .action_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let picked = matched_buttons.into_iter().flatten().find(|btn| {
+                    let Some(want) = want_action else {
+                        return true;
+                    };
+                    match &btn.target {
+                        LiveAction::ModuleAction(mt) => {
+                            mt.has_primary && mt.title.eq_ignore_ascii_case(want)
+                        }
+                        LiveAction::Top(idx) => ext_offers
+                            .get(*idx)
+                            .is_some_and(|o| o.action.title.eq_ignore_ascii_case(want)),
+                        LiveAction::Inline(o) => o.action.title.eq_ignore_ascii_case(want),
+                        _ => false,
+                    }
+                });
+                let anchor: PopupAnchor =
+                    (cursor_x, cursor_y, "below", effective_target, work_area);
+                match picked {
+                    Some(btn) => {
+                        m.stats
+                            .record_extension(&target_id, crate::backend::stats::LocalNow::now());
+                        match btn.target {
+                            LiveAction::ModuleAction(mt) => DispatchPlan::Module {
+                                target: mt,
+                                full_text: btn.full_text,
+                                matched: btn.text,
+                                process,
+                                policy,
+                                anchor,
+                            },
+                            LiveAction::Top(idx) => DispatchPlan::Job {
+                                job: Job {
+                                    actions: Arc::new(ext_offers),
+                                    inline_offer: None,
+                                    options: Arc::clone(&m.options),
+                                    index: idx,
+                                    text: btn.text,
+                                    full_text: btn.full_text,
+                                    html: btn.html,
+                                    deferred: None,
+                                    process,
+                                    can_paste: btn.can_paste,
+                                    can_cut: btn.can_cut,
+                                    policy,
+                                },
+                                anchor,
+                            },
+                            LiveAction::Inline(offer) => DispatchPlan::Job {
+                                job: Job {
+                                    actions: Arc::new(ext_offers),
+                                    inline_offer: Some(offer),
+                                    options: Arc::clone(&m.options),
+                                    index: 0,
+                                    text: btn.text,
+                                    full_text: btn.full_text,
+                                    html: btn.html,
+                                    deferred: None,
+                                    process,
+                                    can_paste: btn.can_paste,
+                                    can_cut: btn.can_cut,
+                                    policy,
+                                },
+                                anchor,
+                            },
+                            _ => DispatchPlan::Fail("no_matching_action"),
+                        }
+                    }
+                    None => DispatchPlan::Fail("no_matching_action"),
+                }
+            }
+        };
+
+        match plan {
+            DispatchPlan::Command(cmd_id) => {
+                let ok = LiveBackend.run_extension_command_with_depth(
+                    &target_id,
+                    &cmd_id,
+                    None,
+                    req.target_hwnd,
+                    next_depth,
+                    false,
+                );
+                InvokeExtensionResult {
+                    ok,
+                    reason: (!ok).then(|| "command_failed".into()),
+                    error: None,
+                }
+            }
+            DispatchPlan::Module {
+                target,
+                full_text,
+                matched,
+                process,
+                policy,
+                anchor,
+            } => {
+                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let (bubble_id, exec_id) = {
+                    let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                    m.next_bubble_id = m.next_bubble_id.wrapping_add(1).max(1);
+                    let bid = m.next_bubble_id;
+                    let eid = mioclip_exec::ui::ExecutionId(m.next_exec_id);
+                    m.next_exec_id = m.next_exec_id.saturating_add(1);
+                    let ctx = action_runner::UiExecContext {
+                        extension_id: target.extension_id.clone(),
+                        base_dir: target.base.clone(),
+                        script_source: target.source.clone(),
+                        is_module: true,
+                        options: Arc::clone(&target.offer.options),
+                        boolean_options: Arc::clone(&target.offer.boolean_options),
+                        number_options: Arc::clone(&target.offer.number_options),
+                        secret_options: Arc::clone(&target.offer.secret_options),
+                        item: target.offer.item.as_deref().cloned(),
+                        full_text: full_text.clone(),
+                        matched: matched.clone(),
+                        can_paste: true,
+                        can_cut: false,
+                        process: process.clone(),
+                        policy,
+                        target_hwnd: anchor.3,
+                        command_id: None,
+                    };
+                    m.ui_contexts.push((bid, ctx));
+                    m.detached_bubble_ids.insert(bid);
+                    m.ui_cancels.insert(bid, Arc::clone(&cancel));
+                    (bid, eid)
+                };
+                let _ = std::thread::Builder::new()
+                    .name("mioclip-ext-invoke".into())
+                    .spawn(move || {
+                        let delivered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let d_fb = Arc::clone(&delivered);
+                        let d_live = Arc::clone(&delivered);
+                        let d_card = Arc::clone(&delivered);
+                        let c_fb = Arc::clone(&cancel);
+                        let c_live = Arc::clone(&cancel);
+                        let c_card = Arc::clone(&cancel);
+                        let live_cb: mioclip_exec::LiveShowCallback =
+                            Arc::new(move |text, pastable, large, preview, window| {
+                                if deliver_feedback_with_bubble(
+                                    Some(anchor),
+                                    None,
+                                    0,
+                                    bubble_id,
+                                    &c_live,
+                                    action_runner::ActionFeedback::Result {
+                                        text,
+                                        pastable,
+                                        large,
+                                        preview,
+                                        window,
+                                    },
+                                ) {
+                                    d_live.store(true, Ordering::Release);
+                                }
+                            });
+                        let seq_card = std::sync::atomic::AtomicU64::new(1);
+                        let live_card_cb: mioclip_exec::LiveUiCallback =
+                            Arc::new(move |upd, ign| {
+                                let seq = seq_card.fetch_add(1, Ordering::AcqRel);
+                                match upd {
+                                    mioclip_exec::ui::UiUpdate::Replace { doc }
+                                        if !d_card.load(Ordering::Acquire) =>
+                                    {
+                                        if deliver_feedback_with_bubble(
+                                            Some(anchor),
+                                            None,
+                                            0,
+                                            bubble_id,
+                                            &c_card,
+                                            action_runner::ActionFeedback::Ui { doc },
+                                        ) {
+                                            d_card.store(true, Ordering::Release);
+                                        }
+                                    }
+                                    other => {
+                                        let env = mioclip_exec::ui::UiEnvelope {
+                                            window_id: mioclip_exec::ui::WindowId(bubble_id),
+                                            view_id: mioclip_exec::ui::ViewId(1),
+                                            generation: 1,
+                                            execution_id: exec_id,
+                                            sequence: seq,
+                                            update: other,
+                                            single_entry_ignore_missing: ign,
+                                        };
+                                        let _ = deliver_ui_envelope(bubble_id, env, &c_card);
+                                    }
+                                }
+                            });
+                        mioclip_exec::with_cancel(Arc::clone(&cancel), || {
+                            mioclip_exec::host_bridge::with_invoke_depth(next_depth, || {
+                                mioclip_exec::with_live_show(live_cb, || {
+                                    mioclip_exec::with_live_ui(live_card_cb, || {
+                                        action_runner::run_module_action_with_callbacks(
+                                            &target,
+                                            &full_text,
+                                            &matched,
+                                            None,
+                                            true,
+                                            false,
+                                            &process,
+                                            policy,
+                                            mioclip_ext::keycombo::Modifiers::default(),
+                                            move |fb| {
+                                                if deliver_feedback_with_bubble(
+                                                    Some(anchor),
+                                                    None,
+                                                    0,
+                                                    bubble_id,
+                                                    &c_fb,
+                                                    fb,
+                                                ) {
+                                                    d_fb.store(true, Ordering::Release);
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+                            });
+                        });
+                        let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                        if m.ui_cancels
+                            .get(&bubble_id)
+                            .is_some_and(|cur| Arc::ptr_eq(cur, &cancel))
+                        {
+                            m.ui_cancels.remove(&bubble_id);
+                        }
+                        if !delivered.load(Ordering::Acquire) {
+                            m.ui_contexts.retain(|(id, _)| *id != bubble_id);
+                            m.detached_bubble_ids.remove(&bubble_id);
+                        }
+                    });
+                InvokeExtensionResult {
+                    ok: true,
+                    reason: None,
+                    error: None,
+                }
+            }
+            DispatchPlan::Job { job, anchor } => {
+                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let (bubble_id, exec_id) = {
+                    let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                    m.next_bubble_id = m.next_bubble_id.wrapping_add(1).max(1);
+                    let bid = m.next_bubble_id;
+                    let eid = mioclip_exec::ui::ExecutionId(m.next_exec_id);
+                    m.next_exec_id = m.next_exec_id.saturating_add(1);
+                    let maybe_ctx = job
+                        .active_offer()
+                        .and_then(|offer| match &offer.action.kind {
+                            mioclip_ext::runtime::CompiledKind::JavaScript { source } => {
+                                let opts = if !offer.options.is_empty() {
+                                    Arc::clone(&offer.options)
+                                } else {
+                                    Arc::clone(&job.options)
+                                };
+                                Some(action_runner::UiExecContext {
+                                    extension_id: offer.extension_id.clone(),
+                                    base_dir: offer.action.base.clone(),
+                                    script_source: source.clone(),
+                                    is_module: false,
+                                    options: opts,
+                                    boolean_options: Arc::clone(&offer.boolean_options),
+                                    number_options: Arc::clone(&offer.number_options),
+                                    secret_options: Arc::clone(&offer.secret_options),
+                                    item: offer.item.as_deref().cloned(),
+                                    full_text: job.full_text.clone(),
+                                    matched: job.text.clone(),
+                                    can_paste: job.can_paste,
+                                    can_cut: job.can_cut,
+                                    process: job.process.clone(),
+                                    policy: job.policy,
+                                    target_hwnd: anchor.3,
+                                    command_id: None,
+                                })
+                            }
+                            mioclip_ext::runtime::CompiledKind::Module { source } => {
+                                Some(action_runner::UiExecContext {
+                                    extension_id: offer.extension_id.clone(),
+                                    base_dir: offer.action.base.clone(),
+                                    script_source: source.clone(),
+                                    is_module: true,
+                                    options: Arc::clone(&offer.options),
+                                    boolean_options: Arc::clone(&offer.boolean_options),
+                                    number_options: Arc::clone(&offer.number_options),
+                                    secret_options: Arc::clone(&offer.secret_options),
+                                    item: offer.item.as_deref().cloned(),
+                                    full_text: job.full_text.clone(),
+                                    matched: job.text.clone(),
+                                    can_paste: job.can_paste,
+                                    can_cut: job.can_cut,
+                                    process: job.process.clone(),
+                                    policy: job.policy,
+                                    target_hwnd: anchor.3,
+                                    command_id: None,
+                                })
+                            }
+                            _ => None,
+                        });
+                    if let Some(ctx) = maybe_ctx {
+                        m.ui_contexts.push((bid, ctx));
+                    }
+                    m.detached_bubble_ids.insert(bid);
+                    m.ui_cancels.insert(bid, Arc::clone(&cancel));
+                    (bid, eid)
+                };
+                let _ = std::thread::Builder::new()
+                    .name("mioclip-ext-invoke".into())
+                    .spawn(move || {
+                        let delivered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let d_fb = Arc::clone(&delivered);
+                        let d_live = Arc::clone(&delivered);
+                        let d_card = Arc::clone(&delivered);
+                        let c_fb = Arc::clone(&cancel);
+                        let c_live = Arc::clone(&cancel);
+                        let c_card = Arc::clone(&cancel);
+                        let live_cb: mioclip_exec::LiveShowCallback =
+                            Arc::new(move |text, pastable, large, preview, window| {
+                                if deliver_feedback_with_bubble(
+                                    Some(anchor),
+                                    None,
+                                    0,
+                                    bubble_id,
+                                    &c_live,
+                                    action_runner::ActionFeedback::Result {
+                                        text,
+                                        pastable,
+                                        large,
+                                        preview,
+                                        window,
+                                    },
+                                ) {
+                                    d_live.store(true, Ordering::Release);
+                                }
+                            });
+                        let seq_card = std::sync::atomic::AtomicU64::new(1);
+                        let live_card_cb: mioclip_exec::LiveUiCallback =
+                            Arc::new(move |upd, ign| {
+                                let seq = seq_card.fetch_add(1, Ordering::AcqRel);
+                                match upd {
+                                    mioclip_exec::ui::UiUpdate::Replace { doc }
+                                        if !d_card.load(Ordering::Acquire) =>
+                                    {
+                                        if deliver_feedback_with_bubble(
+                                            Some(anchor),
+                                            None,
+                                            0,
+                                            bubble_id,
+                                            &c_card,
+                                            action_runner::ActionFeedback::Ui { doc },
+                                        ) {
+                                            d_card.store(true, Ordering::Release);
+                                        }
+                                    }
+                                    other => {
+                                        let env = mioclip_exec::ui::UiEnvelope {
+                                            window_id: mioclip_exec::ui::WindowId(bubble_id),
+                                            view_id: mioclip_exec::ui::ViewId(1),
+                                            generation: 1,
+                                            execution_id: exec_id,
+                                            sequence: seq,
+                                            update: other,
+                                            single_entry_ignore_missing: ign,
+                                        };
+                                        let _ = deliver_ui_envelope(bubble_id, env, &c_card);
+                                    }
+                                }
+                            });
+                        mioclip_exec::with_cancel(Arc::clone(&cancel), || {
+                            mioclip_exec::host_bridge::with_invoke_depth(next_depth, || {
+                                mioclip_exec::with_live_show(live_cb, || {
+                                    mioclip_exec::with_live_ui(live_card_cb, || {
+                                        action_runner::run_job_with_callbacks(
+                                            job,
+                                            mioclip_ext::keycombo::Modifiers::default(),
+                                            |_| {},
+                                            move |fb| {
+                                                if deliver_feedback_with_bubble(
+                                                    Some(anchor),
+                                                    None,
+                                                    0,
+                                                    bubble_id,
+                                                    &c_fb,
+                                                    fb,
+                                                ) {
+                                                    d_fb.store(true, Ordering::Release);
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+                            });
+                        });
+                        let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+                        if m.ui_cancels
+                            .get(&bubble_id)
+                            .is_some_and(|cur| Arc::ptr_eq(cur, &cancel))
+                        {
+                            m.ui_cancels.remove(&bubble_id);
+                        }
+                        if !delivered.load(Ordering::Acquire) {
+                            m.ui_contexts.retain(|(id, _)| *id != bubble_id);
+                            m.detached_bubble_ids.remove(&bubble_id);
+                        }
+                    });
+                InvokeExtensionResult {
+                    ok: true,
+                    reason: None,
+                    error: None,
+                }
+            }
+            DispatchPlan::Fail(reason) => InvokeExtensionResult {
+                ok: false,
+                reason: Some(reason.into()),
+                error: None,
+            },
+        }
+    }
+
+    fn resolve_mirror_urls(&self, url: &str) -> Vec<String> {
+        let priority = MODEL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .prefs
+            .extra
+            .get("update priority")
+            .and_then(|v| v.as_str())
+            .filter(|s| *s == "official")
+            .unwrap_or("mirror")
+            .to_owned();
+        let candidates = crate::backend::store::package_candidate_urls(url, &priority);
+        if candidates.is_empty() {
+            vec![url.to_owned()]
+        } else {
+            candidates
+        }
     }
 }
 

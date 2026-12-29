@@ -13,7 +13,9 @@
 //! Anything the UI must do comes back as an [`Effect`] to be posted to the
 //! event loop.
 
+pub mod archive_ops;
 pub mod builtin;
+pub mod crypto_ops;
 pub mod dialog;
 pub mod fs_ops;
 pub mod host_bridge;
@@ -43,7 +45,10 @@ use mioclip_ext::url;
 use serde::{Deserialize, Serialize};
 
 pub use builtin::Builtin;
-pub use host_bridge::ClipboardImageInfo;
+pub use host_bridge::{
+    ClipboardImageInfo, ExtensionCommandInfo, ExtensionSummaryInfo, InvokeExtensionRequest,
+    InvokeExtensionResult, MAX_EXTENSION_INVOKE_DEPTH, OcrLine, OcrResult,
+};
 pub use open::dir_in_default_manager as open_dir_in_default_manager;
 pub use open::{
     path_in_default_app as open_path_in_default_app,

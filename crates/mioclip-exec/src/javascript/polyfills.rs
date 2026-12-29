@@ -605,6 +605,7 @@ globalThis.mioclip = {{
             return Object.assign({{ type: "menu" }}, a || {{}});
         }},
         select: function(id, value, options, opts) {{ return Object.assign({{ type: "select", id: String(id), value: String(value == null ? "" : value), options: options || [] }}, opts || {{}}); }},
+        combobox: function(id, value, options, opts) {{ return Object.assign({{ type: "select", id: String(id), value: String(value == null ? "" : value), options: options || [], searchable: true }}, opts || {{}}); }},
         toggle: function(id, checked, opts) {{ return Object.assign({{ type: "toggle", id: String(id), checked: !!checked }}, opts || {{}}); }},
         input: function(id, value, opts) {{ return Object.assign({{ type: "input", id: String(id), value: String(value == null ? "" : value) }}, opts || {{}}); }}
     }},
@@ -662,6 +663,13 @@ globalThis.mioclip = {{
         readImage: function() {{
             var raw = __mioclip_native_clip_read_image();
             return raw ? JSON.parse(raw) : null;
+        }},
+        readFiles: function() {{
+            return JSON.parse(__mioclip_native_clip_read_files());
+        }},
+        writeFiles: function(paths) {{
+            var arr = Array.isArray(paths) ? paths : [paths];
+            return !!__mioclip_native_clip_write_files(JSON.stringify(arr.map(function(p) {{ return String(p == null ? "" : p); }})));
         }},
         get text() {{
             return __mioclip_native_clip_read();
@@ -723,6 +731,137 @@ globalThis.mioclip = {{
             var res = JSON.parse(__mioclip_native_fs_write_base64(String(path), String(b64 == null ? "" : b64)));
             if (!res.ok) throw new Error(res.error || "fs.writeBase64 failed");
             return res.bytes;
+        }},
+        stat: function(path) {{
+            var res = JSON.parse(__mioclip_native_fs_stat(String(path)));
+            if (!res.ok) throw new Error(res.error || "fs.stat failed");
+            return res.value;
+        }},
+        readDir: function(path) {{
+            var res = JSON.parse(__mioclip_native_fs_read_dir(String(path)));
+            if (!res.ok) throw new Error(res.error || "fs.readDir failed");
+            return res.value;
+        }},
+        copyFile: function(src, dst, opts) {{
+            var overwrite = !(opts && typeof opts === "object" && opts.overwrite === false);
+            var res = JSON.parse(__mioclip_native_fs_copy_file(String(src), String(dst), overwrite));
+            if (!res.ok) throw new Error(res.error || "fs.copyFile failed");
+            return res.bytes;
+        }}
+    }},
+    archive: {{
+        zip: function(sources, destPath, opts) {{
+            var arr = Array.isArray(sources) ? sources : [sources];
+            var normalized = arr.map(function(item) {{
+                if (item && typeof item === "object") {{
+                    var out = {{ path: String(item.path == null ? "" : item.path) }};
+                    if (item.name != null && String(item.name).length > 0) out.name = String(item.name);
+                    return out;
+                }}
+                return String(item == null ? "" : item);
+            }});
+            var res = JSON.parse(__mioclip_native_archive_zip(
+                JSON.stringify(normalized),
+                String(destPath == null ? "" : destPath),
+                JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+            ));
+            if (!res.ok) throw new Error(res.error || "archive.zip failed");
+            return res.value;
+        }},
+        unzip: function(zipPath, destDir, opts) {{
+            var res = JSON.parse(__mioclip_native_archive_unzip(
+                String(zipPath == null ? "" : zipPath),
+                String(destDir == null ? "" : destDir),
+                JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+            ));
+            if (!res.ok) throw new Error(res.error || "archive.unzip failed");
+            return res.value;
+        }},
+        list: function(zipPath) {{
+            var res = JSON.parse(__mioclip_native_archive_list(String(zipPath == null ? "" : zipPath)));
+            if (!res.ok) throw new Error(res.error || "archive.list failed");
+            return res.value;
+        }}
+    }},
+    crypto: {{
+        hash: function(algo, data, encoding) {{
+            var res = JSON.parse(__mioclip_native_crypto_hash(
+                String(algo == null ? "" : algo),
+                String(data == null ? "" : data),
+                String(encoding == null ? "" : encoding)
+            ));
+            if (!res.ok) throw new Error(res.error || "crypto.hash failed");
+            return res.value;
+        }},
+        hmac: function(algo, key, data, encodingOrOpts, keyEncoding) {{
+            var enc = "";
+            var keyEnc = "";
+            if (encodingOrOpts && typeof encodingOrOpts === "object") {{
+                enc = encodingOrOpts.encoding == null ? "" : String(encodingOrOpts.encoding);
+                keyEnc = encodingOrOpts.keyEncoding == null ? "" : String(encodingOrOpts.keyEncoding);
+            }} else {{
+                enc = encodingOrOpts == null ? "" : String(encodingOrOpts);
+                keyEnc = keyEncoding == null ? "" : String(keyEncoding);
+            }}
+            var res = JSON.parse(__mioclip_native_crypto_hmac(
+                String(algo == null ? "" : algo),
+                String(key == null ? "" : key),
+                String(data == null ? "" : data),
+                enc,
+                keyEnc
+            ));
+            if (!res.ok) throw new Error(res.error || "crypto.hmac failed");
+            return res.value;
+        }},
+        uuid: function() {{
+            var res = JSON.parse(__mioclip_native_crypto_uuid());
+            if (!res.ok) throw new Error(res.error || "crypto.uuid failed");
+            return res.value;
+        }},
+        randomBytes: function(len, encoding) {{
+            var res = JSON.parse(__mioclip_native_crypto_random_bytes(
+                Number(len) || 0,
+                String(encoding == null ? "" : encoding)
+            ));
+            if (!res.ok) throw new Error(res.error || "crypto.randomBytes failed");
+            return res.value;
+        }}
+    }},
+    screen: {{
+        captureRegion: function(opts) {{
+            return new Promise(function(resolve, reject) {{
+                var id = __mioclip_native_screen_capture_async(JSON.stringify(opts && typeof opts === "object" ? opts : {{}}));
+                if (id < 0) {{ reject(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                __mioclip_pending_tasks[id] = {{ resolve: resolve, reject: reject }};
+            }});
+        }}
+    }},
+    ocr: {{
+        recognize: function(imagePath, opts) {{
+            return new Promise(function(resolve, reject) {{
+                var id = __mioclip_native_ocr_async(
+                    String(imagePath == null ? "" : imagePath),
+                    JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+                );
+                if (id < 0) {{ reject(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                __mioclip_pending_tasks[id] = {{ resolve: resolve, reject: reject }};
+            }});
+        }}
+    }},
+    extensions: {{
+        list: function() {{
+            return JSON.parse(__mioclip_native_extensions_list());
+        }},
+        invoke: function(extId, opts) {{
+            return JSON.parse(__mioclip_native_extensions_invoke(
+                String(extId == null ? "" : extId),
+                JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+            ));
+        }}
+    }},
+    net: {{
+        resolveMirrorUrls: function(url) {{
+            return JSON.parse(__mioclip_native_resolve_mirror_urls(String(url == null ? "" : url)));
         }}
     }},
     storage: Object.assign(__mioclip_make_storage("local", true), {{
@@ -755,10 +894,14 @@ globalThis.mioclip = {{
         }});
     }},
     download: function(url, destPath, opts) {{
+        var onProgress = (opts && typeof opts === "object" && typeof opts.onProgress === "function") ? opts.onProgress : null;
+        var cleanOpts = (opts && typeof opts === "object") ? Object.assign({{}}, opts) : {{}};
+        delete cleanOpts.onProgress;
+        cleanOpts.hasProgress = !!onProgress;
         return new Promise(function(resolve, reject) {{
-            var id = __mioclip_native_download_async(String(url || ""), String(destPath || ""), JSON.stringify(opts || {{}}));
+            var id = __mioclip_native_download_async(String(url || ""), String(destPath || ""), JSON.stringify(cleanOpts));
             if (id < 0) {{ reject(new Error("Too many pending async tasks (limit: 64)")); return; }}
-            __mioclip_pending_tasks[id] = {{ resolve: resolve, reject: reject }};
+            __mioclip_pending_tasks[id] = {{ resolve: resolve, reject: reject, onProgress: onProgress }};
         }});
     }},
     dialog: {{
@@ -998,6 +1141,12 @@ var __mioclip_pending_tasks = Object.create(null);
 globalThis.__mioclip_resolve_task = function(id, kind, rawJson) {{
     var entry = __mioclip_pending_tasks[id];
     if (!entry) return;
+    if (kind === "downloadProgress") {{
+        if (entry.onProgress) {{
+            try {{ entry.onProgress(JSON.parse(rawJson)); }} catch (_) {{}}
+        }}
+        return;
+    }}
     delete __mioclip_pending_tasks[id];
     if (kind === "sleep") {{
         entry.resolve();
@@ -1034,6 +1183,10 @@ globalThis.__mioclip_resolve_task = function(id, kind, rawJson) {{
         }} else {{
             entry.resolve(paths.length > 0 ? paths[0] : null);
         }}
+    }} else if (kind === "screenCapture") {{
+        entry.resolve(res.value == null ? null : res.value);
+    }} else if (kind === "ocr") {{
+        entry.resolve(res.value);
     }}
 }};
 

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{
     i18n::t_owned,
     ui::{
-        controls::{apple_select, apple_switch, button_tooltip, wrapping_tooltip},
+        controls::{apple_combobox, apple_select, apple_switch, button_tooltip, wrapping_tooltip},
         icons::{IconName, icon},
         surface::{text_muted, text_primary},
         ui_engine::{
@@ -577,15 +577,26 @@ pub(crate) fn render_control_node(
             placeholder,
             variant,
             options,
+            searchable,
+            clearable,
+            empty_text,
             disabled,
             on,
             ..
         } => {
             let st = resolve_node_style(&meta, &common.style);
             let id = common.id.clone().unwrap_or_default();
-            let is_ghost = variant
-                .as_deref()
-                .is_some_and(|s| s.eq_ignore_ascii_case("ghost"));
+            let is_searchable = *searchable;
+            let is_clearable = *clearable;
+            let is_ghost = !is_searchable
+                && variant
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("ghost"));
+            let ph_init = placeholder.clone();
+            let empty_init = empty_text
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| t_owned("No matches").to_string());
             let form_rev_sig = ctx
                 .session
                 .root_signals(ctx.view_id)
@@ -644,7 +655,22 @@ pub(crate) fn render_control_node(
                     .get()
                     .into_iter()
                     .map(|o| {
-                        SelectItem::new(SharedString::from(o.value), SharedString::from(o.label))
+                        let mut item = SelectItem::new(
+                            SharedString::from(o.value),
+                            SharedString::from(o.label),
+                        );
+                        if let Some(g) = o.group.filter(|s| !s.trim().is_empty()) {
+                            item = item.group(SharedString::from(g));
+                        }
+                        if !o.keywords.is_empty() {
+                            item = item.keywords(
+                                o.keywords
+                                    .into_iter()
+                                    .map(SharedString::from)
+                                    .collect::<Vec<_>>(),
+                            );
+                        }
+                        item
                     })
                     .collect();
                 let is_disabled = ns_sel
@@ -749,6 +775,7 @@ pub(crate) fn render_control_node(
                             s.rounded(px(11.0))
                                 .p(px(4.0))
                                 .min_w(px(130.0))
+                                .max_h(px(280.0))
                                 .border_1()
                                 .bg(AdaptiveColor::new(
                                     rgb(0xFFFFFF).opacity(0.96),
@@ -785,6 +812,58 @@ pub(crate) fn render_control_node(
                                 ))
                         })
                         .into_element()
+                } else if is_searchable {
+                    let ph_c = ph_init.clone().map(SharedString::from);
+                    let empty_c = SharedString::from(empty_init.clone());
+                    apple_combobox(
+                        items,
+                        move || SharedString::from(rv_dyn()),
+                        ph_c,
+                        empty_c,
+                        SharedString::from(a11y_c),
+                        is_disabled,
+                        is_clearable,
+                        st_opt.and_then(|s| s.width),
+                        move |next: &str| {
+                            ctx_chg.session.set_form_value(
+                                ctx_chg.view_id,
+                                &sel_id_cb,
+                                Value::String(next.to_owned()),
+                            );
+                            if let Some(spec) = &change_spec {
+                                ctx_chg.dispatch_spec(
+                                    spec,
+                                    "change",
+                                    "select",
+                                    &sel_id_cb,
+                                    Some(Value::String(next.to_owned())),
+                                    false,
+                                );
+                            } else {
+                                let ev = UiEventPayload {
+                                    event: "change".to_owned(),
+                                    component: "select".to_owned(),
+                                    id: sel_id_cb.clone(),
+                                    action: None,
+                                    payload: None,
+                                    value: Some(Value::String(next.to_owned())),
+                                    values: ctx_chg.session.form_values_snapshot(ctx_chg.view_id),
+                                    state: ctx_chg.session.view_state_snapshot(ctx_chg.view_id),
+                                    text: ctx_chg.source_text.clone(),
+                                    window_pinned: ctx_chg.pinned,
+                                };
+                                let view_gen = ctx_chg.session.view_generation(ctx_chg.view_id);
+                                (ctx_chg.cbs.on_event_for_view)(
+                                    ctx_chg.view_id,
+                                    view_gen,
+                                    Some(format!("select:{sel_id_cb}:change")),
+                                    ev.clone(),
+                                );
+                                (ctx_chg.cbs.on_event)(ev);
+                            }
+                        },
+                    )
+                    .into_element()
                 } else {
                     apple_select(
                         items,
@@ -1114,6 +1193,10 @@ pub(crate) fn render_control_node(
                 _ => KeyboardType::Default,
             };
 
+            let flex_fill = is_multiline
+                && !in_row
+                && st.as_ref().and_then(|s| s.flex).is_some_and(|f| f >= 1.0)
+                && st.as_ref().and_then(|s| s.height).is_none();
             let inp_h = st.as_ref().and_then(|s| s.height).unwrap_or_else(|| {
                 if is_multiline {
                     let r = rows.unwrap_or(3).clamp(2, 12) as f32;
@@ -1129,8 +1212,13 @@ pub(crate) fn render_control_node(
                 .element_ref(&el_ref)
                 .test_id(&format!("card-input-{id}"))
                 .flex_1()
-                .min_w(px(0.0))
-                .h(px(inp_h))
+                .min_w(px(0.0));
+            if flex_fill {
+                inp = inp.h_full().min_h(px(100.0));
+            } else {
+                inp = inp.h(px(inp_h));
+            }
+            inp = inp
                 .px(px(if is_ghost { 2.0 } else { 9.0 }))
                 .text_size(px(st
                     .as_ref()
@@ -1160,6 +1248,25 @@ pub(crate) fn render_control_node(
                 .auto_focus(*auto_focus);
             if is_multiline {
                 inp = inp.py(px(if is_ghost { 4.0 } else { 7.0 }));
+                // Windows RichEdit's `set_value` sends `EM_SETSEL(MAX, -1)`, which
+                // scrolls multiline inputs to the bottom on initial mount or external
+                // value replacement. Reset caret & viewport to the top whenever the
+                // external revision bumps (never on user typing).
+                let el_top = el_ref;
+                let owner_top = owner;
+                effect(move || {
+                    let _ = ext_rev_sig.get();
+                    el_top.set_selection(0, 0);
+                    el_top.scroll_to(point(px(0.0), px(0.0)), false);
+                    let el_tick = el_top;
+                    owner_top.run(|| {
+                        spawn(async move {
+                            timer(Duration::from_millis(20)).await;
+                            el_tick.set_selection(0, 0);
+                            el_tick.scroll_to(point(px(0.0), px(0.0)), false);
+                        });
+                    });
+                });
             }
             if is_ghost {
                 inp = inp
@@ -1310,7 +1417,9 @@ pub(crate) fn render_control_node(
                 inp = inp.font_family("monospace");
             }
             let mut wrap = view().flex_row().min_w(px(0.0));
-            if in_row && st.as_ref().and_then(|s| s.width).is_none() {
+            if flex_fill {
+                wrap = wrap.flex_1().min_h(px(100.0)).w_full();
+            } else if in_row && st.as_ref().and_then(|s| s.width).is_none() {
                 wrap = wrap.flex_1();
             } else {
                 wrap = wrap.w_full();

@@ -32,12 +32,12 @@ mod backup;
 mod session;
 
 pub use backup::ClipboardBackup;
-pub(crate) use session::read_text_locked;
 pub use session::{
-    extract_cf_html_fragment, read_html, read_text, write_file_drop, write_image, write_text,
-    write_transient_text,
+    extract_cf_html_fragment, read_file_drop, read_html, read_text, write_file_drop, write_image,
+    write_text, write_transient_text,
 };
 pub(crate) use session::{holder_name, holder_window, note_slow_holder};
+pub(crate) use session::{read_file_drop_locked, read_text_locked};
 
 static LAST_CAPTURED_HTML: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
