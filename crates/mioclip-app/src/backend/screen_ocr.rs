@@ -1092,46 +1092,48 @@ mod platform {
         }
     }
 
-    extern "C-unwind" fn win_can_become_key(_this: &AnyObject, _sel: Sel) -> Bool {
+    extern "C-unwind" fn win_can_become_key(_this: *mut AnyObject, _sel: Sel) -> Bool {
         Bool::YES
     }
 
-    extern "C-unwind" fn win_can_become_main(_this: &AnyObject, _sel: Sel) -> Bool {
+    extern "C-unwind" fn win_can_become_main(_this: *mut AnyObject, _sel: Sel) -> Bool {
         Bool::YES
     }
 
-    extern "C-unwind" fn view_is_flipped(_this: &AnyObject, _sel: Sel) -> Bool {
+    extern "C-unwind" fn view_is_flipped(_this: *mut AnyObject, _sel: Sel) -> Bool {
         Bool::YES
     }
 
-    extern "C-unwind" fn view_accepts_first_responder(_this: &AnyObject, _sel: Sel) -> Bool {
+    extern "C-unwind" fn view_accepts_first_responder(_this: *mut AnyObject, _sel: Sel) -> Bool {
         Bool::YES
     }
 
     extern "C-unwind" fn view_accepts_first_mouse(
-        _this: &AnyObject,
+        _this: *mut AnyObject,
         _sel: Sel,
         _event: *mut AnyObject,
     ) -> Bool {
         Bool::YES
     }
 
-    extern "C-unwind" fn view_reset_cursor_rects(this: &AnyObject, _sel: Sel) {
+    extern "C-unwind" fn view_reset_cursor_rects(this: *mut AnyObject, _sel: Sel) {
+        if this.is_null() {
+            return;
+        }
         let Some(cursor_cls) = AnyClass::get(c"NSCursor") else {
             return;
         };
         unsafe {
-            let self_ptr: *mut AnyObject = (this as *const AnyObject).cast_mut();
-            let bounds: NSRect = msg_send![self_ptr, bounds];
+            let bounds: NSRect = msg_send![this, bounds];
             let cursor: *mut AnyObject = msg_send![cursor_cls, crosshairCursor];
             if !cursor.is_null() {
-                let _: () = msg_send![self_ptr, addCursorRect: bounds, cursor: cursor];
+                let _: () = msg_send![this, addCursorRect: bounds, cursor: cursor];
             }
         }
     }
 
-    extern "C-unwind" fn view_draw_rect(this: &AnyObject, _sel: Sel, _dirty: NSRect) {
-        let self_addr = this as *const AnyObject as usize;
+    extern "C-unwind" fn view_draw_rect(this: *mut AnyObject, _sel: Sel, _dirty: NSRect) {
+        let self_addr = this as usize;
         let snapshot = ACTIVE_OVERLAY.with(|slot| {
             let borrow = slot.borrow();
             let session = borrow.as_ref()?;
@@ -1230,9 +1232,9 @@ mod platform {
         }
     }
 
-    extern "C-unwind" fn view_mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
-        let self_addr = this as *const AnyObject as usize;
-        let pt = event_point_in_view((this as *const AnyObject).cast_mut(), event);
+    extern "C-unwind" fn view_mouse_down(this: *mut AnyObject, _sel: Sel, event: *mut AnyObject) {
+        let self_addr = this as usize;
+        let pt = event_point_in_view(this, event);
         ACTIVE_OVERLAY.with(|slot| {
             let mut borrow = slot.borrow_mut();
             let Some(session) = borrow.as_mut() else {
@@ -1248,9 +1250,13 @@ mod platform {
         redraw_all_overlay_views();
     }
 
-    extern "C-unwind" fn view_mouse_dragged(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
-        let self_addr = this as *const AnyObject as usize;
-        let pt = event_point_in_view((this as *const AnyObject).cast_mut(), event);
+    extern "C-unwind" fn view_mouse_dragged(
+        this: *mut AnyObject,
+        _sel: Sel,
+        event: *mut AnyObject,
+    ) {
+        let self_addr = this as usize;
+        let pt = event_point_in_view(this, event);
         let mut changed = false;
         ACTIVE_OVERLAY.with(|slot| {
             let mut borrow = slot.borrow_mut();
@@ -1270,9 +1276,9 @@ mod platform {
         }
     }
 
-    extern "C-unwind" fn view_mouse_up(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
-        let self_addr = this as *const AnyObject as usize;
-        let pt = event_point_in_view((this as *const AnyObject).cast_mut(), event);
+    extern "C-unwind" fn view_mouse_up(this: *mut AnyObject, _sel: Sel, event: *mut AnyObject) {
+        let self_addr = this as usize;
+        let pt = event_point_in_view(this, event);
         let outcome = ACTIVE_OVERLAY.with(|slot| {
             let mut borrow = slot.borrow_mut();
             let session = borrow.as_mut()?;
@@ -1306,14 +1312,14 @@ mod platform {
     }
 
     extern "C-unwind" fn view_right_mouse_down(
-        _this: &AnyObject,
+        _this: *mut AnyObject,
         _sel: Sel,
         _event: *mut AnyObject,
     ) {
         finish_overlay(None);
     }
 
-    extern "C-unwind" fn view_key_down(_this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    extern "C-unwind" fn view_key_down(_this: *mut AnyObject, _sel: Sel, event: *mut AnyObject) {
         if event.is_null() {
             return;
         }
@@ -1336,11 +1342,11 @@ mod platform {
         unsafe {
             builder.add_method(
                 sel!(canBecomeKeyWindow),
-                win_can_become_key as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+                win_can_become_key as extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
             );
             builder.add_method(
                 sel!(canBecomeMainWindow),
-                win_can_become_main as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+                win_can_become_main as extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
             );
         }
         let reg = builder.register();
@@ -1360,44 +1366,44 @@ mod platform {
         unsafe {
             builder.add_method(
                 sel!(isFlipped),
-                view_is_flipped as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+                view_is_flipped as extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
             );
             builder.add_method(
                 sel!(acceptsFirstResponder),
-                view_accepts_first_responder as extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+                view_accepts_first_responder as extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
             );
             builder.add_method(
                 sel!(acceptsFirstMouse:),
                 view_accepts_first_mouse
-                    as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> Bool,
+                    as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool,
             );
             builder.add_method(
                 sel!(resetCursorRects),
-                view_reset_cursor_rects as extern "C-unwind" fn(&AnyObject, Sel),
+                view_reset_cursor_rects as extern "C-unwind" fn(*mut AnyObject, Sel),
             );
             builder.add_method(
                 sel!(drawRect:),
-                view_draw_rect as extern "C-unwind" fn(&AnyObject, Sel, NSRect),
+                view_draw_rect as extern "C-unwind" fn(*mut AnyObject, Sel, NSRect),
             );
             builder.add_method(
                 sel!(mouseDown:),
-                view_mouse_down as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+                view_mouse_down as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
             );
             builder.add_method(
                 sel!(mouseDragged:),
-                view_mouse_dragged as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+                view_mouse_dragged as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
             );
             builder.add_method(
                 sel!(mouseUp:),
-                view_mouse_up as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+                view_mouse_up as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
             );
             builder.add_method(
                 sel!(rightMouseDown:),
-                view_right_mouse_down as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+                view_right_mouse_down as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
             );
             builder.add_method(
                 sel!(keyDown:),
-                view_key_down as extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+                view_key_down as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject),
             );
         }
         let reg = builder.register();
