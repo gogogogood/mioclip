@@ -178,9 +178,7 @@ pub fn write_image(_rgba: &[u8], _width: u32, _height: u32, png_bytes: Option<&[
 pub fn read_file_drop() -> Option<Vec<String>> {
     autoreleasepool(|_| {
         let pb = general_pasteboard();
-        let Some(url_cls) = AnyClass::get(c"NSURL") else {
-            return None;
-        };
+        let url_cls = AnyClass::get(c"NSURL")?;
         if pb.is_null() {
             return None;
         }
