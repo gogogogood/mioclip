@@ -29,6 +29,7 @@ pub(super) struct AsyncBindingsCtx {
     pub async_cancel: Arc<AtomicBool>,
     pub ext_cancel: Option<Arc<AtomicBool>>,
     pub async_sem: Arc<AsyncSemaphore>,
+    pub ws_registry: Arc<super::ws::WsRegistry>,
     pub deadline_ms: Arc<AtomicU64>,
     pub started: Instant,
     pub js_log_scope: String,
@@ -661,12 +662,12 @@ pub(super) fn register_async_bindings<'js>(
         .set("__mioclip_native_ocr_async", ocr_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
-    let ec_tx = async_tx;
-    let ec_pending = pending_async;
-    let ec_next = next_async_id;
-    let ec_cancel = async_cancel;
-    let ec_ext = ext_cancel;
-    let ec_deadline = deadline_ms;
+    let ec_tx = async_tx.clone();
+    let ec_pending = Rc::clone(&pending_async);
+    let ec_next = Rc::clone(&next_async_id);
+    let ec_cancel = Arc::clone(&async_cancel);
+    let ec_ext = ext_cancel.clone();
+    let ec_deadline = Arc::clone(&deadline_ms);
     let ext_call_fn = Function::new(
         ctx.clone(),
         move |ext_id: String, opts_json: String| -> f64 {
@@ -756,6 +757,220 @@ pub(super) fn register_async_bindings<'js>(
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_extensions_call_async", ext_call_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    // Async WebSocket connect / send / recv / close launchers
+    let ws_conn_tx = async_tx.clone();
+    let ws_conn_pending = Rc::clone(&pending_async);
+    let ws_conn_next = Rc::clone(&next_async_id);
+    let ws_conn_cancel = Arc::clone(&async_cancel);
+    let ws_conn_ext = ext_cancel.clone();
+    let ws_conn_reg = Arc::clone(&state.ws_registry);
+    let ws_conn_deadline = Arc::clone(&deadline_ms);
+    let ws_connect_fn = Function::new(ctx.clone(), move |url: String, opts_json: String| -> f64 {
+        if *ws_conn_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+            return -1.0;
+        }
+        let id = ws_conn_next.get();
+        ws_conn_next.set(id + 1);
+        *ws_conn_pending.borrow_mut() += 1;
+
+        let (headers, timeout_ms) = super::ws::parse_ws_connect_opts(&opts_json);
+        let ws_deadline =
+            (started.elapsed() + Duration::from_millis(timeout_ms) + Duration::from_secs(5))
+                .min(MAX_TOTAL_SCRIPT_TIMEOUT)
+                .as_millis() as u64;
+        ws_conn_deadline.fetch_max(ws_deadline, Ordering::Relaxed);
+
+        let tx_w = ws_conn_tx.clone();
+        let ac_w = Arc::clone(&ws_conn_cancel);
+        let ec_w = ws_conn_ext.clone();
+        let reg_w = Arc::clone(&ws_conn_reg);
+        let spawned = std::thread::Builder::new()
+            .name("js-ws-connect".to_owned())
+            .spawn(move || {
+                let mut flags = vec![Arc::clone(&ac_w)];
+                if let Some(ref ef) = ec_w {
+                    flags.push(Arc::clone(ef));
+                }
+                let val = match super::ws::ws_connect(&reg_w, &url, &headers, timeout_ms, &flags) {
+                    Ok(conn_id) => serde_json::json!({ "connId": conn_id }),
+                    Err(e) => serde_json::json!({ "error": e }),
+                };
+                if !ac_w.load(Ordering::Acquire) {
+                    let _ = tx_w.send(AsyncTaskResult::Ws(id, val));
+                } else if let Some(cid) = val.get("connId").and_then(|v| v.as_u64()) {
+                    let _ = super::ws::ws_close(&reg_w, cid);
+                }
+            });
+        if spawned.is_err() {
+            let mut p = ws_conn_pending.borrow_mut();
+            *p = p.saturating_sub(1);
+            return -1.0;
+        }
+        id as f64
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_ws_connect_async", ws_connect_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let ws_send_tx = async_tx.clone();
+    let ws_send_pending = Rc::clone(&pending_async);
+    let ws_send_next = Rc::clone(&next_async_id);
+    let ws_send_cancel = Arc::clone(&async_cancel);
+    let ws_send_reg = Arc::clone(&state.ws_registry);
+    let ws_send_deadline = Arc::clone(&deadline_ms);
+    let ws_send_fn = Function::new(
+        ctx.clone(),
+        move |conn_id: f64, is_binary: bool, data: String| -> f64 {
+            if *ws_send_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+                return -1.0;
+            }
+            let id = ws_send_next.get();
+            ws_send_next.set(id + 1);
+            *ws_send_pending.borrow_mut() += 1;
+
+            let ws_deadline = (started.elapsed() + Duration::from_secs(20))
+                .min(MAX_TOTAL_SCRIPT_TIMEOUT)
+                .as_millis() as u64;
+            ws_send_deadline.fetch_max(ws_deadline, Ordering::Relaxed);
+
+            let cid = if conn_id.is_finite() && conn_id >= 0.0 {
+                conn_id as u64
+            } else {
+                0
+            };
+            let tx_w = ws_send_tx.clone();
+            let ac_w = Arc::clone(&ws_send_cancel);
+            let reg_w = Arc::clone(&ws_send_reg);
+            let spawned = std::thread::Builder::new()
+                .name("js-ws-send".to_owned())
+                .spawn(move || {
+                    let val = match super::ws::ws_send(&reg_w, cid, is_binary, &data) {
+                        Ok(()) => serde_json::json!({ "ok": true }),
+                        Err(e) => serde_json::json!({ "error": e }),
+                    };
+                    if !ac_w.load(Ordering::Acquire) {
+                        let _ = tx_w.send(AsyncTaskResult::Ws(id, val));
+                    }
+                });
+            if spawned.is_err() {
+                let mut p = ws_send_pending.borrow_mut();
+                *p = p.saturating_sub(1);
+                return -1.0;
+            }
+            id as f64
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_ws_send_async", ws_send_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let ws_recv_tx = async_tx.clone();
+    let ws_recv_pending = Rc::clone(&pending_async);
+    let ws_recv_next = Rc::clone(&next_async_id);
+    let ws_recv_cancel = Arc::clone(&async_cancel);
+    let ws_recv_ext = ext_cancel.clone();
+    let ws_recv_reg = Arc::clone(&state.ws_registry);
+    let ws_recv_deadline = Arc::clone(&deadline_ms);
+    let ws_recv_fn = Function::new(ctx.clone(), move |conn_id: f64, timeout_ms: f64| -> f64 {
+        if *ws_recv_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+            return -1.0;
+        }
+        let id = ws_recv_next.get();
+        ws_recv_next.set(id + 1);
+        *ws_recv_pending.borrow_mut() += 1;
+
+        let t_ms = if timeout_ms.is_finite() && timeout_ms > 0.0 {
+            (timeout_ms as u64).clamp(100, 60_000)
+        } else {
+            super::ws::DEFAULT_WS_RECV_TIMEOUT_MS
+        };
+        let ws_deadline = (started.elapsed() + Duration::from_millis(t_ms) + Duration::from_secs(5))
+            .min(MAX_TOTAL_SCRIPT_TIMEOUT)
+            .as_millis() as u64;
+        ws_recv_deadline.fetch_max(ws_deadline, Ordering::Relaxed);
+
+        let cid = if conn_id.is_finite() && conn_id >= 0.0 {
+            conn_id as u64
+        } else {
+            0
+        };
+        let tx_w = ws_recv_tx.clone();
+        let ac_w = Arc::clone(&ws_recv_cancel);
+        let ec_w = ws_recv_ext.clone();
+        let reg_w = Arc::clone(&ws_recv_reg);
+        let spawned = std::thread::Builder::new()
+            .name("js-ws-recv".to_owned())
+            .spawn(move || {
+                let mut flags = vec![Arc::clone(&ac_w)];
+                if let Some(ref ef) = ec_w {
+                    flags.push(Arc::clone(ef));
+                }
+                let val = match super::ws::ws_recv(&reg_w, cid, t_ms, &flags) {
+                    Ok(msg) => msg,
+                    Err(e) => serde_json::json!({ "error": e }),
+                };
+                if !ac_w.load(Ordering::Acquire) {
+                    let _ = tx_w.send(AsyncTaskResult::Ws(id, val));
+                }
+            });
+        if spawned.is_err() {
+            let mut p = ws_recv_pending.borrow_mut();
+            *p = p.saturating_sub(1);
+            return -1.0;
+        }
+        id as f64
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_ws_recv_async", ws_recv_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let ws_close_tx = async_tx;
+    let ws_close_pending = Rc::clone(&pending_async);
+    let ws_close_next = Rc::clone(&next_async_id);
+    let ws_close_cancel = Arc::clone(&async_cancel);
+    let ws_close_reg = Arc::clone(&state.ws_registry);
+    let ws_close_fn = Function::new(ctx.clone(), move |conn_id: f64| -> f64 {
+        if *ws_close_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
+            return -1.0;
+        }
+        let id = ws_close_next.get();
+        ws_close_next.set(id + 1);
+        *ws_close_pending.borrow_mut() += 1;
+
+        let cid = if conn_id.is_finite() && conn_id >= 0.0 {
+            conn_id as u64
+        } else {
+            0
+        };
+        let tx_w = ws_close_tx.clone();
+        let ac_w = Arc::clone(&ws_close_cancel);
+        let reg_w = Arc::clone(&ws_close_reg);
+        let spawned = std::thread::Builder::new()
+            .name("js-ws-close".to_owned())
+            .spawn(move || {
+                let val = match super::ws::ws_close(&reg_w, cid) {
+                    Ok(()) => serde_json::json!({ "ok": true }),
+                    Err(e) => serde_json::json!({ "error": e }),
+                };
+                if !ac_w.load(Ordering::Acquire) {
+                    let _ = tx_w.send(AsyncTaskResult::Ws(id, val));
+                }
+            });
+        if spawned.is_err() {
+            let mut p = ws_close_pending.borrow_mut();
+            *p = p.saturating_sub(1);
+            return -1.0;
+        }
+        id as f64
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_ws_close_async", ws_close_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     Ok(())

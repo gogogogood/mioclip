@@ -180,6 +180,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.audio` | `object` | 跨平台音频播放与系统 TTS API：`play(pathOrUrl)`（本地音频文件或 `http(s)` URL，不删调用方文件）、`playBase64(b64, format?)`（支持 `data:...;base64,`）、`speak(text, { lang? } \| lang?)`、`stop()`、`isPlaying()`（上限 `16 MiB`） |
 | `mioclip.extensions.list(filter?)` / `invoke(extId, opts?)` / `call(extId, opts?)` | `function` | 跨扩展能力发现与松耦合调用（`list` 返回项含 `version` 与 `provides`；`invoke` 用于打开对方 UI/气泡；`await call(...)` 用于获取服务返回的 JSON/文本数据），详见第 10 节 |
 | `mioclip.net.resolveMirrorUrls(url)` | `function(url): string[]` | 按客户端「下载镜像」设置解析候选 URL 列表（镜像优先 + 原始地址保底） |
+| `mioclip.net.wsConnect(url, opts?)` | `function(url, { headers?, timeout? }): Promise<WsClient>` | **异步 Promise** 原生 WebSocket 客户端（`ws://` / `wss://`，复用 `rustls` 系统证书校验）；连接对象提供 `send(text)`、`sendBase64(b64)`、`recv(timeoutMs?)`、`close()`、`closed`（最多 `8` 条连接，单条消息上限 `16 MiB`，脚本结束自动关闭） |
 | `mioclip.notify(titleOrOpts, body?)` | `function(title \| { title, body }, body?): boolean` | 非阻塞发送跨平台系统通知（别名 `popclip.notify`；`title ≤ 128`、`body ≤ 512`，5 秒最多 5 条防刷屏限流；Windows WinRT Toast / macOS `osascript` / Linux `notify-send`） |
 | `mioclip.triggerActions(text)` | `function(text: string): boolean` | 将非空文本交给划词动作条弹出处理 |
 | `mioclip.text.segment(text, opts?)` | `function(text, { lang?, granularity?, detailed?, keepPunctuation? } \| lang?)` | 跨平台系统原生分词（Windows `WordsSegmenter` / macOS `CFStringTokenizer`）；`granularity`: `"word"`（默认）/ `"sentence"` / `"grapheme"`（字素簇，安全处理 Emoji 与组合字符）；`keepPunctuation` 默认 `false`（统一过滤标点）；`detailed: true` 返回 `{ text, start, end, isWordLike }[]`（UTF-16 偏移） |
@@ -300,6 +301,20 @@ const res = await mioclip.fetch("https://api.example.com/v1/audio/speech", {
 if (res.ok) {
   mioclip.audio.playBase64(res.text(), "mp3");
 }
+```
+
+**WebSocket 客户端（`mioclip.net.wsConnect`）**：适用于微软 Edge TTS、语音实时合成等 `wss://` 协议：
+```javascript
+const ws = await mioclip.net.wsConnect("wss://example.com/ws", {
+  headers: { Authorization: `Bearer ${token}` },
+  timeout: 15000
+});
+await ws.send("hello");
+const msg = await ws.recv(10000); // { type: "text" | "binary" | "close", data, code? }
+if (msg.type === "binary") {
+  mioclip.audio.playBase64(msg.data, "mp3");
+}
+await ws.close();
 ```
 
 | API | 当前执行语义 |

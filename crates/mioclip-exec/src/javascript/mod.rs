@@ -73,6 +73,7 @@ mod polyfills;
 mod process;
 #[cfg(all(test, windows))]
 mod tests;
+mod ws;
 
 use http::*;
 use polyfills::*;
@@ -389,6 +390,7 @@ pub(super) fn run_outcome(
         let next_async_id = Rc::new(std::cell::Cell::new(1u64));
         let async_cancel = Arc::new(AtomicBool::new(false));
         let async_sem = Arc::new(AsyncSemaphore::new(MAX_ASYNC_CONCURRENCY));
+        let ws_registry = Arc::new(ws::WsRegistry::new());
         let ext_cancel = crate::current_cancel_flag();
         let async_ctx = bindings_async::AsyncBindingsCtx {
             async_tx,
@@ -398,6 +400,7 @@ pub(super) fn run_outcome(
             async_cancel: Arc::clone(&async_cancel),
             ext_cancel,
             async_sem,
+            ws_registry: Arc::clone(&ws_registry),
             deadline_ms: Arc::clone(&deadline_ms),
             started,
             js_log_scope: js_log_scope.clone(),
@@ -608,6 +611,7 @@ pub(super) fn run_outcome(
                             AsyncTaskResult::ExtensionCall(id, v) => {
                                 (id, "extCall", v.to_string())
                             }
+                            AsyncTaskResult::Ws(id, v) => (id, "ws", v.to_string()),
                             AsyncTaskResult::Sleep(id) => (id, "sleep", String::new()),
                         };
                         if let Err(e) = resolve_fn.call::<_, Value>((id as f64, kind, payload)) {
@@ -621,6 +625,7 @@ pub(super) fn run_outcome(
                 }
             };
             async_cancel.store(true, Ordering::Release);
+            ws_registry.close_all();
             match pump_res {
                 Ok(v) => v,
                 Err(rquickjs::Error::WouldBlock) => {

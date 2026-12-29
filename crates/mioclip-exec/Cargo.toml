@@ -13,9 +13,12 @@ mioclip-ext.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 getrandom = "0.3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+tungstenite = { version = "0.28", default-features = false, features = ["handshake", "rustls-tls-native-roots"] }
 rquickjs = { package = "quickjs-jit", version = "=0.15.3", default-features = false, features = ["std"] }
 ureq.workspace = true
 serde.workspace = true

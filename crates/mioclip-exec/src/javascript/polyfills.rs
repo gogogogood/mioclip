@@ -932,6 +932,73 @@ globalThis.mioclip = {{
     net: {{
         resolveMirrorUrls: function(url) {{
             return JSON.parse(__mioclip_native_resolve_mirror_urls(String(url == null ? "" : url)));
+        }},
+        wsConnect: function(url, opts) {{
+            return new Promise(function(resolve, reject) {{
+                var id = __mioclip_native_ws_connect_async(
+                    String(url == null ? "" : url),
+                    JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+                );
+                if (id < 0) {{ reject(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                __mioclip_pending_tasks[id] = {{
+                    resolve: function(res) {{
+                        if (res && res.error) {{ reject(new Error(res.error)); return; }}
+                        var connId = res.connId;
+                        var isClosed = false;
+                        resolve({{
+                            id: connId,
+                            get closed() {{ return isClosed; }},
+                            send: function(data) {{
+                                return new Promise(function(res2, rej2) {{
+                                    var tid = __mioclip_native_ws_send_async(connId, false, String(data == null ? "" : data));
+                                    if (tid < 0) {{ rej2(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                                    __mioclip_pending_tasks[tid] = {{
+                                        resolve: function(r) {{ if (r && r.error) rej2(new Error(r.error)); else res2(true); }},
+                                        reject: rej2
+                                    }};
+                                }});
+                            }},
+                            sendBase64: function(b64) {{
+                                return new Promise(function(res2, rej2) {{
+                                    var tid = __mioclip_native_ws_send_async(connId, true, String(b64 == null ? "" : b64));
+                                    if (tid < 0) {{ rej2(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                                    __mioclip_pending_tasks[tid] = {{
+                                        resolve: function(r) {{ if (r && r.error) rej2(new Error(r.error)); else res2(true); }},
+                                        reject: rej2
+                                    }};
+                                }});
+                            }},
+                            recv: function(timeoutMs) {{
+                                return new Promise(function(res2, rej2) {{
+                                    var t = (typeof timeoutMs === "number" && isFinite(timeoutMs) && timeoutMs > 0) ? timeoutMs : 30000;
+                                    var tid = __mioclip_native_ws_recv_async(connId, t);
+                                    if (tid < 0) {{ rej2(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                                    __mioclip_pending_tasks[tid] = {{
+                                        resolve: function(r) {{
+                                            if (r && r.error) {{ rej2(new Error(r.error)); return; }}
+                                            if (r && r.type === "close") isClosed = true;
+                                            res2(r);
+                                        }},
+                                        reject: rej2
+                                    }};
+                                }});
+                            }},
+                            close: function() {{
+                                isClosed = true;
+                                return new Promise(function(res2, rej2) {{
+                                    var tid = __mioclip_native_ws_close_async(connId);
+                                    if (tid < 0) {{ rej2(new Error("Too many pending async tasks (limit: 64)")); return; }}
+                                    __mioclip_pending_tasks[tid] = {{
+                                        resolve: function() {{ res2(true); }},
+                                        reject: rej2
+                                    }};
+                                }});
+                            }}
+                        }});
+                    }},
+                    reject: reject
+                }};
+            }});
         }}
     }},
     storage: Object.assign(__mioclip_make_storage("local", true), {{
@@ -1223,7 +1290,7 @@ globalThis.__mioclip_resolve_task = function(id, kind, rawJson) {{
         return;
     }}
     var res = JSON.parse(rawJson);
-    if (kind === "extCall") {{
+    if (kind === "extCall" || kind === "ws") {{
         entry.resolve(res);
         return;
     }}

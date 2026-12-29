@@ -2094,3 +2094,104 @@ fn fetch_supports_response_type_base64_for_binary_audio() {
     assert_eq!(v["status"], 200);
     assert_eq!(v["body"], "//uQAAE=");
 }
+
+#[test]
+fn websocket_client_roundtrip_text_binary_ping_and_close() {
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use tungstenite::Message;
+    use tungstenite::protocol::CloseFrame;
+    use tungstenite::protocol::frame::coding::CloseCode;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen_header = Arc::new(Mutex::new(None::<String>));
+    let seen_header_srv = Arc::clone(&seen_header);
+    let seen_bin = Arc::new(Mutex::new(None::<Vec<u8>>));
+    let seen_bin_srv = Arc::clone(&seen_bin);
+
+    let srv = std::thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut ws = tungstenite::accept_hdr(
+            stream,
+            |req: &tungstenite::handshake::server::Request,
+             resp: tungstenite::handshake::server::Response| {
+                let tok = req
+                    .headers()
+                    .get("x-test-token")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                *seen_header_srv.lock().unwrap() = tok;
+                Ok(resp)
+            },
+        )
+        .unwrap();
+
+        if let Ok(Message::Text(txt)) = ws.read() {
+            let _ = ws.send(Message::Text(format!("echo:{txt}").into()));
+            // Send a Ping before the Binary payload; JS recv must transparently answer Pong and skip Ping.
+            let _ = ws.send(Message::Ping(vec![9, 9].into()));
+            let _ = ws.send(Message::Binary(vec![0xDE, 0xAD, 0xBE, 0xEF].into()));
+        }
+        // Consume Pong (if arrived before binary) and binary frame [1, 2, 3].
+        for _ in 0..4 {
+            match ws.read() {
+                Ok(Message::Pong(_)) => continue,
+                Ok(Message::Binary(b)) => {
+                    *seen_bin_srv.lock().unwrap() = Some(b.to_vec());
+                    break;
+                }
+                _ => break,
+            }
+        }
+        let _ = ws.close(Some(CloseFrame {
+            code: CloseCode::Normal,
+            reason: "bye".into(),
+        }));
+        let _ = ws.flush();
+    });
+
+    let ws_url = format!("ws://{addr}/socket");
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        let badSchemeRejected = false;
+        try {{
+            await mioclip.net.wsConnect("http://127.0.0.1:1/bad");
+        }} catch (_) {{
+            badSchemeRejected = true;
+        }}
+        const ws = await mioclip.net.wsConnect({ws_url}, {{
+            headers: {{ "X-Test-Token": "secret-ws" }},
+            timeout: 5000
+        }});
+        await ws.send("hello-ws");
+        const m1 = await ws.recv(5000);
+        const m2 = await ws.recv(5000);
+        await ws.sendBase64("AQID");
+        const m3 = await ws.recv(5000);
+        const closedAfterClose = ws.closed;
+        await ws.close();
+        return JSON.stringify({{ badSchemeRejected, m1, m2, m3, closedAfterClose }});
+        "#,
+        ws_url = serde_json::to_string(&ws_url).unwrap(),
+    ));
+
+    let out = run(&code, None, None, &inv).unwrap().unwrap();
+    let _ = srv.join();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["badSchemeRejected"], true);
+    assert_eq!(v["m1"]["type"], "text");
+    assert_eq!(v["m1"]["data"], "echo:hello-ws");
+    assert_eq!(v["m2"]["type"], "binary");
+    assert_eq!(v["m2"]["data"], "3q2+7w==");
+    assert_eq!(v["m3"]["type"], "close");
+    assert_eq!(v["m3"]["code"], 1000);
+    assert_eq!(v["m3"]["data"], "bye");
+    assert_eq!(v["closedAfterClose"], true);
+    assert_eq!(seen_header.lock().unwrap().as_deref(), Some("secret-ws"));
+    assert_eq!(seen_bin.lock().unwrap().as_deref(), Some(&[1u8, 2, 3][..]));
+}
