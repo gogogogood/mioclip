@@ -481,6 +481,22 @@ impl Engine {
         };
 
         if let Some(outcome) = attempt.outcome {
+            let is_editable = match profile.editable {
+                EditablePolicy::Never => false,
+                EditablePolicy::Always => true,
+                EditablePolicy::ClientCursors => resolve_editable().0,
+                EditablePolicy::Win32EditOnly => outcome.is_editable || resolve_editable().0,
+                EditablePolicy::Default | EditablePolicy::Unknown => {
+                    outcome.is_editable
+                        || (trigger.kind == crate::hook::gesture::TriggerKind::Drag
+                            && !drag_overshot_window
+                            && !start_hwnd.is_invalid()
+                            && win::same_root_window(start_hwnd, hwnd)
+                            && self.uia.as_ref().is_some_and(|u| {
+                                u.is_focused_editable_for_point(trigger.mouse_start)
+                            }))
+                }
+            };
             tracing::debug!(
                 process = %process,
                 triggered_by_user,
@@ -492,7 +508,7 @@ impl Engine {
             return Some(Selection {
                 text: outcome.text,
                 method: outcome.method,
-                is_editable: outcome.is_editable,
+                is_editable,
                 pos_level: PosLevel::SelFull,
                 start_top: Point::new(outcome.first_rect.left, outcome.first_rect.top),
                 start_bottom: Point::new(outcome.first_rect.left, outcome.first_rect.bottom),
@@ -983,7 +999,19 @@ impl Engine {
         match profile.editable {
             EditablePolicy::Never => (false, false),
             EditablePolicy::Always => (true, false),
-            EditablePolicy::Win32EditOnly => (win::is_win32_edit_only(point_hwnd), false),
+            EditablePolicy::Win32EditOnly => (
+                win::is_win32_edit_only(point_hwnd)
+                    || (trigger.kind == crate::hook::gesture::TriggerKind::Drag
+                        && !drag_overshot_window
+                        && !start_hwnd.is_invalid()
+                        && win::same_root_window(start_hwnd, hwnd)
+                        && (win::is_win32_edit_only(start_hwnd)
+                            || (!profile.uia_skip
+                                && self.uia.as_ref().is_some_and(|u| {
+                                    u.is_focused_editable_for_point(trigger.mouse_start)
+                                })))),
+                false,
+            ),
             EditablePolicy::ClientCursors => {
                 let matched = win::same_root_window(point_hwnd, hwnd)
                     && (trigger.hwnd == 0 || win::same_root_window(trigger_hwnd, hwnd))
@@ -996,7 +1024,10 @@ impl Engine {
                 if !profile.is_browser
                     && let Some(probe) = win32_probe
                     && (probe.hwnd == point_hwnd
-                        || trigger.kind == crate::hook::gesture::TriggerKind::Hold)
+                        || trigger.kind == crate::hook::gesture::TriggerKind::Hold
+                        || (trigger.kind == crate::hook::gesture::TriggerKind::Drag
+                            && probe.is_editable()
+                            && probe.hwnd == start_hwnd))
                 {
                     return (probe.is_editable(), false);
                 }
@@ -1016,15 +1047,17 @@ impl Engine {
                     return (is_ibeam, false);
                 }
                 if let Some(uia) = self.uia.as_ref() {
+                    let drag_rescued_by_start = || {
+                        trigger.kind == crate::hook::gesture::TriggerKind::Drag
+                            && !drag_overshot_window
+                            && !start_hwnd.is_invalid()
+                            && win::same_root_window(start_hwnd, hwnd)
+                            && uia.is_focused_editable_for_point(trigger.mouse_start)
+                    };
                     match uia.point_editability(edit_point, is_ibeam) {
                         uia::PointEditability::Editable => (true, true),
                         uia::PointEditability::ReadOnly => {
-                            if trigger.kind == crate::hook::gesture::TriggerKind::Drag
-                                && !drag_overshot_window
-                                && !start_hwnd.is_invalid()
-                                && win::same_root_window(start_hwnd, hwnd)
-                                && uia.is_focused_editable_for_point(trigger.mouse_start)
-                            {
+                            if drag_rescued_by_start() {
                                 (true, true)
                             } else {
                                 (false, false)
@@ -1039,12 +1072,22 @@ impl Engine {
                             match verdict {
                                 legacy::MsaaVerdict::EditableText => (true, false),
                                 legacy::MsaaVerdict::ReadOnly
-                                | legacy::MsaaVerdict::Protected
-                                | legacy::MsaaVerdict::NonTextChrome => (false, false),
-                                legacy::MsaaVerdict::Opaque => (is_ibeam, false),
+                                | legacy::MsaaVerdict::NonTextChrome => {
+                                    if drag_rescued_by_start() {
+                                        (true, true)
+                                    } else {
+                                        (false, false)
+                                    }
+                                }
+                                legacy::MsaaVerdict::Protected => (false, false),
+                                legacy::MsaaVerdict::Opaque => {
+                                    (is_ibeam || drag_rescued_by_start(), false)
+                                }
                             }
                         }
-                        uia::PointEditability::Opaque => (is_ibeam, false),
+                        uia::PointEditability::Opaque => {
+                            (is_ibeam || drag_rescued_by_start(), false)
+                        }
                     }
                 } else if !profile.is_browser {
                     let (verdict, _) = legacy::probe_msaa_at_timeout(
