@@ -160,7 +160,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.context` | `object` | `{ appName, appIdentifier, process, platform, language, appVersion, extensionDir, dataDir, cacheDir, canPaste, canCut, hasFormatting }`（首次读取按需创建：`dataDir` 位于 `local/data/<ext_id>/`，用于用户数据且不会被「清除缓存数据」删除；`cacheDir` 位于 `local/cache/<ext_id>/`，用于可重建缓存并可由「清除缓存数据」一键清理） |
 | `mioclip.options.<id>` | `string \| boolean \| number` | 获取用户在设置界面配置的对应选项值（`list` 为 JSON 数组字符串） |
 | `mioclip.item` | `object \| null` | 通过 `from option` 展开的动态列表动作点击时注入当前条目对象（字段已按 schema 归一化为原生类型） |
-| `mioclip.fs` | `object` | 跨平台文件 API（文本上限 `4 MiB`、Base64 二进制上限 `8 MiB`，支持 `~` 与环境变量展开、原子写入、`dataDir`/`cacheDir` 均受 `200 MiB` 配额约束，屏蔽密钥存储目录）：`exists(path)`、`readText(path)`、`writeText(path, content)`、`appendText(path, content)`、`readBase64(path)`、`writeBase64(path, b64)`（自动剥离 `data:*;base64,` 前缀与空白，返回写入字节数）、`remove(path)`（**仅限删除当前扩展 `dataDir` 或 `cacheDir` 内文件**） |
+| `mioclip.fs` | `object` | 跨平台文件 API（文本上限 `4 MiB`、Base64 二进制上限 `8 MiB`，支持 `~` 与环境变量展开、原子写入、`dataDir`/`cacheDir` 均受 `200 MiB` 配额约束，屏蔽密钥存储目录）：`exists(path)`、`stat(path)`、`readDir(path)`、`copyFile(src, dst, opts?)`、`readText(path)`、`writeText(path, content)`、`appendText(path, content)`、`readBase64(path)`、`writeBase64(path, b64)`（自动剥离 `data:*;base64,` 前缀与空白，返回写入字节数）、`remove(path)`（**仅限删除当前扩展 `dataDir` 或 `cacheDir` 内文件**） |
 | `mioclip.storage` | `object` | 按扩展隔离的本机 KV 缓存（存于 `local/storage/`，上限 256 键 / `256 KiB`，支持嵌套 JSON 对象/数组与可选 TTL）：`get(key?)`（不传返回全部对象）、`set(key, val, { ttl? })` / `set(obj, { ttl? })`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.sync` | `object` | 按扩展隔离的**可同步 JSON 存储**（存于 `sync_storage/`，上限 256 键 / `256 KiB`，不支持 TTL，随本地备份与 WebDAV/S3 云同步自动同步；敏感密钥请使用 `Config.yaml` `type: secret` 或 `mioclip.storage.secret`）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.secret` | `object` | 按扩展严格隔离的**系统加密密钥存储**（存于 `local/secret_storage/`，Windows 使用绑定扩展 ID entropy 的 DPAPI `dpapi-scoped:`、macOS/Linux 使用带扩展命名空间的 Keychain/Secret Service；上限 256 键 / `256 KiB`，不支持 TTL、**默认不进云同步**，仅在备份/云同步勾选「包含/同步扩展密钥」时与 `type: secret` 一并解密打包并在目标设备重新加密恢复，**不会被「清除缓存数据」删除**，`populate` 与 `mioclip.fs.*` / `mioclip.download` 禁止访问）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
@@ -172,6 +172,13 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.openHtml(html)` | `function(html: string)` | 将自包含 HTML（上限 `512 KiB`）写入临时预览目录并在浏览器中打开 |
 | `mioclip.clipboard.writeImage(path)` | `function(path: string): boolean` | 将本地图片文件写入剪贴板（屏蔽敏感密钥路径） |
 | `mioclip.clipboard.readImage()` | `function(): { path, width, height, bytes } \| null` | 按需读取剪贴板图片并以 SHA-256 去重 PNG 落盘到 `<cacheDir>/clipboard/`，无图片时返回 `null` |
+| `mioclip.clipboard.readFiles()` / `writeFiles(paths)` | `function` | 读写剪贴板文件列表（Windows `CF_HDROP` / macOS `public.file-url`）；`clipboard.change` 同步推送 `files` 事件 |
+| `mioclip.archive` | `object` | ZIP 归档 API：`zip(sources, destPath, opts?)`（支持路径字符串或 `{ path, name? }` 数组）、`unzip(zipPath, destDir, opts?)`、`list(zipPath)` |
+| `mioclip.crypto` | `object` | 原生加密与哈希 API：`hash(algo, data, encoding?)`、`hmac(algo, key, data, encodingOrOpts?, keyEncoding?)`（算法支持 `md5`/`sha1`/`sha256`/`sha512`，`keyEncoding` 支持 `"utf8"`/`"hex"`/`"base64"` 二进制密钥）、`uuid()`、`randomBytes(len, encoding?)` |
+| `mioclip.screen.captureRegion(opts?)` | `function(): Promise<{ path, width, height, bytes } \| null>` | **异步 Promise** 跨平台交互式区域截图（Windows / macOS）；取消返回 `null`，自动处理窗口层级防误弹主界面 |
+| `mioclip.ocr.recognize(imagePath, opts?)` | `function(path, opts?): Promise<{ text, lines, language }>` | **异步 Promise** 系统原生离线 OCR（Windows WinRT 含暗色背景反色预处理 / macOS 13+ Apple Vision） |
+| `mioclip.extensions.list(filter?)` / `invoke(extId, opts?)` | `function` | 跨扩展能力发现与松耦合调用（支持 `{ provides }` 过滤与 `{ service, payload }` 结构化调用），详见第 10 节 |
+| `mioclip.net.resolveMirrorUrls(url)` | `function(url): string[]` | 按客户端「下载镜像」设置解析候选 URL 列表（镜像优先 + 原始地址保底） |
 | `mioclip.notify(titleOrOpts, body?)` | `function(title \| { title, body }, body?): boolean` | 非阻塞发送跨平台系统通知（别名 `popclip.notify`；`title ≤ 128`、`body ≤ 512`，5 秒最多 5 条防刷屏限流；Windows WinRT Toast / macOS `osascript` / Linux `notify-send`） |
 | `mioclip.triggerActions(text)` | `function(text: string): boolean` | 将非空文本交给划词动作条弹出处理 |
 | `mioclip.text.segment(text, opts?)` | `function(text, { lang?, granularity?, detailed?, keepPunctuation? } \| lang?)` | 跨平台系统原生分词（Windows `WordsSegmenter` / macOS `CFStringTokenizer`）；`granularity`: `"word"`（默认）/ `"sentence"` / `"grapheme"`（字素簇，安全处理 Emoji 与组合字符）；`keepPunctuation` 默认 `false`（统一过滤标点）；`detailed: true` 返回 `{ text, start, end, isWordLike }[]`（UTF-16 偏移） |
@@ -188,9 +195,9 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.closeUI()` | `function()` | 关闭当前 UI 弹窗 |
 | `mioclip.notifyUI(payload)` | `function(payload): boolean` | 向该扩展所有已打开的独立/置顶窗口投递 `hostNotify` 事件（常用于后台事件 VM 实时刷新界面） |
 | `mioclip.fetchAll(reqs, onEach?)` | `function(reqs[], onEach?)` | 并发发起最多 **16** 路 HTTP 请求（每路 `2 MiB` 上限），先到先回调 |
-| `mioclip.download(url, destPath, opts?)` | `function(url, path, opts?)` | 流式下载二进制文件到指定路径（仅 `http://`/`https://`，上限 `20 MiB`，原子落盘，支持 `overwrite: false` 命中本地缓存） |
+| `mioclip.download(url, destPath, opts?)` | `function(url, path, opts?)` | 流式下载二进制文件到指定路径（仅 `http://`/`https://`，硬上限 `64 MiB`，原子落盘，支持 `overwrite: false` 缓存复用、`useMirror` 镜像回退、`threads` `1..=8`（默认 `4`，`>= 4 MiB` 自动 HTTP Range 多线程分片下载）与节流 `onProgress(loaded, total)`（`150ms`）） |
 | `mioclip.downloadAll(tasks, onEach?, opts?)` | `function(tasks[], onEach?, opts?)` | 并发批量下载多个文件（最多 32 个任务，`concurrency` 默认 `4`、范围 `1..=8`，完成即回调） |
-| `mioclip.ui` | `object` | 19 个声明式 UI 节点构造器：`row`、`col`、`canvas`、`scroll`、`group`、`tabs`、`listItem`、`text`、`markdown`、`icon`、`image`、`progress`、`divider`、`spacer`、`button`、`menu`、`select`、`toggle`、`input` |
+| `mioclip.ui` | `object` | 19 个声明式 UI 节点构造器：`row`、`col`、`canvas`、`scroll`、`group`、`tabs`、`listItem`、`text`、`markdown`、`icon`、`image`、`progress`、`divider`、`spacer`、`button`、`menu`、`select`、`combobox`（`select` 快捷构造器，默认 `searchable: true`，支持 `clearable`/`emptyText`/分组与关键词匹配）、`toggle`、`input` |
 | `mioclip.showSuccess(text?)` | `function(text?: string)` | 标记成功并展示可选提示文本 |
 | `mioclip.showFailure(text?)` | `function(text?: string)` | 中止动作并将失败原因返回/记录到日志 |
 | `mioclip.run(cmd, args?, opts?)` | `function` | 同步执行本地命令，返回 `{ stdout, stderr, code }` |
@@ -290,18 +297,21 @@ if (img) {
 | `mioclip.fetchAll` / `mioclip.downloadAll` | 内部多线程并发，调用方等待整批完成并逐项回调 `onEach` |
 
 #### `mioclip.download(url, destPath, options?)`
-异步流式下载远程二进制文件到本地路径（返回真正的 `Promise`，可与 `mioclip.fetch` / `sleep` 一起放进 `await Promise.all([...])` 真并发；仅允许 `http://` / `https://`，单文件默认上限 `20 MiB`，每个扩展 `dataDir` 与 `cacheDir` 均各自执行 `200 MiB` 软配额（用于防止意外占满磁盘，`mioclip.fs.writeText` / `appendText` 同样受限；并发下载瞬间可能略有超出），先写临时文件再原子替换，支持取消与 `overwrite: false` 缓存复用；用户可在扩展设置右上角 `...` 菜单中点击 **清除缓存数据** 一键清理 `cacheDir`）：
+异步流式下载远程二进制文件到本地路径（返回真正的 `Promise`，可与 `mioclip.fetch` / `sleep` 一起放进 `await Promise.all([...])` 真并发；仅允许 `http://` / `https://`，单文件硬上限 `64 MiB`，每个扩展 `dataDir` 与 `cacheDir` 均各自执行 `200 MiB` 软配额（用于防止意外占满磁盘，`mioclip.fs.writeText` / `appendText` 同样受限；并发下载瞬间可能略有超出），先写临时文件再原子替换，支持取消、`overwrite: false` 缓存复用、`useMirror` 镜像源自动回退、`threads` 多线程 HTTP Range 分片下载（默认 `4`、`>= 4 MiB` 启用）以及节流 `onProgress(loaded, total)` 回调；用户可在扩展设置右上角 `...` 菜单中点击 **清除缓存数据** 一键清理 `cacheDir`）：
 ```javascript
-const imgPath = mioclip.context.cacheDir + "/cover.png";
-const res = await mioclip.download("https://example.com/cover.png", imgPath, {
+const imgPath = mioclip.context.cacheDir + "/model.onnx";
+const res = await mioclip.download("https://github.com/org/repo/releases/download/v1/model.onnx", imgPath, {
   overwrite: false,     // 可选：默认 true；设为 false 且文件已存在且非空时直接复用本地缓存
-  maxBytes: 5 * 1024 * 1024, // 可选：单次大小上限（硬上限 20 MiB）
-  timeout: 15000,       // 可选：请求超时（默认 15s，上限 60s）
-  headers: {}           // 可选：自定义请求头
+  useMirror: true,      // 可选：复用设置中的下载镜像配置并自动回退原地址
+  threads: 4,           // 可选：Range 并发分片数（1..=8，默认 4）
+  maxBytes: 64 * 1024 * 1024, // 可选：单次大小上限（硬上限 64 MiB）
+  timeout: 30000,       // 可选：请求超时（默认 15s，上限 60s）
+  headers: {},          // 可选：自定义请求头
+  onProgress: (loaded, total) => { /* 约每 150ms 节流回调 */ }
 });
 // res: { ok, status, statusText, path, bytes, contentType, cached }
 if (res.ok) {
-  mioclip.showUI({ blocks: [mioclip.ui.image(res.path, { width: 200 })] });
+  mioclip.toast("下载完成");
 }
 ```
 
@@ -656,3 +666,6 @@ const res = mioclip.extensions.invoke(targetExtId, {
 | `ai.ask` | `{ text: string, prompt?: string }` | AI 问答 / 润色 |
 | `tts.speak` | `{ text: string, lang?: string }` | 文本朗读 |
 | `image.upload` | `{ imagePath: string }` | 图床上传 |
+
+### 10.5 生命周期事件：`extension.installed`
+扩展在 `Config.yaml` 中订阅 `events: [extension.installed]` 后，宿主会在安装或升级完成后派发 `{ type: "extension.installed", isUpdate: boolean, previousVersion?, version }` 事件，便于首次安装时弹出依赖下载引导向导。

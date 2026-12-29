@@ -92,7 +92,8 @@ https://github.com/user-attachments/assets/305e7b97-6d74-47ee-a752-aa7cce8de56b
 - 默认内置并自动同步 [MioClip 官方规则集](https://github.com/mioclip/mioclip-rules)，支持远程 HTTPS / `mioclip://` 一键订阅与本地 JSON 规则导入。
 - 深度覆盖 Office / WPS、Herdr 与 SSH 终端（自动复制 + `Ctrl+Insert`/`Shift+Insert`）、UU 远程静默、浏览器网址规则（`!` 白名单 / 通配符 / `regex:`）；**用户本地手写规则优先级始终高于订阅规则**。
 
-### 🧩 PopClip 扩展生态、快捷工具条、声明式 UI 引擎与 QuickJS（v0.6.0）
+### 🧩 PopClip 扩展生态、快捷工具条、声明式 UI 引擎与 QuickJS（v0.7.0）
+- **跨扩展能力协议、原生截图 OCR 与文本分词（v0.7.0）**：支持 `provides`/`services` 标准化能力发现与松耦合 `mioclip.extensions.invoke` 调用；新增跨平台交互式区域截图与系统原生 OCR（Windows WinRT 含暗色反色预处理、macOS 13+ Apple Vision）；新增 OS 原生 `mioclip.text.segment`（词/句/字素簇、`keepPunctuation`、`isWordLike`）与路径行号后缀剥离（`:47-53`、`#L47-L53`、`(47,12)`）；新增剪贴板文件列表（`CF_HDROP`/`public.file-url`）、`mioclip.archive`（ZIP）、`mioclip.crypto`（MD5/SHA/HMAC/UUID）、镜像感知多线程 `download`（`64 MiB`）、`extension.installed` 生命周期事件、可搜索 `combobox` 及 Linux 纯 Rust AT-SPI2 捕获层。
 - **独立快捷工具条（Tools Bar）与扩展命令**：扩展可声明零选区 `commands`，支持嵌套文件夹、分隔符、独立命令图标与全局快捷键，并通过 `populateCommand` 提供动态子菜单；支持热键或防游戏误触的**中键长按**呼出（`300ms`、滚轮宽限、灵敏度预设、4 层全屏抑制）及按应用工具条规则（`tools_rules`）。
 - **声明式 UI 引擎与自定义设置页**：提供 **19 个正交原生原语**（含带快捷键提示的 `menu`、`progress`、`tabs`、`group`、支持虚拟化/`filterBy`/`keyboardNav` 的 `scroll`、支持 `press`/`hoverBg` 的 `row`、`col.reorderable`），支持 `UiDoc.help`、三态 `hidden`、原子批量 `patchUI(ops[])`、`ViewStack`（`pushUI`/`popUI`/`closeUI`）、可缩放无边框窗口（`resizable`/`positionMode`）、`settings ui: true` 自定义设置页，以及常驻后台事件 VM（`onStart`/`onEvent`/`onStop` + `notifyUI`）。
 - **异步 QuickJS、文件对话框、多级存储与原生图标**：内置 `async/await` 事件循环，支持流式 `fetch`、`download`/`downloadAll`、`sleep` 及跨平台 `mioclip.dialog.{openFile, openFolder, saveFile}`；新增三套 KV 存储（本地 `storage`、云同步 `storage.sync`、系统加密 `storage.secret`）、`mioclip.fs`（上限 `4 MiB`、支持 `remove`）、`mioclip.clipboard.writeImage`、跨平台 `appicon:<path>` 应用图标提取与 `labeled:<icon>` 图标+文字显示。

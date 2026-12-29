@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "mioclip-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "mioclip-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2112,7 +2112,7 @@ dependencies = [
 
 [[package]]
 name = "mioclip-exec"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "mioclip-ext"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "criterion",
@@ -2149,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "mioclip-runtime"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "mioclip-core",
  "mioclip-exec",

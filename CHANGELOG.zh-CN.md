@@ -4,6 +4,27 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。
 
+## [0.7.0] - 2026-12-29
+
+### 新增
+- **跨扩展能力协议（`provides` / `services`）与松耦合调用**：扩展清单支持声明标准化能力列表 `provides`（如 `translate.text`、`ocr.image`、`text.edit`、`ai.ask`），模块可导出 `services[capability]` 入口（经典 YAML 动作扩展亦支持 `provides` 自动映射）；新增 `mioclip.extensions.list({ provides? })` 与 `mioclip.extensions.invoke(id, { service, payload })`（支持递归文件夹查找、结果气泡/流式 UI 透传与调用深度防循环保护）。
+- **交互式区域截图与原生系统 OCR**：新增跨平台选区截图与系统原生 OCR 接口（`mioclip.screen.captureRegion`、`mioclip.ocr.recognize`，Windows WinRT OCR 含暗色背景反色预处理，macOS 13+ Apple Vision 框架），并处理截图/重截时的窗口层级（Z-order）与最小化恢复防误弹主界面。
+- **OS 原生文本分词与路径行号解析**：新增 `mioclip.text.segment(text, { lang, granularity, detailed, keepPunctuation })`（Windows 常驻 MTA 线程缓存 `WordsSegmenter`、macOS `CFStringTokenizer`、内置零依赖扩展字素簇 `grapheme` 切分与回退引擎，返回 `isWordLike` 字段）；`path`/`file` 触发条件与 `mioclip.openPath` 原生支持剥离行号/行列位置后缀（`:47`、`:47-53`、`:47:12`、`#L47-L53`、`(47,12)`）。
+- **剪贴板文件列表、归档压缩与加密 API**：剪贴板监听与读写新增文件列表支持（`mioclip.clipboard.readFiles`/`writeFiles`，Windows `CF_HDROP` / macOS `public.file-url`，`clipboard.change` 推送 `files` 事件）；新增 `mioclip.archive`（`zip`/`unzip`/`list`）、`mioclip.fs.{stat, readDir, copyFile}` 及 `mioclip.crypto`（`md5`/`sha1`/`sha256`/`sha512`/`hmac` 含 `keyEncoding` 支持二进制密钥、`uuid`/`randomBytes`）。
+- **镜像感知多线程下载与扩展安装生命周期事件**：`mioclip.download` 支持镜像源自动回退（复用设置中的下载镜像配置与 `mioclip.net.resolveMirrorUrls`）、HTTP Range 多线程并发下载（上限 `64 MiB`，默认 `4` 线程）与节流 `onProgress` 回调（`150ms`）；新增 `extension.installed` 生命周期事件（区分首次安装与升级），便于扩展弹出首次依赖引导向导。
+- **可搜索下拉框组件（`combobox`）**：扩展声明式 UI 引擎 `select` 节点支持 `searchable`、`clearable`、`emptyText`、分组与关键词匹配，并新增 `mioclip.ui.combobox` 快捷构造器与宿主 `apple_combobox` 控件。
+- **Linux 纯 Rust AT-SPI2 划词捕获层**：新增基于 `zbus` 的 AT-SPI2 选区监听、密码框严格拦截（不调用 `GetText`）、真实可编辑态探测及 GTK 4 懒加载树支持。
+- **商店本地扩展「切换至云端」主按钮**：扩展商店中对已本地覆盖安装的扩展提供一键切换回云端商店源按钮。
+
+### 变更
+- **macOS 最低系统版本调整为 macOS 13.0+（Ventura）**：统一打包基线（`LSMinimumSystemVersion=13.0`）与 README 说明，对齐原生 Apple Vision OCR 能力。
+- **设置页关闭态命令支持手动运行/打开**：禁用快捷工具条开关的扩展命令仍可在设置页点击「打开/运行」，由扩展按需处理。
+
+### 修复
+- **Windows 重命名/编辑框拖出选区可编辑态保留**：修复资源管理器重命名或输入框内拖拽超出控件边缘时丢失可编辑态判断的问题。
+- **多级子菜单展开方向锁定与向上空间预留**：按最大嵌套深度锁定子菜单方向，避免窄屏/贴边翻转抖动。
+- **UI 引擎与交互体验修复**：修复多行 `Input` 写入长文本后自动滚到底部及无法 `flex` 撑满容器的问题；修复 `mioclip.triggerActions` 唤出的动作条生命周期异常导致一闪而过的问题。
+
 ## [0.6.0] - 2026-12-28
 
 ### 新增

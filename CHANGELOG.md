@@ -5,6 +5,27 @@ All notable changes to MioClip will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-29
+
+### Added
+- **Cross-Extension Capability Protocol (`provides` / `services`) & Loose-Coupled Invocation**: Extensions can declare standardized `provides` capabilities (such as `translate.text`, `ocr.image`, `text.edit`, `ai.ask`) and export `services[capability]` handlers (classic YAML action extensions with `provides` also map automatically). Added `mioclip.extensions.list({ provides? })` and `mioclip.extensions.invoke(id, { service, payload })` with recursive folder lookup, result bubble/UI stream forwarding, and cycle depth protection.
+- **Interactive Region Capture & Native OS OCR**: Added cross-platform region screenshot capture and offline OS OCR (`mioclip.screen.captureRegion`, `mioclip.ocr.recognize`) backed by Windows WinRT OCR (with dark-background inversion preprocessing) and macOS 13+ Apple Vision, with Z-order and minimized-window restore guards.
+- **OS-Native Text Segmentation & Path Line-Location Parsing**: Added `mioclip.text.segment(text, { lang, granularity, detailed, keepPunctuation })` using a cached permanent MTA `WordsSegmenter` worker on Windows, CoreFoundation `CFStringTokenizer` on macOS, and a zero-dependency extended grapheme cluster splitter returning `isWordLike`. `path`/`file` requirements and `mioclip.openPath` now strip line/column suffixes (`:47`, `:47-53`, `:47:12`, `#L47-L53`, `(47,12)`).
+- **Clipboard File Lists, Archive & Crypto APIs**: Added clipboard file list capture and read/write APIs (`mioclip.clipboard.readFiles` / `writeFiles`, Windows `CF_HDROP` / macOS `public.file-url`, plus `files` `clipboard.change` events). Added `mioclip.archive` (`zip`/`unzip`/`list`), `mioclip.fs.{stat, readDir, copyFile}`, and `mioclip.crypto` (`md5`/`sha1`/`sha256`/`sha512`/`hmac` with `keyEncoding`, `uuid`, `randomBytes`).
+- **Mirror-Aware Multi-Thread Downloads & Install Lifecycle Event**: Upgraded `mioclip.download` (hard cap `64 MiB`) with mirror failover (`useMirror` / `mioclip.net.resolveMirrorUrls`), HTTP Range concurrent segmented downloads (`threads` `1..=8`, default `4`), and throttled `onProgress` callbacks (`150ms`). Added the `extension.installed` lifecycle event (`isUpdate`, `previousVersion`, `version`) for first-run dependency onboarding.
+- **Searchable Combobox UI Component**: Extended `UiNode::Select` with `searchable`, `clearable`, `emptyText`, groups, and keywords, backed by `mioclip.ui.combobox` and the native `apple_combobox` control.
+- **Linux Pure-Rust AT-SPI2 Selection Capture**: Added a `zbus`-based AT-SPI2 selection monitor with strict password-field blocking (without calling `GetText`), real editability detection, and bounded GTK 4 lazy-tree support.
+- **Switch to Cloud Action for Local Extensions**: The Extension Store now shows a primary **Switch to Cloud** button for locally overridden extensions.
+
+### Changed
+- **Minimum macOS Version Raised to macOS 13.0+ (Ventura)**: Aligned packaging (`LSMinimumSystemVersion=13.0`) and README baseline with native Apple Vision OCR support.
+- **Manual Run/Open for Disabled Extension Commands**: Commands toggled off for the Tools Bar can still be triggered manually from Extension Settings.
+
+### Fixed
+- **Windows Rename/Edit Box Drag Editability Preservation**: Preserved editability detection when dragging a selection outside Explorer rename or text edit boxes on Windows.
+- **Nested Submenu Direction Locking & Upward Headroom**: Locked submenu expansion direction by max nesting depth and reserved upward headroom near screen edges.
+- **UI Engine & Trigger Bar Fixes**: Fixed multiline `Input` auto-scrolling to the bottom on long text updates and failing to flex-fill its container; fixed synthetic `mioclip.triggerActions` bars dismissing prematurely.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added
