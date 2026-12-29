@@ -873,6 +873,35 @@ globalThis.mioclip = {{
             }});
         }}
     }},
+    audio: {{
+        play: function(pathOrUrl) {{
+            return JSON.parse(__mioclip_native_audio_play(String(pathOrUrl == null ? "" : pathOrUrl)));
+        }},
+        playBase64: function(base64Data, format) {{
+            return JSON.parse(__mioclip_native_audio_play_base64(
+                String(base64Data == null ? "" : base64Data),
+                String(format == null ? "" : format)
+            ));
+        }},
+        speak: function(text, opts) {{
+            var lang = "";
+            if (typeof opts === "string") {{
+                lang = opts;
+            }} else if (opts && typeof opts === "object" && opts.lang != null) {{
+                lang = String(opts.lang);
+            }}
+            return JSON.parse(__mioclip_native_audio_speak(
+                String(text == null ? "" : text),
+                lang
+            ));
+        }},
+        stop: function() {{
+            return !!__mioclip_native_audio_stop();
+        }},
+        isPlaying: function() {{
+            return !!__mioclip_native_audio_is_playing();
+        }}
+    }},
     extensions: {{
         list: function(filter) {{
             var provides = "";

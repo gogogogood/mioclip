@@ -14,6 +14,7 @@ use super::{
 
 pub(super) const MAX_STREAM_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub(super) const MAX_UPLOAD_FILE_BYTES: usize = 20 * 1024 * 1024;
+pub(super) const MAX_BINARY_FETCH_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) const MAX_ASYNC_CONCURRENCY: usize = 8;
 
@@ -89,6 +90,7 @@ pub(super) struct ParsedFetchOpts {
     pub(super) headers: Vec<(String, String)>,
     pub(super) timeout_ms: u64,
     pub(super) idle_timeout_ms: Option<u64>,
+    pub(super) response_type: String,
     pub(super) secret_dir: Option<std::path::PathBuf>,
 }
 
@@ -100,6 +102,7 @@ pub(super) fn parse_fetch_opts(opts_json: &str) -> ParsedFetchOpts {
     let mut headers = Vec::new();
     let mut timeout_ms = DEFAULT_FETCH_TIMEOUT_MS;
     let mut idle_timeout_ms = None;
+    let mut response_type = String::new();
     let secret_dir = crate::current_secret_storage_target().map(|(d, _)| d);
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(opts_json) {
         if let Some(m) = val.get("method").and_then(|v| v.as_str()) {
@@ -163,6 +166,9 @@ pub(super) fn parse_fetch_opts(opts_json: &str) -> ParsedFetchOpts {
             .get("idleTimeout")
             .or_else(|| val.get("streamTimeout"))
             .and_then(|v| v.as_u64());
+        if let Some(rt) = val.get("responseType").and_then(|v| v.as_str()) {
+            response_type = rt.trim().to_ascii_lowercase();
+        }
         if let Some(h_obj) = val.get("headers").and_then(|v| v.as_object()) {
             for (k, v) in h_obj {
                 if let Some(v_str) = v.as_str() {
@@ -179,6 +185,7 @@ pub(super) fn parse_fetch_opts(opts_json: &str) -> ParsedFetchOpts {
         headers,
         timeout_ms,
         idle_timeout_ms,
+        response_type,
         secret_dir,
     }
 }
@@ -345,10 +352,26 @@ pub(super) fn execute_single_fetch(
     let status_u16 = status.as_u16();
     let status_text = status.canonical_reason().unwrap_or_default().to_string();
     let is_ok = status.is_success();
-    let body = resp
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| e.to_string())?;
+    let body = if opts.response_type == "base64" {
+        use base64::Engine as _;
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        resp.body_mut()
+            .as_reader()
+            .take((MAX_BINARY_FETCH_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_BINARY_FETCH_BYTES {
+            return Err(format!(
+                "binary fetch response exceeds {MAX_BINARY_FETCH_BYTES} bytes limit"
+            ));
+        }
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    } else {
+        resp.body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?
+    };
     Ok((status_u16, status_text, is_ok, body))
 }
 

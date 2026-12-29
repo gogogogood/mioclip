@@ -177,6 +177,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.crypto` | `object` | 原生加密与哈希 API：`hash(algo, data, encoding?)`、`hmac(algo, key, data, encodingOrOpts?, keyEncoding?)`（算法支持 `md5`/`sha1`/`sha256`/`sha512`，`keyEncoding` 支持 `"utf8"`/`"hex"`/`"base64"` 二进制密钥）、`uuid()`、`randomBytes(len, encoding?)` |
 | `mioclip.screen.captureRegion(opts?)` | `function(): Promise<{ path, width, height, bytes } \| null>` | **异步 Promise** 跨平台交互式区域截图（Windows / macOS）；取消返回 `null`，自动处理窗口层级防误弹主界面 |
 | `mioclip.ocr.recognize(imagePath, opts?)` | `function(path, opts?): Promise<{ text, lines, language }>` | **异步 Promise** 系统原生离线 OCR（Windows WinRT 含暗色背景反色预处理 / macOS 13+ Apple Vision） |
+| `mioclip.audio` | `object` | 跨平台音频播放与系统 TTS API：`play(pathOrUrl)`（本地音频文件或 `http(s)` URL，不删调用方文件）、`playBase64(b64, format?)`（支持 `data:...;base64,`）、`speak(text, { lang? } \| lang?)`、`stop()`、`isPlaying()`（上限 `16 MiB`） |
 | `mioclip.extensions.list(filter?)` / `invoke(extId, opts?)` / `call(extId, opts?)` | `function` | 跨扩展能力发现与松耦合调用（`list` 返回项含 `version` 与 `provides`；`invoke` 用于打开对方 UI/气泡；`await call(...)` 用于获取服务返回的 JSON/文本数据），详见第 10 节 |
 | `mioclip.net.resolveMirrorUrls(url)` | `function(url): string[]` | 按客户端「下载镜像」设置解析候选 URL 列表（镜像优先 + 原始地址保底） |
 | `mioclip.notify(titleOrOpts, body?)` | `function(title \| { title, body }, body?): boolean` | 非阻塞发送跨平台系统通知（别名 `popclip.notify`；`title ≤ 128`、`body ≤ 512`，5 秒最多 5 条防刷屏限流；Windows WinRT Toast / macOS `osascript` / Linux `notify-send`） |
@@ -285,6 +286,19 @@ if (img) {
     bodyFile: img.path
   });
   mioclip.notify("上传完成", `${img.width}×${img.height}`);
+}
+```
+
+**二进制下载返回 Base64（`responseType: "base64"`，上限 `16 MiB`）**：便于调用 OpenAI / Azure / 火山 / 硅基流动等返回原始 `mp3`/`wav` 的 TTS 接口并直接播放：
+```javascript
+const res = await mioclip.fetch("https://api.example.com/v1/audio/speech", {
+  method: "POST",
+  responseType: "base64",
+  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
+  body: JSON.stringify({ model: "tts-1", voice: "alloy", input: text })
+});
+if (res.ok) {
+  mioclip.audio.playBase64(res.text(), "mp3");
 }
 ```
 

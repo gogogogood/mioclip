@@ -167,6 +167,7 @@ fn try_segmented_download(
                         headers: fetch_opts.headers.clone(),
                         timeout_ms: fetch_opts.timeout_ms,
                         idle_timeout_ms: fetch_opts.idle_timeout_ms,
+                        response_type: String::new(),
                         secret_dir: fetch_opts.secret_dir.clone(),
                     };
                     seg_opts

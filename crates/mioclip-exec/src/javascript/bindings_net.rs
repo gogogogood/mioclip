@@ -631,6 +631,7 @@ pub(super) fn register_sync_net_bindings<'js>(
                             headers: merged.into_iter().collect(),
                             timeout_ms: task.timeout.unwrap_or(default_timeout_ms),
                             idle_timeout_ms: None,
+                            response_type: String::new(),
                             secret_dir: None,
                         };
                         let eff_timeout = Duration::from_millis(

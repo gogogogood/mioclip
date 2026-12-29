@@ -2006,3 +2006,91 @@ fn js_download_segmented_range_progress_and_download_all_mirror() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn audio_api_surface_and_validation() {
+    let dir = std::env::temp_dir().join(format!("mioclip_js_audio_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let txt_path = dir.join("not_audio.txt");
+    std::fs::write(&txt_path, b"hello").unwrap();
+
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const stopOk = mioclip.audio.stop();
+        const playing = mioclip.audio.isPlaying();
+        const emptyPlay = mioclip.audio.play("");
+        const badExtPlay = mioclip.audio.play({txt});
+        const badB64 = mioclip.audio.playBase64("!!!bad!!!", "mp3");
+        const emptySpeak = mioclip.audio.speak("");
+        return JSON.stringify({{
+            hasAll: typeof mioclip.audio.play === "function"
+                && typeof mioclip.audio.playBase64 === "function"
+                && typeof mioclip.audio.speak === "function"
+                && typeof mioclip.audio.stop === "function"
+                && typeof mioclip.audio.isPlaying === "function",
+            stopOk,
+            playing,
+            emptyPlay,
+            badExtPlay,
+            badB64,
+            emptySpeak
+        }});
+        "#,
+        txt = serde_json::to_string(&txt_path.to_string_lossy().into_owned()).unwrap(),
+    ));
+
+    let res = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(v["hasAll"], true);
+    assert_eq!(v["stopOk"], true);
+    assert_eq!(v["playing"], false);
+    assert_eq!(v["emptyPlay"]["ok"], false);
+    assert_eq!(v["badExtPlay"]["ok"], false);
+    assert_eq!(v["badB64"]["ok"], false);
+    assert_eq!(v["emptySpeak"]["ok"], false);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fetch_supports_response_type_base64_for_binary_audio() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    let raw_bytes: [u8; 5] = [0xFF, 0xFB, 0x90, 0x00, 0x01];
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                raw_bytes.len()
+            );
+            let _ = stream.write_all(hdr.as_bytes());
+            let _ = stream.write_all(&raw_bytes);
+        }
+    });
+
+    let url = format!("http://{addr}/tts.mp3");
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const res = await mioclip.fetch({url}, {{ responseType: "base64" }});
+        return JSON.stringify({{ ok: res.ok, status: res.status, body: res.text() }});
+        "#,
+        url = serde_json::to_string(&url).unwrap(),
+    ));
+
+    let out = run(&code, None, None, &inv).unwrap().unwrap();
+    let _ = srv.join();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["status"], 200);
+    assert_eq!(v["body"], "//uQAAE=");
+}

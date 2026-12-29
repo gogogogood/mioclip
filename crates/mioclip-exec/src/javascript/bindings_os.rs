@@ -618,5 +618,71 @@ pub(super) fn register_os_and_process_bindings<'js>(
         .set("__mioclip_native_spawn", spawn_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
+    let audio_play_fn = Function::new(ctx.clone(), |target: String| -> String {
+        let trimmed = target.trim();
+        if trimmed.is_empty() {
+            return serde_json::json!({ "ok": false, "error": "audio path or URL is empty" })
+                .to_string();
+        }
+        let low = trimmed.to_ascii_lowercase();
+        let res = if low.starts_with("http://") || low.starts_with("https://") {
+            let url = trimmed.to_owned();
+            super::http::run_cancellable_http(move || crate::speak::play_audio_url(&url))
+        } else {
+            crate::fs_ops::resolve_path(trimmed).and_then(|path| {
+                crate::fs_ops::guard_not_protected_secret_path(&path)?;
+                crate::speak::play_audio_file(&path)
+            })
+        };
+        match res {
+            Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_audio_play", audio_play_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let audio_play_b64_fn = Function::new(ctx.clone(), |b64: String, format: String| -> String {
+        let fmt = format.trim();
+        match crate::speak::play_audio_base64(&b64, (!fmt.is_empty()).then_some(fmt)) {
+            Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_audio_play_base64", audio_play_b64_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let audio_speak_fn = Function::new(ctx.clone(), |text: String, lang: String| -> String {
+        let l = lang.trim();
+        match crate::speak::speak_text(&text, (!l.is_empty()).then_some(l)) {
+            Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_audio_speak", audio_speak_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let audio_stop_fn = Function::new(ctx.clone(), || -> bool {
+        crate::speak::stop_speaking();
+        true
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_audio_stop", audio_stop_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let audio_is_playing_fn =
+        Function::new(ctx.clone(), || -> bool { crate::speak::is_speaking() })
+            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_audio_is_playing", audio_is_playing_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
     Ok(())
 }
