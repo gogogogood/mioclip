@@ -53,6 +53,7 @@
     "Add custom source": "Add custom source",
     "Add rule": "Add rule",
     "Add subscription": "Add subscription",
+    "Administrator permission is required to complete the update.": "Administrator permission is required to complete the update.",
     "All": "All",
     "All %{count} cloud extension(s) are up to date.": "All %{count} cloud extension(s) are up to date.",
     "All rules in this subscription will stop applying until subscribed again.": "All rules in this subscription will stop applying until subscribed again.",

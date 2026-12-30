@@ -53,6 +53,7 @@
     "Add custom source": "Eigene Quelle hinzufügen",
     "Add rule": "Regel hinzufügen",
     "Add subscription": "Abo hinzufügen",
+    "Administrator permission is required to complete the update.": "Für das Update in diesem Ordner sind Administratorrechte erforderlich.",
     "All": "Alle",
     "All %{count} cloud extension(s) are up to date.": "Alle %{count} Cloud-Erweiterungen sind aktuell.",
     "All rules in this subscription will stop applying until subscribed again.": "Alle Regeln dieses Abos werden deaktiviert, bis es erneut abonniert wird.",

@@ -4,6 +4,8 @@ pub mod backend;
 pub mod i18n;
 pub mod ui;
 pub mod updater;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod updater_elevated;
 
 use std::{
     collections::HashMap,

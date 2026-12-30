@@ -7,6 +7,10 @@ fn main() -> impl std::process::Termination {
     use nsh_core::platform::Appearance;
     use nsh_platform_windows::{AppOptions, AppSource, Limits, Root, run_app};
 
+    if let Some(code) = mioclip_app::updater::maybe_run_elevated_update_cli() {
+        std::process::exit(code);
+    }
+
     mioclip_app::ensure_app_initialized();
     nsh_core::restart::remember_program();
 

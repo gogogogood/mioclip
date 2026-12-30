@@ -18,6 +18,9 @@ use nsh_updater::{Available, Config, Download, install::Installation};
 
 use crate::i18n::english;
 
+#[cfg(target_os = "windows")]
+pub use crate::updater_elevated::maybe_run_elevated_update_cli;
+
 pub const GITHUB_MANIFEST_URL: &str =
     "https://github.com/mioclip/mioclip/releases/latest/download/latest.json";
 pub const PUBLIC_KEY: &str = "gqSbIm+MHIIOBrOFN09NC7nxMlDWd8Zua9l8+ORRoRg=";
@@ -145,6 +148,8 @@ fn fetch_bytes(url: &str) -> anyhow::Result<Vec<u8>> {
 struct PendingInstall {
     archive_path: Option<PathBuf>,
     temp_dir: Option<tempfile::TempDir>,
+    sha256: Option<String>,
+    version: Option<String>,
 }
 
 /// Real `nsh-updater` + `ureq` + Ed25519 verification driver.
@@ -176,6 +181,8 @@ fn standalone_installation() -> Option<Installation> {
 
 impl Default for NshUpdaterDriver {
     fn default() -> Self {
+        #[cfg(target_os = "windows")]
+        crate::updater_elevated::cleanup_stale_uac_staging_dirs();
         let inst = standalone_installation().or_else(|| {
             std::env::current_exe()
                 .ok()
@@ -230,9 +237,12 @@ impl UpdateDriver for NshUpdaterDriver {
                             .and_then(|bytes| nsh_updater::open_notes(file, bytes).ok())
                     });
                 let notes = localized.or(avail.notes).filter(|s| !s.is_empty());
-                let can_install = standalone_installation()
-                    .or_else(|| Installation::current("com.unifan.mioclip", &[]))
-                    .is_some_and(|inst| inst.can_install());
+                let inst = standalone_installation()
+                    .or_else(|| Installation::current("com.unifan.mioclip", &[]));
+                #[cfg(target_os = "windows")]
+                let can_install = inst.is_some();
+                #[cfg(not(target_os = "windows"))]
+                let can_install = inst.is_some_and(|inst| inst.can_install());
                 Ok(Some(AppUpdateInfo {
                     version: avail.version,
                     can_install,
@@ -262,6 +272,8 @@ impl UpdateDriver for NshUpdaterDriver {
                 }
             });
             let aborted_worker = Arc::clone(&aborted);
+            let pending_sha256 = update.sha256.clone();
+            let pending_version = Some(update.version.clone());
             let res: Result<(tempfile::TempDir, PathBuf), String> = blocking(move || {
                 let sha = update
                     .sha256
@@ -309,33 +321,100 @@ impl UpdateDriver for NshUpdaterDriver {
             let mut guard = pending.lock().unwrap();
             guard.temp_dir = Some(temp_dir);
             guard.archive_path = Some(archive_path);
+            guard.sha256 = pending_sha256;
+            guard.version = pending_version;
             Ok(())
         })
     }
 
     fn install_and_restart<'a>(&'a self) -> UpdateFuture<'a, Result<(), String>> {
+        enum InstallOutcome {
+            InPlaceDone,
+            #[cfg(target_os = "windows")]
+            ElevatedHandedOff,
+        }
+
         let pending = Arc::clone(&self.pending);
         Box::pin(async move {
-            let archive = {
-                pending
-                    .lock()
-                    .unwrap()
+            let (archive, sha256, version) = {
+                let guard = pending.lock().unwrap();
+                let archive = guard
                     .archive_path
                     .clone()
-                    .ok_or_else(|| "nothing is downloaded: call downloadUpdate first".to_owned())?
+                    .ok_or_else(|| "nothing is downloaded: call downloadUpdate first".to_owned())?;
+                (archive, guard.sha256.clone(), guard.version.clone())
             };
-            blocking(move || {
+            let outcome = blocking(move || {
                 let inst = standalone_installation()
                     .or_else(|| Installation::current("com.unifan.mioclip", &[]))
                     .ok_or_else(|| "invalid installation layout".to_owned())?;
-                nsh_core::restart::remember_program();
-                let _program = inst.install(&archive).map_err(|e| e.to_string())?;
-                let _ = std::fs::remove_file(&archive);
-                Ok::<(), String>(())
+                #[cfg(target_os = "windows")]
+                {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    let root = installation_root_for_exe(&exe, false)
+                        .ok_or_else(|| "invalid installation layout".to_owned())?;
+                    if crate::updater_elevated::can_write_in_place(root, &inst) {
+                        nsh_core::restart::remember_program();
+                        match inst.install(&archive) {
+                            Ok(_program) => {
+                                let _ = std::fs::remove_file(&archive);
+                                if let Some(ver) = version.as_deref() {
+                                    crate::updater_elevated::update_inno_uninstall_version_best_effort(ver);
+                                }
+                                Ok::<InstallOutcome, String>(InstallOutcome::InPlaceDone)
+                            }
+                            Err(err) if crate::updater_elevated::is_permission_denied(&err) => {
+                                let sha = sha256.as_deref().ok_or_else(|| {
+                                    "missing sha256 for elevated update".to_owned()
+                                })?;
+                                crate::updater_elevated::launch_elevated_update(
+                                    &exe,
+                                    root,
+                                    &archive,
+                                    sha,
+                                    version.as_deref(),
+                                )?;
+                                Ok(InstallOutcome::ElevatedHandedOff)
+                            }
+                            Err(err) => Err(err.to_string()),
+                        }
+                    } else {
+                        let sha = sha256
+                            .as_deref()
+                            .ok_or_else(|| "missing sha256 for elevated update".to_owned())?;
+                        crate::updater_elevated::launch_elevated_update(
+                            &exe,
+                            root,
+                            &archive,
+                            sha,
+                            version.as_deref(),
+                        )?;
+                        Ok(InstallOutcome::ElevatedHandedOff)
+                    }
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let _ = (&sha256, &version);
+                    nsh_core::restart::remember_program();
+                    let _program = inst.install(&archive).map_err(|e| e.to_string())?;
+                    let _ = std::fs::remove_file(&archive);
+                    Ok::<InstallOutcome, String>(InstallOutcome::InPlaceDone)
+                }
             })
             .await
             .map_err(|e| e.to_string())??;
-            nsh_core::element::desktop::restart();
+            {
+                let mut guard = pending.lock().unwrap();
+                guard.archive_path = None;
+                guard.temp_dir = None;
+                guard.sha256 = None;
+                guard.version = None;
+            }
+            match outcome {
+                InstallOutcome::InPlaceDone => nsh_core::element::desktop::restart(),
+                #[cfg(target_os = "windows")]
+                InstallOutcome::ElevatedHandedOff => nsh_core::element::desktop::quit(),
+            }
             Ok(())
         })
     }

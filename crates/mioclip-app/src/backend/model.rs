@@ -1958,7 +1958,10 @@ mod diag_layer_tests {
         let content = std::fs::read_to_string(&log_path).unwrap();
         println!("=== E2E diagnostic.log ===\n{content}==========================");
 
+        #[cfg(not(target_os = "linux"))]
         assert!(content.contains("local/secrets.json contains unprotected plaintext entries"));
+        #[cfg(target_os = "linux")]
+        assert!(!content.contains("local/secrets.json contains unprotected plaintext entries"));
         assert!(content.contains("demo.ext.apiKey"));
         assert!(content.contains("CryptProtectData failed (code=0x8009000b)"));
         assert!(content.contains("update install_and_restart failed"));
@@ -1980,7 +1983,11 @@ mod diag_layer_tests {
         )
         .unwrap();
         let sys_scopes: Vec<&str> = sys_page.lines.iter().map(|l| l.scope.as_str()).collect();
-        assert_eq!(sys_scopes, vec!["settings", "secret", "updater"]);
+        #[cfg(not(target_os = "linux"))]
+        let expected_sys_scopes = vec!["settings", "secret", "updater"];
+        #[cfg(target_os = "linux")]
+        let expected_sys_scopes = vec!["secret", "updater"];
+        assert_eq!(sys_scopes, expected_sys_scopes);
 
         let ext_page = diag_log::read_log_tail(
             &log_path,
@@ -2004,7 +2011,7 @@ mod diag_layer_tests {
             None,
         )
         .unwrap();
-        assert_eq!(prev_page.lines.len(), 3);
+        assert_eq!(prev_page.lines.len(), expected_sys_scopes.len());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -53,6 +53,7 @@
     "Add custom source": "カスタムソースを追加",
     "Add rule": "ルールを追加",
     "Add subscription": "購読を追加",
+    "Administrator permission is required to complete the update.": "このフォルダを更新するには管理者権限が必要です。",
     "All": "すべて",
     "All %{count} cloud extension(s) are up to date.": "すべてのクラウド拡張機能（%{count}件）は最新です。",
     "All rules in this subscription will stop applying until subscribed again.": "再購読するまで、この購読のすべてのルールが適用されなくなります。",

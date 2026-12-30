@@ -53,6 +53,7 @@
     "Add custom source": "新增自訂來源",
     "Add rule": "新增規則",
     "Add subscription": "新增訂閱",
+    "Administrator permission is required to complete the update.": "需要系統管理員權限才能完成此資料夾的更新。",
     "All": "全部",
     "All %{count} cloud extension(s) are up to date.": "全部 %{count} 個雲端擴充功能均已是最新版本。",
     "All rules in this subscription will stop applying until subscribed again.": "移除後將停用此訂閱包含的所有規則，您隨時可以重新訂閱。",
