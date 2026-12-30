@@ -21,10 +21,8 @@ const PREFETCH_WORKERS: usize = 1;
 #[cfg(not(target_os = "macos"))]
 const PREFETCH_WORKERS: usize = 2;
 const APP_ICON_READY_COALESCE: Duration = Duration::from_millis(40);
-#[cfg(windows)]
-const ICON_PIXELS: usize = 32;
-#[cfg(target_os = "macos")]
-const ICON_PIXELS: usize = 48;
+#[cfg(any(windows, target_os = "macos"))]
+const ICON_PIXELS: usize = 128;
 
 struct CacheEntry {
     data_uri: Option<String>,
@@ -362,19 +360,22 @@ pub(crate) fn extract_app_icon_data_uri(raw_path: &str) -> Option<String> {
     use std::ffi::OsString;
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::Path;
+    use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-        DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetObjectW, HGDIOBJ, SelectObject,
     };
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, GetDriveTypeW};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
     };
     use windows::Win32::UI::Shell::{
-        ExtractIconExW, IShellLinkW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW,
-        ShellLink,
+        ExtractIconExW, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName,
+        SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW, SIIGBF_ICONONLY, ShellLink,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DI_NORMAL, DestroyIcon, DrawIconEx, HICON, PrivateExtractIconsW,
+    };
     use windows::core::{Interface, PCWSTR};
 
     const DRIVE_REMOTE: u32 = 4;
@@ -405,6 +406,26 @@ pub(crate) fn extract_app_icon_data_uri(raw_path: &str) -> Option<String> {
 
     fn extract_icon_at(path: &str, index: i32) -> HICON {
         let path_w = wide_nul(path);
+        if path_w.len() <= 260 {
+            let mut sz = [0u16; 260];
+            sz[..path_w.len()].copy_from_slice(&path_w);
+            let mut icons = [HICON::default(); 1];
+            let mut icon_id: u32 = 0;
+            let count = unsafe {
+                PrivateExtractIconsW(
+                    &sz,
+                    index,
+                    ICON_PIXELS as i32,
+                    ICON_PIXELS as i32,
+                    Some(&mut icons),
+                    Some(&raw mut icon_id),
+                    0,
+                )
+            };
+            if count > 0 && count != u32::MAX && !icons[0].is_invalid() {
+                return icons[0];
+            }
+        }
         let mut large = HICON::default();
         let mut small = HICON::default();
         let extracted = unsafe {
@@ -430,6 +451,112 @@ pub(crate) fn extract_app_icon_data_uri(raw_path: &str) -> Option<String> {
         HICON::default()
     }
 
+    // Extracts a crisp high-DPI icon PNG via IShellItemImageFactory (128x128).
+    fn extract_shell_item_png(path: &str) -> Option<Vec<u8>> {
+        let path_w = wide_nul(path);
+        let factory: IShellItemImageFactory =
+            unsafe { SHCreateItemFromParsingName(PCWSTR(path_w.as_ptr()), None) }.ok()?;
+        let hbmp = unsafe {
+            factory.GetImage(
+                SIZE {
+                    cx: ICON_PIXELS as i32,
+                    cy: ICON_PIXELS as i32,
+                },
+                SIIGBF_ICONONLY,
+            )
+        }
+        .ok()?;
+        if hbmp.is_invalid() {
+            return None;
+        }
+        let extracted = unsafe {
+            let mut bm = BITMAP::default();
+            let got = GetObjectW(
+                HGDIOBJ(hbmp.0),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&raw mut bm).cast()),
+            );
+            if got == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
+                let _ = DeleteObject(HGDIOBJ(hbmp.0));
+                return None;
+            }
+            let w = bm.bmWidth as u32;
+            let h = bm.bmHeight as u32;
+            if w > 512 || h > 512 {
+                let _ = DeleteObject(HGDIOBJ(hbmp.0));
+                return None;
+            }
+            let hdc = CreateCompatibleDC(None);
+            if hdc.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(hbmp.0));
+                return None;
+            }
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w as i32,
+                    biHeight: -(h as i32), // top-down DIB
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [std::mem::zeroed(); 1],
+            };
+            let pixel_bytes = (w as usize) * (h as usize) * 4;
+            let mut buf = vec![0u8; pixel_bytes];
+            let lines = GetDIBits(
+                hdc,
+                hbmp,
+                0,
+                h,
+                Some(buf.as_mut_ptr().cast()),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            let _ = DeleteDC(hdc);
+            let _ = DeleteObject(HGDIOBJ(hbmp.0));
+            if lines == 0 {
+                return None;
+            }
+            let mut any_alpha = false;
+            for px in buf.as_chunks_mut::<4>().0 {
+                let b = px[0];
+                let g = px[1];
+                let r = px[2];
+                let a = px[3];
+                if a != 0 {
+                    any_alpha = true;
+                }
+                if a > 0 && a < 255 {
+                    let af = a as f32 / 255.0;
+                    px[0] = ((r as f32 / af).round()).clamp(0.0, 255.0) as u8;
+                    px[1] = ((g as f32 / af).round()).clamp(0.0, 255.0) as u8;
+                    px[2] = ((b as f32 / af).round()).clamp(0.0, 255.0) as u8;
+                } else {
+                    px[0] = r;
+                    px[1] = g;
+                    px[2] = b;
+                }
+                px[3] = a;
+            }
+            if !any_alpha {
+                for px in buf.as_chunks_mut::<4>().0 {
+                    if (px[0] | px[1] | px[2]) != 0 {
+                        px[3] = 255;
+                    }
+                }
+            }
+            Some((w, h, buf))
+        };
+        let (w, h, rgba) = extracted?;
+        encode_rgba_png(w, h, &rgba)
+    }
+
     fn extract_sh_file_icon(path: &str) -> HICON {
         let path_w = wide_nul(path);
         let mut shfi = SHFILEINFOW::default();
@@ -451,17 +578,17 @@ pub(crate) fn extract_app_icon_data_uri(raw_path: &str) -> Option<String> {
 
     // Resolves Windows `.lnk` shortcuts via IShellLinkW so the extracted icon
     // comes from the target or custom IconLocation WITHOUT the shortcut arrow badge.
-    fn extract_lnk_target_icon(lnk_path_w: &[u16]) -> HICON {
+    fn extract_lnk_target_icon(lnk_path_w: &[u16]) -> (HICON, Option<String>) {
         let Ok(link) =
             (unsafe { CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) })
         else {
-            return HICON::default();
+            return (HICON::default(), None);
         };
         let Ok(persist) = link.cast::<IPersistFile>() else {
-            return HICON::default();
+            return (HICON::default(), None);
         };
         if unsafe { persist.Load(PCWSTR(lnk_path_w.as_ptr()), STGM_READ) }.is_err() {
-            return HICON::default();
+            return (HICON::default(), None);
         }
 
         let mut icon_buf = [0u16; 1024];
@@ -471,7 +598,7 @@ pub(crate) fn extract_app_icon_data_uri(raw_path: &str) -> Option<String> {
             if let Some(icon_path) = is_safe_local_existing_path(&expanded) {
                 let ic = extract_icon_at(&icon_path, icon_idx);
                 if !ic.is_invalid() {
-                    return ic;
+                    return (ic, None);
                 }
             }
         }
@@ -484,14 +611,14 @@ pub(crate) fn extract_app_icon_data_uri(raw_path: &str) -> Option<String> {
                 if lower.ends_with(".exe") || lower.ends_with(".ico") || lower.ends_with(".dll") {
                     let ic = extract_icon_at(&target_path, 0);
                     if !ic.is_invalid() {
-                        return ic;
+                        return (ic, None);
                     }
                 }
-                return extract_sh_file_icon(&target_path);
+                return (HICON::default(), Some(target_path));
             }
         }
 
-        HICON::default()
+        (HICON::default(), None)
     }
 
     let normalized = is_safe_local_existing_path(raw_path)?;
@@ -501,16 +628,20 @@ pub(crate) fn extract_app_icon_data_uri(raw_path: &str) -> Option<String> {
 
     let path_w = wide_nul(&normalized);
     let lower = normalized.to_ascii_lowercase();
-    let mut icon = if lower.ends_with(".lnk") {
+    let (mut icon, fallback_target) = if lower.ends_with(".lnk") {
         extract_lnk_target_icon(&path_w)
     } else if lower.ends_with(".exe") || lower.ends_with(".ico") {
-        extract_icon_at(&normalized, 0)
+        (extract_icon_at(&normalized, 0), None)
     } else {
-        HICON::default()
+        (HICON::default(), None)
     };
 
     if icon.is_invalid() {
-        icon = extract_sh_file_icon(&normalized);
+        let target = fallback_target.as_deref().unwrap_or(&normalized);
+        if let Some(png) = extract_shell_item_png(target) {
+            return Some(format!("data:image/png;base64,{}", STANDARD.encode(png)));
+        }
+        icon = extract_sh_file_icon(target);
     }
 
     if icon.is_invalid() {
@@ -910,14 +1041,26 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn extract_app_icon_data_uri_extracts_explorer_icon() {
-        let key = r"C:\Windows\explorer.exe";
-        if !std::path::Path::new(key).exists() {
-            return;
+        fn png_dims(uri: &str) -> (u32, u32) {
+            let b64 = uri.strip_prefix("data:image/png;base64,").unwrap();
+            let bytes = STANDARD.decode(b64).expect("valid base64");
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert_eq!(&bytes[12..16], b"IHDR");
+            let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            (w, h)
         }
-        let uri = extract_app_icon_data_uri(key).expect("explorer icon data URI");
-        assert!(uri.starts_with("data:image/png;base64,"));
-        let b64 = uri.strip_prefix("data:image/png;base64,").unwrap();
-        let bytes = STANDARD.decode(b64).expect("valid base64");
-        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let key = r"C:\Windows\explorer.exe";
+        if std::path::Path::new(key).exists() {
+            let uri = extract_app_icon_data_uri(key).expect("explorer icon data URI");
+            assert_eq!(png_dims(&uri), (128, 128));
+        }
+
+        let dir = r"C:\Windows";
+        if std::path::Path::new(dir).exists() {
+            let uri = extract_app_icon_data_uri(dir).expect("folder icon data URI");
+            assert_eq!(png_dims(&uri), (128, 128));
+        }
     }
 }
