@@ -157,6 +157,26 @@ pub trait HostActionBridge: Send + Sync + 'static {
     fn resolve_mirror_urls(&self, url: &str) -> Vec<String> {
         vec![url.to_owned()]
     }
+    /// Returns undeclared legacy YAML options (merged across sync, machine-local,
+    /// and secret option stores) belonging strictly to `extension_id`, for
+    /// idempotent one-time extension data migration.
+    fn get_legacy_extension_options(
+        &self,
+        _extension_id: &str,
+    ) -> std::collections::HashMap<String, String> {
+        std::collections::HashMap::new()
+    }
+    /// Clears undeclared legacy YAML options (all when `keys` is `None`, or only
+    /// the specified undeclared keys when `Some`) belonging strictly to
+    /// `extension_id` and persists the cleanup. Returns the number of distinct
+    /// removed keys.
+    fn clear_legacy_extension_options(
+        &self,
+        _extension_id: &str,
+        _keys: Option<&[String]>,
+    ) -> Result<usize, String> {
+        Ok(0)
+    }
 }
 
 static GLOBAL_BRIDGE: OnceLock<Arc<dyn HostActionBridge>> = OnceLock::new();

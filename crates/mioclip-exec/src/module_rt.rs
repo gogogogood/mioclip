@@ -381,6 +381,49 @@ pub fn populate_module(
     populate_module_with_input_json(source, base, inv, None, timeout_ms)
 }
 
+fn register_readonly_storage_globals(ctx: &rquickjs::Ctx<'_>) -> Result<(), ExecError> {
+    let globals = ctx.globals();
+    let st_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
+        let (dir, ext_id) = crate::current_storage_target()?;
+        let val = crate::storage::get(&dir, &ext_id, &key).ok()?;
+        serde_json::to_string(&val).ok()
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let st_keys = rquickjs::Function::new(ctx.clone(), || -> Vec<String> {
+        let Some((dir, ext_id)) = crate::current_storage_target() else {
+            return Vec::new();
+        };
+        crate::storage::keys(&dir, &ext_id).unwrap_or_default()
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let sync_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
+        let (dir, ext_id) = crate::current_sync_storage_target()?;
+        let val = crate::storage::get(&dir, &ext_id, &key).ok()?;
+        serde_json::to_string(&val).ok()
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let sync_keys = rquickjs::Function::new(ctx.clone(), || -> Vec<String> {
+        let Some((dir, ext_id)) = crate::current_sync_storage_target() else {
+            return Vec::new();
+        };
+        crate::storage::keys(&dir, &ext_id).unwrap_or_default()
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_storage_get", st_get)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_storage_keys", st_keys)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_sync_storage_get", sync_get)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_sync_storage_keys", sync_keys)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    Ok(())
+}
+
 /// Evaluates a PopClip JS module at popup time, optionally reusing a
 /// precomputed `mioclip.input` JSON string from [`build_populate_input_json`].
 /// Callers must pass only non-secret options in `inv.options`.
@@ -436,6 +479,12 @@ var noop = function() {{ return false; }};
 function __mioclip_mark_touch() {{
     if (__mioclip_loading) __mioclip_touched_during_load = true;
 }}
+function __mioclip_read_kv(rawFn, key) {{
+    if (typeof key !== "string" || !key) return null;
+    var raw = rawFn(key);
+    if (raw === null || raw === undefined) return null;
+    try {{ return JSON.parse(raw); }} catch (_e) {{ return null; }}
+}}
 globalThis.mioclip = {{
     copy: noop, copyText: noop, paste: noop, pasteText: noop,
     readClipboard: function() {{ return ""; }},
@@ -455,17 +504,17 @@ globalThis.mioclip = {{
         saveFile: function() {{ throw new Error("dialog disabled during populate"); }}
     }},
     storage: {{
-        get: function() {{ return null; }},
+        get: function(k) {{ __mioclip_mark_touch(); return __mioclip_read_kv(globalThis.__mioclip_storage_get, k); }},
         set: noop,
         remove: noop,
         clear: noop,
-        keys: function() {{ return []; }},
+        keys: function() {{ __mioclip_mark_touch(); return globalThis.__mioclip_storage_keys(); }},
         sync: {{
-            get: function() {{ return null; }},
+            get: function(k) {{ __mioclip_mark_touch(); return __mioclip_read_kv(globalThis.__mioclip_sync_storage_get, k); }},
             set: noop,
             remove: noop,
             clear: noop,
-            keys: function() {{ return []; }}
+            keys: function() {{ __mioclip_mark_touch(); return globalThis.__mioclip_sync_storage_keys(); }}
         }},
         secret: {{
             get: function() {{ throw new Error("secret storage disabled during populate"); }},
@@ -474,6 +523,13 @@ globalThis.mioclip = {{
             clear: function() {{ throw new Error("secret storage disabled during populate"); }},
             keys: function() {{ throw new Error("secret storage disabled during populate"); }}
         }}
+    }},
+    legacyOptions: {{
+        get: function() {{ throw new Error("legacyOptions disabled during populate"); }},
+        getAll: function() {{ throw new Error("legacyOptions disabled during populate"); }},
+        has: function() {{ throw new Error("legacyOptions disabled during populate"); }},
+        keys: function() {{ throw new Error("legacyOptions disabled during populate"); }},
+        clear: function() {{ throw new Error("legacyOptions disabled during populate"); }}
     }}
 }};
 Object.defineProperty(globalThis.mioclip, "input", {{
@@ -628,6 +684,7 @@ return __mioclip_run_current();
 
     let res = context.with(
         |ctx| -> Result<(Vec<DynamicModuleAction>, bool), ExecError> {
+            register_readonly_storage_globals(&ctx)?;
             let init_fn: rquickjs::Function = ctx
                 .eval(bootstrap)
                 .map_err(|e| map_js_call_error(&ctx, e))?;
@@ -967,6 +1024,13 @@ globalThis.mioclip = {{
             clear: function() {{ throw new Error("secret storage disabled during populateCommand"); }},
             keys: function() {{ throw new Error("secret storage disabled during populateCommand"); }}
         }}
+    }},
+    legacyOptions: {{
+        get: function() {{ throw new Error("legacyOptions disabled during populateCommand"); }},
+        getAll: function() {{ throw new Error("legacyOptions disabled during populateCommand"); }},
+        has: function() {{ throw new Error("legacyOptions disabled during populateCommand"); }},
+        keys: function() {{ throw new Error("legacyOptions disabled during populateCommand"); }},
+        clear: function() {{ throw new Error("legacyOptions disabled during populateCommand"); }}
     }}
 }};
 globalThis.mioclip.pasteboard = globalThis.mioclip.clipboard;
@@ -1071,45 +1135,7 @@ globalThis.__mioclip_populate_cmd = function(cmdIdJson, optJson, ctxJson, platfo
     );
 
     let init_res = context.with(|ctx| -> Result<(), ExecError> {
-        let globals = ctx.globals();
-        let st_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
-            let (dir, ext_id) = crate::current_storage_target()?;
-            let val = crate::storage::get(&dir, &ext_id, &key).ok()?;
-            serde_json::to_string(&val).ok()
-        })
-        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        let st_keys = rquickjs::Function::new(ctx.clone(), || -> Vec<String> {
-            let Some((dir, ext_id)) = crate::current_storage_target() else {
-                return Vec::new();
-            };
-            crate::storage::keys(&dir, &ext_id).unwrap_or_default()
-        })
-        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        let sync_get = rquickjs::Function::new(ctx.clone(), |key: String| -> Option<String> {
-            let (dir, ext_id) = crate::current_sync_storage_target()?;
-            let val = crate::storage::get(&dir, &ext_id, &key).ok()?;
-            serde_json::to_string(&val).ok()
-        })
-        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        let sync_keys = rquickjs::Function::new(ctx.clone(), || -> Vec<String> {
-            let Some((dir, ext_id)) = crate::current_sync_storage_target() else {
-                return Vec::new();
-            };
-            crate::storage::keys(&dir, &ext_id).unwrap_or_default()
-        })
-        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        globals
-            .set("__mioclip_storage_get", st_get)
-            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        globals
-            .set("__mioclip_storage_keys", st_keys)
-            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        globals
-            .set("__mioclip_sync_storage_get", sync_get)
-            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-        globals
-            .set("__mioclip_sync_storage_keys", sync_keys)
-            .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+        register_readonly_storage_globals(&ctx)?;
 
         let init_fn: rquickjs::Function = ctx
             .eval(bootstrap)
@@ -1922,6 +1948,131 @@ exports.onSettingsAction = function(ev) {
     }
 
     #[test]
+    fn populate_module_reads_local_and_sync_storage_and_refreshes_on_cached_vm() {
+        let root = std::env::temp_dir().join(format!(
+            "mioclip_pop_mod_storage_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let local_dir = root.join("local");
+        let sync_dir = root.join("sync");
+        std::fs::create_dir_all(&local_dir).unwrap();
+        std::fs::create_dir_all(&sync_dir).unwrap();
+        let ext_id = "com.test.popstorage";
+        crate::storage::set(
+            &local_dir,
+            ext_id,
+            "localKey",
+            serde_json::json!("L1"),
+            None,
+        )
+        .unwrap();
+        crate::storage::set(
+            &sync_dir,
+            ext_id,
+            "prefs",
+            serde_json::json!({ "enabled": true, "label": "S1" }),
+            None,
+        )
+        .unwrap();
+
+        let src = ScriptSource::Inline(
+            r#"
+var __evalCount = (typeof __evalCount === "number" ? __evalCount : 0) + 1;
+exports.actions = () => {
+  mioclip.storage.set("localKey", "mutated");
+  mioclip.storage.sync.set("prefs", { enabled: false, label: "mutated" });
+  const prefs = mioclip.storage.sync.get("prefs");
+  if (!prefs || !prefs.enabled) return [];
+  const lk = mioclip.storage.get("localKey") || "none";
+  const lKeys = mioclip.storage.keys().join(",");
+  const sKeys = mioclip.storage.sync.keys().join(",");
+  return [{ title: lk + "|" + prefs.label + "|" + lKeys + "|" + sKeys + "|" + __evalCount, code: () => {} }];
+};
+"#
+            .into(),
+        );
+        let opts = HashMap::new();
+        let inv = test_inv("hello", &opts);
+
+        let first = crate::with_extension_scope_full(
+            Some(local_dir.clone()),
+            Some(sync_dir.clone()),
+            None,
+            None,
+            ext_id.into(),
+            || super::populate_module(&src, None, &inv, 300),
+        )
+        .unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].title, "L1|S1|localKey|prefs|1");
+
+        // Write attempts during populate must be no-ops on disk.
+        assert_eq!(
+            crate::storage::get(&local_dir, ext_id, "localKey").unwrap(),
+            serde_json::json!("L1")
+        );
+        assert_eq!(
+            crate::storage::get(&sync_dir, ext_id, "prefs").unwrap(),
+            serde_json::json!({ "enabled": true, "label": "S1" })
+        );
+
+        // Updated storage on disk is visible immediately on cached VM reuse.
+        crate::storage::set(
+            &local_dir,
+            ext_id,
+            "localKey",
+            serde_json::json!("L2"),
+            None,
+        )
+        .unwrap();
+        crate::storage::set(
+            &sync_dir,
+            ext_id,
+            "prefs",
+            serde_json::json!({ "enabled": true, "label": "S2" }),
+            None,
+        )
+        .unwrap();
+        let second = crate::with_extension_scope_full(
+            Some(local_dir.clone()),
+            Some(sync_dir.clone()),
+            None,
+            None,
+            ext_id.into(),
+            || super::populate_module(&src, None, &inv, 300),
+        )
+        .unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].title, "L2|S2|localKey|prefs|1");
+
+        // Disabling via sync storage immediately yields empty action list.
+        crate::storage::set(
+            &sync_dir,
+            ext_id,
+            "prefs",
+            serde_json::json!({ "enabled": false, "label": "S3" }),
+            None,
+        )
+        .unwrap();
+        let third = crate::with_extension_scope_full(
+            Some(local_dir.clone()),
+            Some(sync_dir.clone()),
+            None,
+            None,
+            ext_id.into(),
+            || super::populate_module(&src, None, &inv, 300),
+        )
+        .unwrap();
+        assert!(third.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn populate_module_blocks_secret_storage() {
         let opts = HashMap::new();
         let inv = test_inv("hi", &opts);
@@ -1938,6 +2089,217 @@ exports.onSettingsAction = function(ev) {
             items[0]
                 .title
                 .contains("secret storage disabled during populate")
+        );
+    }
+
+    #[test]
+    fn populate_module_blocks_legacy_options() {
+        let opts = HashMap::new();
+        let inv = test_inv("hi", &opts);
+        for call in [
+            r#"mioclip.legacyOptions.get("k")"#,
+            r#"mioclip.legacyOptions.getAll()"#,
+            r#"mioclip.legacyOptions.has("k")"#,
+            r#"mioclip.legacyOptions.keys()"#,
+            r#"mioclip.legacyOptions.clear()"#,
+        ] {
+            let src = ScriptSource::Inline(format!(
+                "exports.actions = () => {{ {call}; return [{{ title: 'x', code: () => {{}} }}]; }};"
+            ));
+            assert!(
+                populate_module(&src, None, &inv, 200).is_err(),
+                "expected populate_module to reject {call}"
+            );
+            let caught_src = ScriptSource::Inline(format!(
+                "exports.actions = () => {{ try {{ {call}; return [{{ title: 'no-err', code: () => {{}} }}]; }} catch (e) {{ return [{{ title: String(e && e.message ? e.message : e), code: () => {{}} }}]; }} }};"
+            ));
+            let items = populate_module(&caught_src, None, &inv, 200).unwrap();
+            assert!(
+                items[0]
+                    .title
+                    .contains("legacyOptions disabled during populate"),
+                "expected legacyOptions disabled error for {call}, got: {}",
+                items[0].title
+            );
+        }
+    }
+
+    #[test]
+    fn populate_module_command_blocks_legacy_options() {
+        let opts = HashMap::new();
+        let inv = test_inv("", &opts);
+        for call in [
+            r#"mioclip.legacyOptions.get("k")"#,
+            r#"mioclip.legacyOptions.getAll()"#,
+            r#"mioclip.legacyOptions.has("k")"#,
+            r#"mioclip.legacyOptions.keys()"#,
+            r#"mioclip.legacyOptions.clear()"#,
+        ] {
+            let src = ScriptSource::Inline(format!(
+                "exports.populateCommand = () => {{ {call}; return [{{ id: 'x', title: 'x' }}]; }};"
+            ));
+            assert!(
+                super::populate_module_command(&src, None, "cmd", &inv, 200).is_err(),
+                "expected populate_module_command to reject {call}"
+            );
+            let caught_src = ScriptSource::Inline(format!(
+                "exports.populateCommand = () => {{ try {{ {call}; return [{{ id: 'x', title: 'no-err' }}]; }} catch (e) {{ return [{{ id: 'x', title: String(e && e.message ? e.message : e) }}]; }} }};"
+            ));
+            let items =
+                super::populate_module_command(&caught_src, None, "cmd", &inv, 200).unwrap();
+            assert!(
+                items[0]
+                    .title
+                    .contains("legacyOptions disabled during populateCommand"),
+                "expected legacyOptions disabled error for {call}, got: {}",
+                items[0].title
+            );
+        }
+    }
+
+    #[test]
+    fn execute_module_action_reads_and_clears_scoped_legacy_options() {
+        use std::sync::{Arc, Mutex};
+
+        struct MockLegacyBridge {
+            store: Mutex<HashMap<String, HashMap<String, String>>>,
+        }
+
+        impl crate::host_bridge::HostActionBridge for MockLegacyBridge {
+            fn write_clipboard_image(&self, _path: &std::path::Path) -> bool {
+                false
+            }
+            fn focus_and_paste(
+                &self,
+                _target_hwnd: isize,
+                _shortcut: mioclip_core::manifest::PasteShortcut,
+            ) -> bool {
+                false
+            }
+            fn trigger_actions(&self, _text: String, _target_hwnd: isize) -> bool {
+                false
+            }
+            fn notify_ui(&self, _extension_id: &str, _payload: serde_json::Value) -> bool {
+                false
+            }
+            fn get_legacy_extension_options(&self, extension_id: &str) -> HashMap<String, String> {
+                self.store
+                    .lock()
+                    .unwrap()
+                    .get(extension_id)
+                    .cloned()
+                    .unwrap_or_default()
+            }
+            fn clear_legacy_extension_options(
+                &self,
+                extension_id: &str,
+                keys: Option<&[String]>,
+            ) -> Result<usize, String> {
+                let mut guard = self.store.lock().unwrap();
+                let Some(map) = guard.get_mut(extension_id) else {
+                    return Ok(0);
+                };
+                let before = map.len();
+                match keys {
+                    Some(list) => {
+                        for k in list {
+                            map.remove(k);
+                        }
+                    }
+                    None => map.clear(),
+                }
+                let removed = before - map.len();
+                if map.is_empty() {
+                    guard.remove(extension_id);
+                }
+                Ok(removed)
+            }
+        }
+
+        let mut init_map = HashMap::new();
+        init_map.insert(
+            "com.test.migrate".to_owned(),
+            HashMap::from([
+                ("apiKey".to_owned(), "sk-legacy".to_owned()),
+                ("baseUrl".to_owned(), "https://example.com/v1".to_owned()),
+                ("model".to_owned(), "gpt-4o-mini".to_owned()),
+            ]),
+        );
+        init_map.insert(
+            "com.test.other".to_owned(),
+            HashMap::from([("apiKey".to_owned(), "sk-other".to_owned())]),
+        );
+        let bridge = Arc::new(MockLegacyBridge {
+            store: Mutex::new(init_map),
+        });
+
+        let src = ScriptSource::Inline(
+            r#"
+exports.actions = () => [{
+  title: "Migrate",
+  code: () => {
+    const all = mioclip.legacyOptions.getAll();
+    const key = mioclip.legacyOptions.get("apiKey");
+    const missing = mioclip.legacyOptions.get("missing");
+    const hasBase = mioclip.legacyOptions.has("baseUrl");
+    const keys = mioclip.legacyOptions.keys().sort();
+    const c1 = mioclip.legacyOptions.clear("apiKey");
+    const afterOne = mioclip.legacyOptions.keys().sort();
+    const c2 = mioclip.legacyOptions.clear();
+    const afterAll = mioclip.legacyOptions.keys();
+    mioclip.showText(JSON.stringify({
+      allCount: Object.keys(all).length,
+      key,
+      missing,
+      hasBase,
+      keys,
+      c1,
+      afterOne,
+      c2,
+      afterAll
+    }), { preview: false });
+  }
+}];
+"#
+            .into(),
+        );
+        let opts = HashMap::new();
+        let inv = test_inv("hi", &opts);
+        let eff = crate::host_bridge::with_host_action_bridge(Arc::clone(&bridge) as _, || {
+            crate::with_extension_scope_full(
+                None,
+                None,
+                None,
+                None,
+                "com.test.migrate".into(),
+                || execute_module_action(&src, None, &[0], None, false, None, &inv),
+            )
+        })
+        .unwrap();
+        let Effect::ShowResult { text, .. } = eff else {
+            panic!("expected ShowResult, got {eff:?}");
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["allCount"], 3);
+        assert_eq!(parsed["key"], "sk-legacy");
+        assert!(parsed["missing"].is_null());
+        assert_eq!(parsed["hasBase"], true);
+        assert_eq!(
+            parsed["keys"],
+            serde_json::json!(["apiKey", "baseUrl", "model"])
+        );
+        assert_eq!(parsed["c1"], 1);
+        assert_eq!(parsed["afterOne"], serde_json::json!(["baseUrl", "model"]));
+        assert_eq!(parsed["c2"], 2);
+        assert_eq!(parsed["afterAll"], serde_json::json!([]));
+
+        let remaining = bridge.store.lock().unwrap();
+        assert!(!remaining.contains_key("com.test.migrate"));
+        assert_eq!(
+            remaining
+                .get("com.test.other")
+                .and_then(|m| m.get("apiKey")),
+            Some(&"sk-other".to_owned())
         );
     }
 

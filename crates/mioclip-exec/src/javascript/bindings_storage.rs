@@ -687,5 +687,54 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .set("__mioclip_native_storage_keys", st_keys_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
+    let legacy_get_all_fn = Function::new(ctx.clone(), || -> String {
+        let value = match (
+            crate::current_extension_id(),
+            crate::host_bridge::current_host_action_bridge(),
+        ) {
+            (Some(ext_id), Some(bridge)) => bridge.get_legacy_extension_options(&ext_id),
+            _ => std::collections::HashMap::new(),
+        };
+        serde_json::json!({ "ok": true, "value": value }).to_string()
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let legacy_clear_fn = Function::new(ctx.clone(), |keys_json: String| -> String {
+        let trimmed = keys_json.trim();
+        let filter: Option<Vec<String>> = if trimmed.is_empty() || trimmed == "null" {
+            None
+        } else {
+            match serde_json::from_str::<Vec<String>>(trimmed) {
+                Ok(list) => Some(list),
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("invalid legacyOptions.clear keys: {e}")
+                    })
+                    .to_string();
+                }
+            }
+        };
+        let res = match (
+            crate::current_extension_id(),
+            crate::host_bridge::current_host_action_bridge(),
+        ) {
+            (Some(ext_id), Some(bridge)) => {
+                bridge.clear_legacy_extension_options(&ext_id, filter.as_deref())
+            }
+            _ => Ok(0),
+        };
+        match res {
+            Ok(count) => serde_json::json!({ "ok": true, "value": count }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_legacy_options_get_all", legacy_get_all_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_legacy_options_clear", legacy_clear_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
     Ok(())
 }

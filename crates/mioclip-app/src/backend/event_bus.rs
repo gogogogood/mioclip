@@ -424,9 +424,10 @@ pub fn sync_extensions(entries: &[ExtensionEntry], prefs: &Settings) {
         let number_options = (*catalog::resolve_number_options(ext)).clone();
         let opts_json = serde_json::to_string(&options).unwrap_or_default();
         let fingerprint = format!(
-            "{:?}|{}|{:?}|{:?}|{}",
+            "{:?}|{}|{:?}|{:?}|{:?}|{}",
             script_source,
             entry.path.display(),
+            ext.version,
             ext.events,
             ext.entitlements,
             opts_json

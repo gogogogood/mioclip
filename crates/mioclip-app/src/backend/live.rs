@@ -3710,6 +3710,102 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
             candidates
         }
     }
+
+    fn get_legacy_extension_options(
+        &self,
+        extension_id: &str,
+    ) -> std::collections::HashMap<String, String> {
+        let m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        let declared = declared_option_keys_for(&m.entries, extension_id);
+        extract_legacy_options(&m.prefs, extension_id, &declared)
+    }
+
+    fn clear_legacy_extension_options(
+        &self,
+        extension_id: &str,
+        keys: Option<&[String]>,
+    ) -> Result<usize, String> {
+        let mut m = MODEL.lock().unwrap_or_else(|e| e.into_inner());
+        let declared = declared_option_keys_for(&m.entries, extension_id);
+        let mut next = m.prefs.clone();
+        let removed = remove_legacy_options(&mut next, extension_id, &declared, keys);
+        if removed == 0 {
+            return Ok(0);
+        }
+        let path = settings::config_path().ok_or_else(|| "找不到配置目录".to_owned())?;
+        next.save(&path).map_err(|e| e.to_string())?;
+        m.prefs = next;
+        mioclip_core::diag_log::info(
+            &format!("ext:{extension_id}"),
+            &format!("cleared {removed} legacy option key(s)"),
+        );
+        Ok(removed)
+    }
+}
+
+fn declared_option_keys_for(
+    entries: &[mioclip_ext::ExtensionEntry],
+    ext_id: &str,
+) -> std::collections::HashSet<String> {
+    let mut keys = std::collections::HashSet::new();
+    let Some(entry) = entries.iter().find(|e| entry_id(e) == ext_id) else {
+        return keys;
+    };
+    let Some(ext) = entry.extension.as_ref() else {
+        return keys;
+    };
+    for def in &ext.options {
+        if !matches!(def.kind, mioclip_ext::model::OptionType::Heading) {
+            keys.insert(def.identifier.clone());
+        }
+    }
+    keys
+}
+
+fn extract_legacy_options(
+    prefs: &mioclip_runtime::settings::Settings,
+    ext_id: &str,
+    declared_keys: &std::collections::HashSet<String>,
+) -> std::collections::HashMap<String, String> {
+    let mut out = prefs
+        .merged_extension_options_for(ext_id)
+        .unwrap_or_default();
+    out.retain(|k, _| !declared_keys.contains(k));
+    out
+}
+
+fn remove_legacy_options(
+    prefs: &mut mioclip_runtime::settings::Settings,
+    ext_id: &str,
+    declared_keys: &std::collections::HashSet<String>,
+    keys: Option<&[String]>,
+) -> usize {
+    let mut removed_keys = std::collections::HashSet::new();
+    let should_remove = |k: &str| {
+        !declared_keys.contains(k) && keys.is_none_or(|list| list.iter().any(|item| item == k))
+    };
+    for map in [
+        &mut prefs.extension_options,
+        &mut prefs.local_extension_options,
+        &mut prefs.secret_extension_options,
+    ] {
+        let mut drop_outer = false;
+        if let Some(inner) = map.get_mut(ext_id) {
+            inner.retain(|k, _| {
+                if should_remove(k) {
+                    removed_keys.insert(k.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            drop_outer = inner.is_empty();
+        }
+        if drop_outer {
+            map.remove(ext_id);
+        }
+    }
+    removed_keys.len()
 }
 
 #[cfg(not(test))]
@@ -3893,4 +3989,94 @@ fn ensure_host_bridge_and_events() {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn legacy_options_extract_and_remove_respect_declared_and_extension_isolation() {
+        let mut prefs = mioclip_runtime::settings::Settings::default();
+        prefs.extension_options.insert(
+            "com.test.ext".into(),
+            HashMap::from([
+                ("declaredSync".into(), "keep-sync".into()),
+                ("oldBaseUrl".into(), "https://old.example/v1".into()),
+            ]),
+        );
+        prefs.local_extension_options.insert(
+            "com.test.ext".into(),
+            HashMap::from([
+                ("declaredLocal".into(), "keep-local".into()),
+                ("oldPath".into(), "/old/bin".into()),
+            ]),
+        );
+        prefs.secret_extension_options.insert(
+            "com.test.ext".into(),
+            HashMap::from([("oldApiKey".into(), "sk-old".into())]),
+        );
+        prefs.secret_extension_options.insert(
+            "com.test.other".into(),
+            HashMap::from([("oldApiKey".into(), "sk-other".into())]),
+        );
+
+        let declared = HashSet::from(["declaredSync".to_owned(), "declaredLocal".to_owned()]);
+
+        let legacy = extract_legacy_options(&prefs, "com.test.ext", &declared);
+        assert_eq!(legacy.len(), 3);
+        assert_eq!(
+            legacy.get("oldBaseUrl").map(String::as_str),
+            Some("https://old.example/v1")
+        );
+        assert_eq!(legacy.get("oldPath").map(String::as_str), Some("/old/bin"));
+        assert_eq!(legacy.get("oldApiKey").map(String::as_str), Some("sk-old"));
+        assert!(!legacy.contains_key("declaredSync"));
+        assert!(!legacy.contains_key("declaredLocal"));
+
+        // Selective clear ignores declared keys even if requested explicitly.
+        let sel = vec!["oldApiKey".to_owned(), "declaredSync".to_owned()];
+        assert_eq!(
+            remove_legacy_options(&mut prefs, "com.test.ext", &declared, Some(&sel)),
+            1
+        );
+        assert!(!prefs.secret_extension_options.contains_key("com.test.ext"));
+        assert_eq!(
+            prefs
+                .extension_options
+                .get("com.test.ext")
+                .and_then(|m| m.get("declaredSync"))
+                .map(String::as_str),
+            Some("keep-sync")
+        );
+
+        // Full clear removes remaining undeclared keys, preserves declared keys, and leaves other ext intact.
+        assert_eq!(
+            remove_legacy_options(&mut prefs, "com.test.ext", &declared, None),
+            2
+        );
+        assert_eq!(
+            prefs
+                .extension_options
+                .get("com.test.ext")
+                .map(HashMap::len),
+            Some(1)
+        );
+        assert_eq!(
+            prefs
+                .local_extension_options
+                .get("com.test.ext")
+                .map(HashMap::len),
+            Some(1)
+        );
+        assert_eq!(
+            prefs
+                .secret_extension_options
+                .get("com.test.other")
+                .and_then(|m| m.get("oldApiKey"))
+                .map(String::as_str),
+            Some("sk-other")
+        );
+    }
 }

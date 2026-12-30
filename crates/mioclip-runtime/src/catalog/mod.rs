@@ -974,12 +974,21 @@ fn populate_module_buttons(
     let input_json = cache
         .input_json
         .get_or_insert_with(|| mioclip_exec::module_rt::build_populate_input_json(&inv));
-    let populated = match mioclip_exec::module_rt::populate_module_with_input_json(
-        source,
-        offer.action.base.as_deref(),
-        &inv,
-        Some(input_json.as_str()),
-        POPULATE_MODULE_TIMEOUT_MS,
+    let populated = match mioclip_exec::with_extension_scope_full(
+        crate::settings::storage_dir(),
+        crate::settings::sync_storage_dir(),
+        None,
+        crate::settings::extension_data_dir(),
+        offer.extension_id.clone(),
+        || {
+            mioclip_exec::module_rt::populate_module_with_input_json(
+                source,
+                offer.action.base.as_deref(),
+                &inv,
+                Some(input_json.as_str()),
+                POPULATE_MODULE_TIMEOUT_MS,
+            )
+        },
     ) {
         Ok(list) => list,
         Err(e) => {

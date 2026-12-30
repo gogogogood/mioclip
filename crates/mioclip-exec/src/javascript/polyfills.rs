@@ -1065,6 +1065,38 @@ globalThis.mioclip = {{
         sync: __mioclip_make_storage("sync", false),
         secret: __mioclip_make_storage("secret", false)
     }}),
+    legacyOptions: {{
+        getAll: function() {{
+            var res = JSON.parse(__mioclip_native_legacy_options_get_all());
+            if (!res.ok) throw new Error(res.error || "legacyOptions.getAll failed");
+            return res.value || {{}};
+        }},
+        get: function(key) {{
+            var all = globalThis.mioclip.legacyOptions.getAll();
+            if (arguments.length === 0 || key === undefined || key === null) return all;
+            var k = String(key);
+            return Object.prototype.hasOwnProperty.call(all, k) ? all[k] : null;
+        }},
+        has: function(key) {{
+            if (arguments.length === 0 || key === undefined || key === null) return false;
+            var all = globalThis.mioclip.legacyOptions.getAll();
+            return Object.prototype.hasOwnProperty.call(all, String(key));
+        }},
+        keys: function() {{
+            return Object.keys(globalThis.mioclip.legacyOptions.getAll());
+        }},
+        clear: function(keys) {{
+            var arg = "";
+            if (arguments.length > 0 && keys !== undefined && keys !== null) {{
+                if (typeof keys === "string") arg = JSON.stringify([keys]);
+                else if (Array.isArray(keys)) arg = JSON.stringify(keys.map(String));
+                else throw new Error("legacyOptions.clear expects a key name, an array of key names, or no arguments");
+            }}
+            var res = JSON.parse(__mioclip_native_legacy_options_clear(arg));
+            if (!res.ok) throw new Error(res.error || "legacyOptions.clear failed");
+            return res.value || 0;
+        }}
+    }},
     fetch: function(url, opts) {{
         if (opts && typeof opts === "object" && typeof opts.onChunk === "function") {{
             var onChunk = opts.onChunk;
@@ -1196,6 +1228,7 @@ globalThis.popclip = {{
     spawn: globalThis.mioclip.spawn,
     fs: globalThis.mioclip.fs,
     storage: globalThis.mioclip.storage,
+    legacyOptions: globalThis.mioclip.legacyOptions,
     dialog: globalThis.mioclip.dialog,
     fetch: globalThis.mioclip.fetch,
     readClipboard: globalThis.mioclip.readClipboard,
