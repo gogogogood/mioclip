@@ -954,3 +954,47 @@ fn tools_and_clipboard_shortcut_enabled_flags_default_and_preserve_hotkey() {
 
     m.prefs = prev_prefs;
 }
+
+#[test]
+fn dismiss_overlay_card_preserves_pending_show_event() {
+    let mut m = super::MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    let prev_event = std::mem::take(&mut m.event);
+    let prev_buttons = std::mem::take(&mut m.buttons);
+    let prev_source = std::mem::replace(&mut m.source, 0);
+
+    let dummy_btn = mioclip_runtime::types::LiveButton {
+        target: mioclip_runtime::types::LiveAction::InstallSnippet {
+            raw: "test".into(),
+            name: "test".into(),
+        },
+        text: "test".into(),
+        full_text: "test".into(),
+        html: None,
+        process: String::new(),
+        deferred: None,
+        can_paste: false,
+        can_cut: false,
+    };
+
+    // Pending action bar Show event must not be clobbered by overlay card close.
+    m.buttons.push(dummy_btn.clone());
+    m.event = r#"{"labels":[{"title":"Copy"}]}"#.into();
+    assert!(!m.dismiss_overlay_card());
+    assert_eq!(m.buttons.len(), 1);
+    assert_eq!(m.event, r#"{"labels":[{"title":"Copy"}]}"#);
+
+    // Empty event -> dismiss proceeds and returns true.
+    m.event.clear();
+    assert!(m.dismiss_overlay_card());
+    assert!(m.buttons.is_empty());
+
+    // Hide event -> dismiss proceeds and returns true.
+    m.buttons.push(dummy_btn);
+    m.event = "hide".into();
+    assert!(m.dismiss_overlay_card());
+    assert!(m.buttons.is_empty());
+
+    m.event = prev_event;
+    m.buttons = prev_buttons;
+    m.source = prev_source;
+}

@@ -464,9 +464,10 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                             }
                                         }),
                                         on_close: Rc::new(move || {
-                                            b_ov_close.dismiss();
-                                            stop_ov();
-                                            close_ov();
+                                            if b_ov_close.dismiss_overlay_card() {
+                                                stop_ov();
+                                                close_ov();
+                                            }
                                         }),
                                         on_event: Rc::new(|_| {}),
                                         on_event_for_view: Rc::new({

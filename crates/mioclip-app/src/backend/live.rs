@@ -181,6 +181,10 @@ impl AppBackend for LiveBackend {
         MODEL.lock().unwrap().dismiss();
     }
 
+    fn dismiss_overlay_card(&self) -> bool {
+        MODEL.lock().unwrap().dismiss_overlay_card()
+    }
+
     fn dismiss_bar_keep_stream(&self, bubble_id: u64) {
         MODEL.lock().unwrap().dismiss_bar_keep_stream(bubble_id);
     }
@@ -589,6 +593,7 @@ impl AppBackend for LiveBackend {
                         })
                         .to_string();
                         mioclip_core::hook::MouseHook::set_bar_active(true);
+                        m.shared.mark_bar_shown(mioclip_core::win::tick_count());
                         EVENT_WAITER.notify();
                     }
                     "stay".into()
@@ -4004,6 +4009,7 @@ pub(super) fn trigger_tools_bar_with_source(
     })
     .to_string();
     mioclip_core::hook::MouseHook::set_bar_active(true);
+    m.shared.mark_bar_shown(mioclip_core::win::tick_count());
     EVENT_WAITER.notify();
     true
 }

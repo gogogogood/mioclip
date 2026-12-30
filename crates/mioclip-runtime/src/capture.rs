@@ -34,6 +34,13 @@ pub struct Shared {
     /// press reads as "the user clicked somewhere else" and dismisses the bar
     /// out from under the click it was about to deliver.
     pub bar_hwnd: AtomicIsize,
+    /// Timestamp (`win::tick_count()`) when the bar was last shown, encoded as
+    /// `0` for `None` or `(1u64 << 32) | u64::from(ts)` for `Some(ts)`.
+    ///
+    /// Shared across threads so `trigger_actions` / `deliver` called from a UI
+    /// extension or hotkey cannot be immediately killed by an in-flight
+    /// `Event::Dismiss` from the click/key press that triggered it.
+    pub bar_shown_at: AtomicU64,
     /// Configured application capture strategy rules.
     pub app_rules: std::sync::RwLock<Vec<mioclip_core::AppRule>>,
     /// Unified compiled capture & adapter ruleset (user rules + subscriptions).
@@ -61,6 +68,7 @@ impl Shared {
             hold_ms: AtomicU32::new(hold_ms),
             hotkey_requested: AtomicBool::new(false),
             bar_hwnd: AtomicIsize::new(0),
+            bar_shown_at: AtomicU64::new(0),
             app_rules: std::sync::RwLock::new(app_rules),
             compiled_rules: std::sync::RwLock::new(compiled),
             app_rules_generation: AtomicU64::new(1),
@@ -91,6 +99,20 @@ impl Shared {
                 tracing::warn!("failed to acquire write lock on compiled_rules: {e}");
             }
         }
+    }
+
+    pub fn mark_bar_shown(&self, ts: u32) {
+        self.bar_shown_at
+            .store((1u64 << 32) | u64::from(ts), Ordering::Release);
+    }
+
+    pub fn clear_bar_shown(&self) {
+        self.bar_shown_at.store(0, Ordering::Release);
+    }
+
+    pub fn bar_shown_at(&self) -> Option<u32> {
+        let v = self.bar_shown_at.load(Ordering::Acquire);
+        (v != 0).then_some(v as u32)
     }
 
     /// Publish the bar's window handle, once the event loop has created it.
@@ -197,7 +219,6 @@ fn run(shared: &Shared, sink: fn(Message)) {
     // otherwise dismiss the bar the instant it appears. A press that happened
     // *before* the bar existed cannot be a press that dismisses it, so the
     // comparison is against when the event happened, never when it arrived.
-    let mut bar_shown_at: Option<u32> = None;
 
     loop {
         let tutorial_active = mioclip_core::tutorial_allow_own_window();
@@ -232,7 +253,7 @@ fn run(shared: &Shared, sink: fn(Message)) {
             && let Some(selection) = capture_at_cursor(&engine)
         {
             sink(Message::Show(Box::new(selection), true));
-            bar_shown_at = Some(mioclip_core::win::tick_count());
+            shared.mark_bar_shown(mioclip_core::win::tick_count());
         }
 
         let hold_enabled = shared.hold_trigger.load(Ordering::Acquire) || tutorial_active;
@@ -252,7 +273,7 @@ fn run(shared: &Shared, sink: fn(Message)) {
             && let Some(selection) = engine.capture(&trigger, false)
         {
             sink(Message::Show(Box::new(selection), false));
-            bar_shown_at = Some(mioclip_core::win::tick_count());
+            shared.mark_bar_shown(mioclip_core::win::tick_count());
         }
 
         let hold_wait_ms = if hold_enabled {
@@ -298,7 +319,7 @@ fn run(shared: &Shared, sink: fn(Message)) {
                 {
                     win::wake_chromium_uia(win::to_hwnd(raw.hwnd));
                 }
-                if let Some(shown) = bar_shown_at
+                if let Some(shown) = shared.bar_shown_at()
                     && stale(happened_at, shown)
                 {
                     tracing::debug!(
@@ -307,8 +328,8 @@ fn run(shared: &Shared, sink: fn(Message)) {
                     );
                     continue;
                 }
-                let was_shown = bar_shown_at.is_some();
-                bar_shown_at = None;
+                let was_shown = shared.bar_shown_at().is_some();
+                shared.clear_bar_shown();
                 if was_shown {
                     tracing::debug!(
                         kind = ?raw.kind,
@@ -357,7 +378,7 @@ fn run(shared: &Shared, sink: fn(Message)) {
                 // trigger for it is right behind this one and its bar replaces
                 // this one a moment later, which is the correct outcome anyway.
                 sink(Message::Show(Box::new(selection), false));
-                bar_shown_at = Some(win::tick_count());
+                shared.mark_bar_shown(win::tick_count());
             }
             None => {}
         }
@@ -428,5 +449,23 @@ mod tests {
             stale(before, after),
             "and the reverse still reads as earlier"
         );
+    }
+
+    #[test]
+    fn shared_bar_shown_at_preserves_zero_and_max() {
+        let shared = super::Shared::default();
+        assert_eq!(shared.bar_shown_at(), None);
+
+        shared.mark_bar_shown(0);
+        assert_eq!(shared.bar_shown_at(), Some(0));
+
+        shared.mark_bar_shown(u32::MAX);
+        assert_eq!(shared.bar_shown_at(), Some(u32::MAX));
+
+        shared.clear_bar_shown();
+        assert_eq!(shared.bar_shown_at(), None);
+
+        assert!(stale(95, 100));
+        assert!(!stale(105, 100));
     }
 }

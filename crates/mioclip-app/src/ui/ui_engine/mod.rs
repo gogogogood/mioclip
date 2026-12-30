@@ -16,7 +16,7 @@ use std::rc::Rc;
 use mioclip_exec::ui::{
     NodeKey, NodeVisibility, UiDoc, UiEventPayload, UiMenuItem, UiNode, ViewId, WindowId,
 };
-use nsh_base::{context_menu, menu_item, menu_separator, theme};
+use nsh_base::{ContextMenuEvents, context_menu, menu_item, menu_separator, theme};
 use nsh_core::prelude::*;
 
 const MAX_DROPPED_FILES: usize = 256;
@@ -318,7 +318,17 @@ fn wrap_with_context_menu(
         col
     });
 
+    let menu_open = signal(false);
     let ctx_menu = context_menu()
+        .open(move || Some(menu_open.get()))
+        .on_open_change(move |ev: &ContextMenuEvents| {
+            if let ContextMenuEvents::OpenChange(next, _) = ev {
+                let _ = menu_open.try_set(*next);
+            }
+        })
+        .on_cancel(move || {
+            let _ = menu_open.try_set(false);
+        })
         .disabled(move || {
             ns_dis
                 .and_then(|s| s.try_get())
@@ -330,7 +340,7 @@ fn wrap_with_context_menu(
         })
         .offset(px(2.0))
         .margin(px(8.0))
-        .close_on_press_outside(true)
+        .close_on_press_outside(false)
         .popup_style(move |s| {
             s.min_w(px(196.0))
                 .max_w(px(260.0))

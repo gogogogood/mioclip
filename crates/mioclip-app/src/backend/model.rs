@@ -631,12 +631,21 @@ impl Model {
         #[cfg(target_os = "macos")]
         win::set_overlay_visual_rect(None);
         mioclip_core::hook::MouseHook::set_bar_active(false);
+        self.shared.clear_bar_shown();
         if was_active || had_running {
             self.event = "hide".into();
             EVENT_WAITER.notify();
         } else {
             self.event.clear();
         }
+    }
+
+    pub(super) fn dismiss_overlay_card(&mut self) -> bool {
+        if !self.buttons.is_empty() && !self.event.is_empty() && self.event != "hide" {
+            return false;
+        }
+        self.dismiss();
+        true
     }
 
     pub(super) fn dismiss_bar_keep_stream(&mut self, bubble_id: u64) {

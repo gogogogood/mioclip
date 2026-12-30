@@ -27,6 +27,13 @@ pub trait AppBackend: Send + Sync + 'static {
     }
     fn poll(&self) -> String;
     fn dismiss(&self);
+    /// Dismiss the active overlay card unless a newer action-bar `Show` event
+    /// is already queued (e.g. `mioclip.triggerActions()` followed by `mioclip.closeUI()`).
+    /// Returns `true` when the overlay window should be closed.
+    fn dismiss_overlay_card(&self) -> bool {
+        self.dismiss();
+        true
+    }
     /// Close the transient selection bar without cancelling an active streaming result/card.
     fn dismiss_bar_keep_stream(&self, bubble_id: u64) {
         let _ = bubble_id;

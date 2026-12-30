@@ -604,6 +604,7 @@ pub(super) fn deliver(event: Message) {
         }
     }
     mioclip_core::hook::MouseHook::set_bar_active(true);
+    m.shared.mark_bar_shown(mioclip_core::win::tick_count());
     m.stats.record_popup(trigger, stats::LocalNow::now());
     tracing::debug!(
         process = %s.process,
