@@ -3669,4 +3669,144 @@ module.exports = {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn scan_code_extension_command_returns_preview_bubble_and_cleans_temp_file() {
+        use std::sync::Arc;
+
+        struct MockCaptureBridge {
+            path: std::path::PathBuf,
+            width: u32,
+            height: u32,
+            bytes: u64,
+        }
+
+        impl crate::host_bridge::HostActionBridge for MockCaptureBridge {
+            fn write_clipboard_image(&self, _path: &std::path::Path) -> bool {
+                false
+            }
+            fn focus_and_paste(
+                &self,
+                _target_hwnd: isize,
+                _shortcut: mioclip_core::manifest::PasteShortcut,
+            ) -> bool {
+                false
+            }
+            fn trigger_actions(&self, _text: String, _target_hwnd: isize) -> bool {
+                false
+            }
+            fn notify_ui(&self, _extension_id: &str, _payload: serde_json::Value) -> bool {
+                false
+            }
+            fn capture_screen_region(
+                &self,
+                _dest_dir: &std::path::Path,
+            ) -> Result<Option<crate::ClipboardImageInfo>, String> {
+                Ok(Some(crate::ClipboardImageInfo {
+                    path: self.path.to_string_lossy().into_owned(),
+                    width: self.width,
+                    height: self.height,
+                    bytes: self.bytes,
+                }))
+            }
+        }
+
+        let js_source = match std::env::var("MIOCLIP_TEST_SCAN_CODE_MAIN") {
+            Ok(p) if !p.trim().is_empty() && std::path::Path::new(&p).is_file() => {
+                std::fs::read_to_string(&p).expect("read MIOCLIP_TEST_SCAN_CODE_MAIN")
+            }
+            _ => r#"
+module.exports = {
+  commands: {
+    async scan() {
+      const cap = await mioclip.screen.captureRegion();
+      if (!cap || !cap.path) return null;
+      let codes = [];
+      try {
+        codes = mioclip.image.scanCodes(cap.path, { multiple: true, tryHarder: true });
+      } finally {
+        try { mioclip.fs.remove(cap.path); } catch (_) {}
+      }
+      if (!codes.length) return null;
+      const text = codes.length === 1 ? codes[0].text : codes.map((c) => `[${c.format}] ${c.text}`).join("\n");
+      mioclip.showText(text, { preview: true });
+      return null;
+    }
+  }
+};
+"#
+            .to_owned(),
+        };
+
+        let root =
+            std::env::temp_dir().join(format!("mioclip_scan_code_e2e_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let payload = "https://mioclip.github.io/scan-e2e";
+        let code = qrcode::QrCode::new(payload.as_bytes()).unwrap();
+        let modules = code.width() as u32;
+        let (scale, quiet) = (6u32, 4u32);
+        let size = (modules + quiet * 2) * scale;
+        let mut img = image::GrayImage::from_pixel(size, size, image::Luma([255u8]));
+        for y in 0..modules {
+            for x in 0..modules {
+                if code[(x as usize, y as usize)] == qrcode::Color::Dark {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            img.put_pixel(
+                                (x + quiet) * scale + dx,
+                                (y + quiet) * scale + dy,
+                                image::Luma([0u8]),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let ext_root = root.join("ext_root");
+        let cache_screen_dir =
+            crate::storage::extension_cache_dir(&ext_root, "com.mioclip.extension.scan-code")
+                .join("screen");
+        std::fs::create_dir_all(&cache_screen_dir).unwrap();
+        let qr_path = cache_screen_dir.join("cap_qr.png");
+        img.save(&qr_path).unwrap();
+        let bytes = std::fs::metadata(&qr_path).unwrap().len();
+
+        let bridge = Arc::new(MockCaptureBridge {
+            path: qr_path.clone(),
+            width: size,
+            height: size,
+            bytes,
+        });
+        let options = HashMap::new();
+        let inv = test_inv("", &options);
+        let src = ScriptSource::Inline(js_source);
+
+        let eff = crate::with_extension_scope_full(
+            None,
+            None,
+            None,
+            Some(ext_root),
+            "com.mioclip.extension.scan-code".into(),
+            || {
+                crate::host_bridge::with_host_action_bridge(bridge, || {
+                    super::execute_module_command(&src, None, "scan", None, None, &inv).unwrap()
+                })
+            },
+        );
+        match eff {
+            Effect::ShowResult { text, preview, .. } => {
+                assert!(preview, "expected preview bubble");
+                assert_eq!(text, payload);
+            }
+            other => panic!("expected Effect::ShowResult, got {other:?}"),
+        }
+        assert!(
+            !qr_path.exists(),
+            "expected ScanCode to remove temporary screenshot {qr_path:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -11,8 +11,10 @@ use sha2::{Digest as _, Sha256, Sha512};
 
 /// Maximum input payload accepted by `hash` and `hmac` (16 MiB).
 pub const MAX_CRYPTO_INPUT_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum file size accepted by streaming `hash_file` (2 GiB).
-pub const MAX_HASH_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Maximum file size accepted by streaming `hash_file` (8 GiB).
+pub const MAX_HASH_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// Maximum wall-clock duration allowed for a single streaming `hash_file` call (60s).
+pub const HASH_FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Maximum byte count accepted by `random_bytes`.
 pub const MAX_RANDOM_BYTES: usize = 4096;
 
@@ -269,9 +271,48 @@ pub fn hash(algo: &str, data: &str, encoding: Option<&str>) -> Result<String, St
     encode_output(&digest, encoding)
 }
 
-/// Computes a streaming file digest (`md5`, `sha1`, `sha256`, `sha512`) using fixed 64 KiB RAM.
-pub fn hash_file(algo: &str, raw_path: &str, encoding: Option<&str>) -> Result<String, String> {
+/// Computes one or more streaming file digests (`md5`, `sha1`, `sha256`, `sha512`) in a single
+/// disk pass using a fixed 256 KiB buffer, bounded by [`MAX_HASH_FILE_BYTES`] (8 GiB) and
+/// [`HASH_FILE_TIMEOUT`] (60s).
+pub fn hash_file_multi(
+    algos: &[&str],
+    raw_path: &str,
+    encoding: Option<&str>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    use std::collections::BTreeMap;
     use std::io::Read as _;
+    use std::time::Instant;
+
+    if algos.is_empty() {
+        return Err("at least one hash algorithm is required".into());
+    }
+
+    let mut md5_h: Option<Md5Hasher> = None;
+    let mut sha1_h: Option<Sha1Hasher> = None;
+    let mut sha256_h: Option<Sha256> = None;
+    let mut sha512_h: Option<Sha512> = None;
+
+    for raw in algos {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "md5" => {
+                md5_h.get_or_insert_with(Md5Hasher::new);
+            }
+            "sha1" | "sha-1" => {
+                sha1_h.get_or_insert_with(Sha1Hasher::new);
+            }
+            "sha256" | "sha-256" => {
+                sha256_h.get_or_insert_with(Sha256::new);
+            }
+            "sha512" | "sha-512" => {
+                sha512_h.get_or_insert_with(Sha512::new);
+            }
+            other => {
+                return Err(format!(
+                    "unsupported hash algorithm `{other}` (expected md5, sha1, sha256, or sha512)"
+                ));
+            }
+        }
+    }
 
     let path = crate::fs_ops::resolve_path(raw_path)?;
     crate::fs_ops::guard_not_protected_secret_path(&path)?;
@@ -286,29 +327,11 @@ pub fn hash_file(algo: &str, raw_path: &str, encoding: Option<&str>) -> Result<S
         ));
     }
 
-    enum StreamHasher {
-        Md5(Md5Hasher),
-        Sha1(Sha1Hasher),
-        Sha256(Sha256),
-        Sha512(Sha512),
-    }
-
-    let mut hasher = match algo.trim().to_ascii_lowercase().as_str() {
-        "md5" => StreamHasher::Md5(Md5Hasher::new()),
-        "sha1" | "sha-1" => StreamHasher::Sha1(Sha1Hasher::new()),
-        "sha256" | "sha-256" => StreamHasher::Sha256(Sha256::new()),
-        "sha512" | "sha-512" => StreamHasher::Sha512(Sha512::new()),
-        other => {
-            return Err(format!(
-                "unsupported hash algorithm `{other}` (expected md5, sha1, sha256, or sha512)"
-            ));
-        }
-    };
-
     let mut file =
         std::fs::File::open(&path).map_err(|e| format!("failed to open file for hashing: {e}"))?;
-    let mut buf = [0u8; 64 * 1024];
-    let mut since_cancel_check = 0usize;
+    let mut buf = vec![0u8; 256 * 1024];
+    let started = Instant::now();
+    let mut since_check = 0usize;
     loop {
         let n = file
             .read(&mut buf)
@@ -316,28 +339,53 @@ pub fn hash_file(algo: &str, raw_path: &str, encoding: Option<&str>) -> Result<S
         if n == 0 {
             break;
         }
-        match &mut hasher {
-            StreamHasher::Md5(h) => h.update(&buf[..n]),
-            StreamHasher::Sha1(h) => h.update(&buf[..n]),
-            StreamHasher::Sha256(h) => h.update(&buf[..n]),
-            StreamHasher::Sha512(h) => h.update(&buf[..n]),
+        let chunk = &buf[..n];
+        if let Some(h) = md5_h.as_mut() {
+            h.update(chunk);
         }
-        since_cancel_check += n;
-        if since_cancel_check >= 4 * 1024 * 1024 {
+        if let Some(h) = sha1_h.as_mut() {
+            h.update(chunk);
+        }
+        if let Some(h) = sha256_h.as_mut() {
+            h.update(chunk);
+        }
+        if let Some(h) = sha512_h.as_mut() {
+            h.update(chunk);
+        }
+        since_check += n;
+        if since_check >= 4 * 1024 * 1024 {
             if crate::is_cancelled() {
                 return Err("hashing cancelled".into());
             }
-            since_cancel_check = 0;
+            if started.elapsed() > HASH_FILE_TIMEOUT {
+                return Err("hashing timed out".into());
+            }
+            since_check = 0;
         }
     }
 
-    let digest = match hasher {
-        StreamHasher::Md5(h) => h.finalize().to_vec(),
-        StreamHasher::Sha1(h) => h.finalize().to_vec(),
-        StreamHasher::Sha256(h) => h.finalize().to_vec(),
-        StreamHasher::Sha512(h) => h.finalize().to_vec(),
-    };
-    encode_output(&digest, encoding)
+    let mut out = BTreeMap::new();
+    if let Some(h) = md5_h {
+        out.insert("md5".into(), encode_output(&h.finalize(), encoding)?);
+    }
+    if let Some(h) = sha1_h {
+        out.insert("sha1".into(), encode_output(&h.finalize(), encoding)?);
+    }
+    if let Some(h) = sha256_h {
+        out.insert("sha256".into(), encode_output(&h.finalize(), encoding)?);
+    }
+    if let Some(h) = sha512_h {
+        out.insert("sha512".into(), encode_output(&h.finalize(), encoding)?);
+    }
+    Ok(out)
+}
+
+/// Computes a streaming file digest (`md5`, `sha1`, `sha256`, `sha512`) using fixed 256 KiB RAM.
+pub fn hash_file(algo: &str, raw_path: &str, encoding: Option<&str>) -> Result<String, String> {
+    let map = hash_file_multi(&[algo], raw_path, encoding)?;
+    map.into_values()
+        .next()
+        .ok_or_else(|| "missing digest output".into())
 }
 
 fn decode_input_bytes(raw: &str, encoding: Option<&str>) -> Result<Vec<u8>, String> {
@@ -621,6 +669,26 @@ mod tests {
             hash_file("sha256", &big_s, None).unwrap(),
             hash("sha256", &big_bytes, None).unwrap()
         );
+
+        // Single-pass multi-algorithm with alias normalization & deduplication
+        let multi = hash_file_multi(
+            &["SHA-256", "md5", "sha256", "sha-1", "sha512"],
+            &big_s,
+            None,
+        )
+        .unwrap();
+        assert_eq!(multi.len(), 4);
+        assert_eq!(multi["md5"], hash("md5", &big_bytes, None).unwrap());
+        assert_eq!(multi["sha1"], hash("sha1", &big_bytes, None).unwrap());
+        assert_eq!(multi["sha256"], hash("sha256", &big_bytes, None).unwrap());
+        assert_eq!(multi["sha512"], hash("sha512", &big_bytes, None).unwrap());
+
+        let multi_b64 = hash_file_multi(&["sha256"], &abc_s, Some("base64")).unwrap();
+        assert_eq!(
+            multi_b64["sha256"],
+            "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+        );
+        assert!(hash_file_multi(&[], &abc_s, None).is_err());
 
         // Protected secret path rejection
         let secret_dir = root.join("local").join("secret_storage");

@@ -2396,6 +2396,7 @@ fn fs_mkdir_rename_crypto_hash_file_and_image_js_apis() {
         mioclip.fs.writeText(f1, "abc");
         const sha = mioclip.crypto.hashFile("sha256", f1);
         const md5 = mioclip.crypto.hashFile("md5", f1);
+        const multi = mioclip.crypto.hashFile(["sha256", "md5", "sha1"], f1);
         const f2 = root + "/moved/abc2.txt";
         const okMove = mioclip.fs.rename(f1, f2);
         const info = mioclip.image.info(png);
@@ -2403,7 +2404,7 @@ fn fs_mkdir_rename_crypto_hash_file_and_image_js_apis() {
         const proc = mioclip.image.process(png, outWebp, {{ maxWidth: 12, format: "webp", grayscale: true }});
         return JSON.stringify({{
             okMkdir, okMove, f1Exists: mioclip.fs.exists(f1), f2Text: mioclip.fs.readText(f2),
-            sha, md5, info, proc
+            sha, md5, multi, info, proc
         }});
         "#
     ));
@@ -2418,6 +2419,12 @@ fn fs_mkdir_rename_crypto_hash_file_and_image_js_apis() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
     assert_eq!(v["md5"], "900150983cd24fb0d6963f7d28e17f72");
+    assert_eq!(v["multi"]["sha256"], v["sha"]);
+    assert_eq!(v["multi"]["md5"], v["md5"]);
+    assert_eq!(
+        v["multi"]["sha1"],
+        "a9993e364706816aba3e25717850c26c9cd0d89d"
+    );
     assert_eq!(v["info"]["width"], 24);
     assert_eq!(v["info"]["height"], 12);
     assert_eq!(v["info"]["format"], "png");

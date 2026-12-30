@@ -191,7 +191,12 @@ impl LiveEventVm {
                     &vm.deadline_ms,
                     vm.created_at,
                 )?;
-                bindings_storage::register_fs_and_storage_bindings(&ctx, &globals)?;
+                bindings_storage::register_fs_and_storage_bindings(
+                    &ctx,
+                    &globals,
+                    &vm.deadline_ms,
+                    vm.created_at,
+                )?;
                 bindings_ui::register_ui_and_log_bindings(
                     &ctx,
                     &globals,

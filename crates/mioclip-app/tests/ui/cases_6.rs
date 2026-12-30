@@ -3803,3 +3803,296 @@ fn ui_engine_doc_on_paste_dispatches_image_and_preserves_input_editing() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn ui_engine_file_hash_extension_drag_paste_compare_end_to_end() -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use mioclip_app::ui::ui_engine::{
+        UiCallbacks, UiSessionHandle, render_ui_session_fill, set_paste_reader_override,
+    };
+    use mioclip_exec::Invocation;
+    use mioclip_exec::module_rt::{execute_module_card_event, execute_module_command};
+    use mioclip_exec::ui::{ExecutionId, UiDoc, UiEnvelope, WindowId};
+    use mioclip_ext::ScriptSource;
+    use nsh_core::prelude::*;
+
+    let js_source = match std::env::var("MIOCLIP_TEST_FILE_HASH_MAIN") {
+        Ok(p) if !p.trim().is_empty() && std::path::Path::new(&p).is_file() => {
+            std::fs::read_to_string(&p)
+                .map_err(|e| format!("read MIOCLIP_TEST_FILE_HASH_MAIN: {e}"))?
+        }
+        _ => r#"
+const LABELS = { sha256: "SHA-256", md5: "MD5", sha1: "SHA-1", sha512: "SHA-512" };
+const LEN_TO_ALGO = { 32: "md5", 40: "sha1", 64: "sha256", 128: "sha512" };
+function parseExpected(raw) {
+  const m = String(raw || "").trim().match(/\b([0-9a-f]{128}|[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})\b/i);
+  if (!m) return null;
+  return { hex: m[1].toLowerCase(), algo: LEN_TO_ALGO[m[1].length] };
+}
+function ensure(entries, algos) {
+  for (const e of entries) {
+    const missing = algos.filter((a) => !e.hashes[a]);
+    if (!missing.length) continue;
+    if (missing.length === 1) e.hashes[missing[0]] = mioclip.crypto.hashFile(missing[0], e.path);
+    else Object.assign(e.hashes, mioclip.crypto.hashFile(missing, e.path));
+  }
+}
+function render(entries, upper, expectedRaw, extraOps) {
+  const parsed = parseExpected(expectedRaw);
+  let banner = "";
+  let algos = ["sha256", "md5"];
+  if (parsed) {
+    ensure(entries, [parsed.algo]);
+    if (!algos.includes(parsed.algo)) algos.push(parsed.algo);
+    const hit = entries.find((e) => e.hashes[parsed.algo] === parsed.hex);
+    banner = hit
+      ? `校验一致（${LABELS[parsed.algo]}）：${hit.label}`
+      : `校验不一致（${LABELS[parsed.algo]}）`;
+  }
+  const cards = entries.map((e) => {
+    const dup = entries.find((o) => o.path !== e.path && o.hashes.sha256 === e.hashes.sha256);
+    const lines = [
+      { type: "text", text: dup ? `${e.label} ≡ 与 ${dup.label} 一致` : e.label },
+      ...algos.map((a) => ({ type: "text", text: upper ? e.hashes[a].toUpperCase() : e.hashes[a] }))
+    ];
+    return { type: "col", children: lines };
+  });
+  const ops = [
+    { op: "setState", value: { entries, uppercase: upper, expectedRaw }, merge: true },
+    { op: "patchNode", id: "compareBanner", patch: { hidden: !banner } },
+    { op: "replaceChildren", id: "compareBanner", children: banner ? [{ type: "text", text: banner }] : [] },
+    { op: "replaceChildren", id: "resultsScroll", children: cards },
+    ...(extraOps || [])
+  ];
+  mioclip.patchUI(ops, { mode: "atomic" });
+}
+module.exports = {
+  commands: {
+    open() {
+      return {
+        title: "文件哈希校验",
+        width: 580,
+        maxHeight: 620,
+        window: { closeOnBlur: false, alwaysOnTop: true },
+        on: { fileDrop: { action: "onDrop" }, paste: { action: "onPaste" } },
+        state: { entries: [], uppercase: false, expectedRaw: "" },
+        header: {
+          type: "col",
+          children: [
+            { type: "button", id: "btnCase", label: "小写", on: { press: { action: "toggleCase" } } },
+            { type: "input", id: "compareInput", value: "", on: { change: { action: "onCompare", debounceMs: 120 } } },
+            { type: "button", id: "btnClearCompare", label: "清空", on: { press: { action: "clearCompare" } } },
+            { type: "row", id: "compareBanner", hidden: true, children: [] }
+          ]
+        },
+        blocks: [
+          { type: "col", id: "dropzone", on: { fileDrop: { action: "onDrop" } }, children: [{ type: "text", text: "拖入文件或文件夹" }] },
+          { type: "scroll", id: "resultsScroll", maxHeight: 340, children: [] }
+        ]
+      };
+    }
+  },
+  onUIAction(ev) {
+    const st = ev.state || {};
+    const entries = (st.entries || []).map((e) => ({ ...e, hashes: { ...e.hashes } }));
+    if (ev.action === "onDrop") {
+      for (const it of (ev.value && ev.value.items) || []) {
+        if (it.isDir) {
+          for (const f of mioclip.fs.readDir(it.path, { recursive: true })) {
+            if (f.isFile) entries.push({ path: f.path, label: `${it.name}/${f.relativePath}`, hashes: {} });
+          }
+        } else {
+          entries.push({ path: it.path, label: it.name, hashes: {} });
+        }
+      }
+      ensure(entries, ["sha256", "md5"]);
+      render(entries, !!st.uppercase, st.expectedRaw || "");
+    } else if (ev.action === "toggleCase") {
+      render(entries, !st.uppercase, st.expectedRaw || "");
+    } else if (ev.action === "onPaste" && ev.value && ev.value.kind === "text") {
+      const txt = String(ev.value.text || "").trim();
+      render(entries, !!st.uppercase, txt, [{ op: "patchNode", id: "compareInput", patch: { value: txt } }]);
+    } else if (ev.action === "onCompare") {
+      render(entries, !!st.uppercase, String(ev.value || ""));
+    } else if (ev.action === "clearCompare") {
+      render(entries, !!st.uppercase, "", [{ op: "patchNode", id: "compareInput", patch: { value: "" } }]);
+    }
+  }
+};
+"#
+        .to_owned(),
+    };
+
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let big_a = tmp.path().join("big_a.bin");
+    let big_b = tmp.path().join("big_b.bin");
+    let sub_dir = tmp.path().join("sub");
+    std::fs::create_dir_all(&sub_dir).map_err(|e| e.to_string())?;
+    let other_txt = sub_dir.join("other.txt");
+
+    // 2 MiB deterministic buffer spanning multiple 256 KiB streaming read chunks.
+    let mut big_bytes = vec![0u8; 2 * 1024 * 1024];
+    for (i, b) in big_bytes.iter_mut().enumerate() {
+        *b = ((i * 31 + 17) & 0xff) as u8;
+    }
+    std::fs::write(&big_a, &big_bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&big_b, &big_bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&other_txt, b"abc").map_err(|e| e.to_string())?;
+
+    let expected_map = mioclip_exec::crypto_ops::hash_file_multi(
+        &["sha256", "md5", "sha1"],
+        &big_a.to_string_lossy(),
+        None,
+    )?;
+    let sha256_a = expected_map["sha256"].clone();
+    let md5_a = expected_map["md5"].clone();
+    let sha1_a_upper = expected_map["sha1"].to_ascii_uppercase();
+
+    let big_a_uri = url::Url::from_file_path(&big_a)
+        .map_err(|()| "big_a uri".to_owned())?
+        .to_string();
+    let big_b_uri = url::Url::from_file_path(&big_b)
+        .map_err(|()| "big_b uri".to_owned())?
+        .to_string();
+    let sub_dir_uri = url::Url::from_file_path(&sub_dir)
+        .map_err(|()| "sub_dir uri".to_owned())?
+        .to_string();
+
+    let src = ScriptSource::Inline(js_source);
+    let options = std::collections::HashMap::new();
+    let make_inv = || Invocation {
+        full_text: "",
+        matched: "",
+        html: None,
+        markdown: None,
+        options: &options,
+        boolean_options: None,
+        number_options: None,
+        item: None,
+        modifiers: mioclip_ext::keycombo::Modifiers::default(),
+        can_paste: false,
+        can_cut: false,
+        app_name: "test",
+        process: "test.exe",
+        copy_shortcut: mioclip_core::manifest::CopyShortcut::default(),
+        paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
+        paste_settle_ms: None,
+    };
+
+    let open_eff = execute_module_command(&src, None, "open", None, None, &make_inv())
+        .map_err(|e| format!("open failed: {e}"))?;
+    let mioclip_exec::Effect::ShowUi(raw_doc) = open_eff else {
+        return Err(format!("expected ShowUi, got {open_eff:?}"));
+    };
+    let doc: UiDoc = raw_doc.sanitize()?;
+    assert_eq!(doc.window.close_on_blur, Some(false));
+    assert_eq!(doc.window.always_on_top, Some(true));
+
+    let src_arc = Arc::new(src);
+    let exec_seq = Arc::new(AtomicU64::new(1));
+    let sha1_paste = sha1_a_upper.clone();
+    let fid = register_test_fixture(move || {
+        let paste_val = sha1_paste.clone();
+        set_paste_reader_override(Some(Rc::new(move || {
+            Some(serde_json::json!({
+                "kind": "text",
+                "text": paste_val
+            }))
+        })));
+        cleanup(|| set_paste_reader_override(None));
+
+        let sess = UiSessionHandle::new(WindowId(952), doc.clone());
+        let sess_cb = sess.clone();
+        let src_cb = Arc::clone(&src_arc);
+        let seq_cb = Arc::clone(&exec_seq);
+        let cbs = UiCallbacks {
+            on_event_for_view: Rc::new(move |vid, view_gen, _sk, ev| {
+                let updates = Arc::new(Mutex::new(Vec::new()));
+                let u_in = Arc::clone(&updates);
+                let opts_ev = std::collections::HashMap::new();
+                let inv_ev = Invocation {
+                    full_text: "",
+                    matched: "",
+                    html: None,
+                    markdown: None,
+                    options: &opts_ev,
+                    boolean_options: None,
+                    number_options: None,
+                    item: None,
+                    modifiers: mioclip_ext::keycombo::Modifiers::default(),
+                    can_paste: false,
+                    can_cut: false,
+                    app_name: "test",
+                    process: "test.exe",
+                    copy_shortcut: mioclip_core::manifest::CopyShortcut::default(),
+                    paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
+                    paste_settle_ms: None,
+                };
+                let _ = mioclip_exec::with_live_ui(
+                    Arc::new(move |u, ign| u_in.lock().unwrap().push((u, ign))),
+                    || {
+                        execute_module_card_event(&src_cb, None, &ev, None, &inv_ev)
+                            .expect("onUIAction failed")
+                    },
+                );
+                let eid = ExecutionId(seq_cb.fetch_add(1, Ordering::AcqRel));
+                for (s, (update, ign)) in (1u64..).zip(updates.lock().unwrap().drain(..)) {
+                    sess_cb.apply_envelope(UiEnvelope {
+                        window_id: WindowId(952),
+                        view_id: vid,
+                        generation: view_gen,
+                        execution_id: eid,
+                        sequence: s,
+                        update,
+                        single_entry_ignore_missing: ign,
+                    });
+                }
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(580.0))
+            .h(px(620.0))
+            .child(render_ui_session_fill(sess, String::new(), true, cbs))
+            .into_element()
+    });
+
+    let mut cfg = EngineConfig {
+        viewport: Size::new(Points(580.0), Points(620.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    };
+    cfg.environment.os = Os::Windows;
+    let mut app = Headless::start(cfg).expect("start FileHash E2E test");
+
+    // 1. Wait for initial dropzone
+    app.wait_for("text:/拖入文件/")?;
+
+    // 2. Drop 2 identical 2 MiB files + 1 folder containing other.txt
+    app.drop_files(
+        "id:card-node-dropzone",
+        vec![big_a_uri, big_b_uri, sub_dir_uri],
+    )?;
+    app.wait_for(&format!("text:/{}/", &sha256_a[..24]))?;
+    app.wait_for(&format!("text:/{}/", &md5_a[..20]))?;
+    app.wait_for("text:/other\\.txt/")?;
+    app.wait_for("text:/与 big_b\\.bin 一致/")?;
+
+    // 3. Toggle uppercase without re-hashing
+    app.press("id:card-btn-btnCase")?;
+    app.wait_for(&format!("text:/{}/", sha256_a[..24].to_ascii_uppercase()))?;
+
+    // 4. Ctrl+V paste SHA-1 -> auto-computes SHA-1 & matches!
+    app.press_key("ctrl+v")?;
+    app.wait_for("text:/校验一致（SHA-1）/")?;
+
+    // 5. Clear compare and type wrong SHA-256 -> mismatch!
+    app.press("id:card-btn-btnClearCompare")?;
+    app.settle();
+    app.type_text("id:card-input-compareInput", &"0".repeat(64))?;
+    app.wait_for("text:/校验不一致（SHA-256）/")?;
+
+    Ok(())
+}

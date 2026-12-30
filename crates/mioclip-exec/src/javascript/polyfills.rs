@@ -814,11 +814,19 @@ globalThis.mioclip = {{
             return res.value;
         }},
         hashFile: function(algo, path, encoding) {{
-            var res = JSON.parse(__mioclip_native_crypto_hash_file(
-                String(algo == null ? "" : algo),
-                String(path == null ? "" : path),
-                String(encoding == null ? "" : encoding)
-            ));
+            var enc = String(encoding == null ? "" : encoding);
+            var target = String(path == null ? "" : path);
+            var res = Array.isArray(algo)
+                ? JSON.parse(__mioclip_native_crypto_hash_file_multi(
+                    JSON.stringify(algo.map(function(a) {{ return String(a == null ? "" : a); }})),
+                    target,
+                    enc
+                ))
+                : JSON.parse(__mioclip_native_crypto_hash_file(
+                    String(algo == null ? "" : algo),
+                    target,
+                    enc
+                ));
             if (!res.ok) throw new Error(res.error || "crypto.hashFile failed");
             return res.value;
         }},

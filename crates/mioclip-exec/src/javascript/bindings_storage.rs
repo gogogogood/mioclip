@@ -2,14 +2,26 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use rquickjs::{Ctx, Function, Object};
 
 use crate::ExecError;
 
+fn bump_hash_file_deadline(deadline_ms: &AtomicU64, started: Instant) {
+    let cap_ms =
+        (crate::crypto_ops::HASH_FILE_TIMEOUT + Duration::from_secs(10)).as_millis() as u64;
+    let next_ms = ((started.elapsed() + Duration::from_secs(10)).as_millis() as u64).min(cap_ms);
+    deadline_ms.fetch_max(next_ms, Ordering::Relaxed);
+}
+
 pub(super) fn register_fs_and_storage_bindings<'js>(
     ctx: &Ctx<'js>,
     globals: &Object<'js>,
+    deadline_ms: &Arc<AtomicU64>,
+    started: Instant,
 ) -> Result<(), ExecError> {
     // 7b. Native fs (minimal cross-platform UTF-8 text I/O)
     let fs_exists_fn = Function::new(ctx.clone(), |path: String| -> String {
@@ -249,11 +261,39 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         },
     )
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let hf_deadline = Arc::clone(deadline_ms);
     let crypto_hash_file_fn = Function::new(
         ctx.clone(),
-        |algo: String, path: String, encoding: String| -> String {
+        move |algo: String, path: String, encoding: String| -> String {
             let enc = (!encoding.trim().is_empty()).then_some(encoding.as_str());
-            match crate::crypto_ops::hash_file(&algo, &path, enc) {
+            let res = crate::crypto_ops::hash_file(&algo, &path, enc);
+            bump_hash_file_deadline(&hf_deadline, started);
+            match res {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let hfm_deadline = Arc::clone(deadline_ms);
+    let crypto_hash_file_multi_fn = Function::new(
+        ctx.clone(),
+        move |algos_json: String, path: String, encoding: String| -> String {
+            let algos: Vec<String> = match serde_json::from_str(&algos_json) {
+                Ok(v) => v,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("invalid algorithms array: {e}")
+                    })
+                    .to_string();
+                }
+            };
+            let algo_refs: Vec<&str> = algos.iter().map(String::as_str).collect();
+            let enc = (!encoding.trim().is_empty()).then_some(encoding.as_str());
+            let res = crate::crypto_ops::hash_file_multi(&algo_refs, &path, enc);
+            bump_hash_file_deadline(&hfm_deadline, started);
+            match res {
                 Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
                 Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
             }
@@ -301,6 +341,12 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_crypto_hash_file", crypto_hash_file_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set(
+            "__mioclip_native_crypto_hash_file_multi",
+            crypto_hash_file_multi_fn,
+        )
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_crypto_hmac", crypto_hmac_fn)

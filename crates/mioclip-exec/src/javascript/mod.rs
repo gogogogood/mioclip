@@ -415,7 +415,7 @@ pub(super) fn run_outcome(
         bindings_os::register_os_and_process_bindings(&ctx, &globals, inv, &deadline_ms, started)?;
         bindings_async::register_async_bindings(&ctx, &globals, &async_ctx)?;
         bindings_net::register_sync_net_bindings(&ctx, &globals, &deadline_ms, started, &js_log_scope)?;
-        bindings_storage::register_fs_and_storage_bindings(&ctx, &globals)?;
+        bindings_storage::register_fs_and_storage_bindings(&ctx, &globals, &deadline_ms, started)?;
         bindings_ui::register_ui_and_log_bindings(&ctx, &globals, inv, &ui_rec, &js_log_scope)?;
 
         // 10. Construct options object (convert declared booleans/numbers; keep other values as strings)
