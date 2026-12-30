@@ -37,6 +37,8 @@ atom_manager! {
         WM_CLASS,
         WM_NAME,
         WM_HINTS,
+        WM_PROTOCOLS,
+        WM_TAKE_FOCUS,
         WM_NORMAL_HINTS,
         WM_SIZE_HINTS,
         UTF8_STRING,

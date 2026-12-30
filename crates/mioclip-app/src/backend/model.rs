@@ -1667,10 +1667,20 @@ impl Model {
 
     pub(super) fn prepare_action(&mut self, revision: u32, index: u32) -> Option<PreparedAction> {
         let fg = win::foreground_window();
-        if self.revision != revision
-            || (!self.is_tools_bar && fg != Some(win::to_hwnd(self.source)))
-        {
+        #[cfg(target_os = "linux")]
+        let fg_mismatch = self.source != 0
+            && fg.is_some_and(|w| {
+                w != win::to_hwnd(self.source) && !win::is_current_process_window(w)
+            });
+        #[cfg(not(target_os = "linux"))]
+        let fg_mismatch = fg != Some(win::to_hwnd(self.source));
+        if self.revision != revision || (!self.is_tools_bar && fg_mismatch) {
             return None;
+        }
+        #[cfg(target_os = "linux")]
+        if !self.is_tools_bar && self.source != 0 && fg.is_some_and(win::is_current_process_window)
+        {
+            let _ = win::activate_window(win::to_hwnd(self.source));
         }
         let idx = index as usize;
         let button = self.buttons.get(idx)?.clone();

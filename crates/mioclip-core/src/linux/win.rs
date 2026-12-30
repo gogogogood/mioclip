@@ -612,6 +612,24 @@ fn apply_overlay_x11_hints(c: &X11Client, win: Window, x_px: i32, y_px: i32) {
         &wm_hints,
     );
 
+    // Strip WM_TAKE_FOCUS so the overlay uses ICCCM's "No Input" model and
+    // clicking action buttons never makes Mutter activate the overlay window.
+    if let Some(protocols) = c.get_property_u32(win, c.atoms.WM_PROTOCOLS)
+        && protocols.contains(&c.atoms.WM_TAKE_FOCUS)
+    {
+        let filtered: Vec<u32> = protocols
+            .into_iter()
+            .filter(|&p| p != c.atoms.WM_TAKE_FOCUS)
+            .collect();
+        let _ = c.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            c.atoms.WM_PROTOCOLS,
+            AtomEnum::ATOM,
+            &filtered,
+        );
+    }
+
     // EWMH _NET_WM_USER_TIME = 0 tells Mutter/KWin not to focus this window on map.
     let _ = c.conn.change_property32(
         PropMode::REPLACE,

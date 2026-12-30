@@ -520,7 +520,7 @@ impl AppBackend for LiveBackend {
             (policy, src)
         };
         std::thread::spawn(move || {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
                 let target = win::to_hwnd(source_hwnd);
                 if source_hwnd > 0 && !win::is_current_process_window(target) {
@@ -538,7 +538,7 @@ impl AppBackend for LiveBackend {
                     std::thread::sleep(std::time::Duration::from_millis(40));
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             {
                 std::thread::sleep(std::time::Duration::from_millis(40));
             }
@@ -547,7 +547,7 @@ impl AppBackend for LiveBackend {
                 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             let _ = source_hwnd;
             let empty_opts = std::collections::HashMap::new();
             let inv = mioclip_exec::Invocation {

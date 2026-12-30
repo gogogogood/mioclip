@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::hook::gesture::{Trigger, TriggerKind};
 use crate::manifest::{CompiledRules, EditablePolicy};
 use crate::rules::AppCaptureMode;
-use crate::types::{CaptureMethod, Place, Point, PosLevel, Selection};
+use crate::types::{CaptureMethod, Place, Point, PosLevel, Rect, Selection};
 use crate::win;
 
 pub struct Engine {
@@ -58,8 +58,16 @@ impl Engine {
 
         // Pure-memory onboarding fast path: avoid synthetic Ctrl+C or clipboard side effects.
         if allow_tutorial_own {
+            let win_rect = win::window_rect(if !hwnd.is_invalid() {
+                hwnd
+            } else {
+                trigger_hwnd
+            });
+            let scale = win::monitor_scale((trigger.mouse_end.x, trigger.mouse_end.y), hwnd.0);
+            let in_practice_zone =
+                tutorial_gesture_in_practice_zone(win_rect, trigger.mouse_start, scale);
             if trigger.kind == TriggerKind::Hold {
-                if !is_ibeam {
+                if !(is_ibeam || in_practice_zone) {
                     return None;
                 }
                 return Some(Selection {
@@ -78,7 +86,7 @@ impl Engine {
                     ..Default::default()
                 });
             }
-            if !(is_ibeam || trigger.saw_ibeam) {
+            if !(is_ibeam || trigger.saw_ibeam || in_practice_zone) {
                 return None;
             }
             return Some(Selection {
@@ -427,4 +435,68 @@ pub fn fetch_deferred_selection_with_shortcut(
     copy_shortcut: crate::manifest::CopyShortcut,
 ) -> Option<(String, Option<String>)> {
     clipboard::capture_via_clipboard(copy_shortcut, 0)
+}
+
+fn tutorial_gesture_in_practice_zone(win_rect: Rect, point: Point, scale: f64) -> bool {
+    if win_rect.right <= win_rect.left || win_rect.bottom <= win_rect.top {
+        return true;
+    }
+    let scale = scale.max(1.0);
+    let top_margin = (44.0 * scale).round() as i32;
+    let bottom_margin = (56.0 * scale).round() as i32;
+    point.y >= win_rect.top + top_margin && point.y <= win_rect.bottom - bottom_margin
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tutorial_practice_zone_excludes_header_and_footer_with_scale() {
+        let rect = Rect {
+            left: 100,
+            top: 200,
+            right: 800,
+            bottom: 700,
+        };
+        assert!(!tutorial_gesture_in_practice_zone(
+            rect,
+            Point::new(300, 220),
+            1.0
+        ));
+        assert!(!tutorial_gesture_in_practice_zone(
+            rect,
+            Point::new(300, 680),
+            1.0
+        ));
+        assert!(tutorial_gesture_in_practice_zone(
+            rect,
+            Point::new(300, 420),
+            1.0
+        ));
+
+        // Scaled margins at 2x HiDPI: top 88px (288), bottom 112px (588).
+        assert!(!tutorial_gesture_in_practice_zone(
+            rect,
+            Point::new(300, 270),
+            2.0
+        ));
+        assert!(!tutorial_gesture_in_practice_zone(
+            rect,
+            Point::new(300, 610),
+            2.0
+        ));
+        assert!(tutorial_gesture_in_practice_zone(
+            rect,
+            Point::new(300, 420),
+            2.0
+        ));
+
+        // Empty/unknown rect falls back to allowing the onboarding gesture.
+        assert!(tutorial_gesture_in_practice_zone(
+            Rect::default(),
+            Point::new(10, 10),
+            1.0
+        ));
+    }
 }
