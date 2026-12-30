@@ -34,8 +34,9 @@ use crate::{
             ActionBarState, BAR_AWAY_DISMISS_DISTANCE_DIP, BAR_AWAY_DISMISS_MS, BAR_PAD_BOTTOM,
             BAR_PAD_TOP, BAR_PAD_X, BarMetrics, BarPlace, CONFIRM_PILL_MIN_WIDTH, ExitRequest,
             ExitVariant, ResultBubbleState, SelectionBarController, aabb_distance_dip,
-            collapse_overflow_actions, compute_overlay_layout_scaled, confirm_label_for,
-            find_menu_action, loading_label_for, loading_pill_window_bounds, overlay_visual_aabb,
+            collapse_overflow_actions, compute_overlay_layout_scaled,
+            compute_overlay_layout_with_submenu, confirm_label_for, find_menu_action,
+            loading_label_for, loading_pill_window_bounds, overlay_visual_aabb,
             pinned_result_bubble, pinned_ui_session, result_bubble_size_for,
             selection_bar_overlay_with_session, work_area_max_bar_width,
         },
@@ -272,7 +273,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let res = result_state.get();
         let path = open_path.get();
         let is_loading_pill = loading_pill_active.get();
-        let (cur_bar_size, cur_ui_scale) = snapshot.with(|s| {
+        let (cur_bar_size, cur_ui_scale, cur_vertical_submenu) = snapshot.with(|s| {
             (
                 if st.is_tools_bar {
                     s.tools_bar_size
@@ -280,6 +281,7 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                     s.bar_size
                 },
                 mioclip_runtime::settings::UiScale::factor_for_u8(s.ui_scale),
+                s.submenu_layout == 1,
             )
         });
         if !is_open || res.is_some() {
@@ -300,7 +302,13 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                 ],
             )
         } else {
-            let layout = compute_overlay_layout_scaled(&st, &path, cur_bar_size, cur_ui_scale);
+            let layout = compute_overlay_layout_with_submenu(
+                &st,
+                &path,
+                cur_bar_size,
+                cur_ui_scale,
+                cur_vertical_submenu,
+            );
             (
                 layout.win_x,
                 layout.win_y,

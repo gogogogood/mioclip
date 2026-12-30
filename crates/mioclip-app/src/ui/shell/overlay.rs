@@ -517,6 +517,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                         ctrl_content.clone(),
                                         move || snapshot.with(|s| s.click_feedback),
                                         move || snapshot.with(|s| s.tooltip_speed),
+                                        move || snapshot.with(|s| s.submenu_layout),
                                         move || {
                                             let is_tools = bar_state.with(|st| st.is_tools_bar);
                                             snapshot.with(|s| {
@@ -926,6 +927,7 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                         path: Vec<usize>,
                         bar_size: u8,
                         scale_bits: u32,
+                        vertical_submenu: bool,
                         rect: [f32; 4],
                     }
                     let mut cached_aabb: Option<CachedAabb> = None;
@@ -959,38 +961,46 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                         if let Some((cx, cy)) = b_guard.cursor_pos_dip() {
                             let (cur_rev, is_tools_bar) =
                                 bar_state.with_untracked(|s| (s.rev, s.is_tools_bar));
-                            let (cur_bar_size, cur_ui_scale) = snapshot.with_untracked(|s| {
-                                (
-                                    if is_tools_bar {
-                                        s.tools_bar_size
-                                    } else {
-                                        s.bar_size
-                                    },
-                                    mioclip_runtime::settings::UiScale::factor_for_u8(s.ui_scale),
-                                )
-                            });
+                            let (cur_bar_size, cur_ui_scale, cur_vertical_submenu) = snapshot
+                                .with_untracked(|s| {
+                                    (
+                                        if is_tools_bar {
+                                            s.tools_bar_size
+                                        } else {
+                                            s.bar_size
+                                        },
+                                        mioclip_runtime::settings::UiScale::factor_for_u8(
+                                            s.ui_scale,
+                                        ),
+                                        s.submenu_layout == 1,
+                                    )
+                                });
                             let scale_bits = cur_ui_scale.to_bits();
                             let aabb = if let Some(ref c) = cached_aabb
                                 && c.rev == cur_rev
                                 && c.bar_size == cur_bar_size
                                 && c.scale_bits == scale_bits
+                                && c.vertical_submenu == cur_vertical_submenu
                                 && open_path.with_untracked(|p| p.as_slice() == c.path.as_slice())
                             {
                                 c.rect
                             } else {
                                 let st = bar_state.get_untracked();
                                 let path = open_path.get_untracked();
-                                let rect = overlay_visual_aabb(&compute_overlay_layout_scaled(
-                                    &st,
-                                    &path,
-                                    cur_bar_size,
-                                    cur_ui_scale,
-                                ));
+                                let rect =
+                                    overlay_visual_aabb(&compute_overlay_layout_with_submenu(
+                                        &st,
+                                        &path,
+                                        cur_bar_size,
+                                        cur_ui_scale,
+                                        cur_vertical_submenu,
+                                    ));
                                 cached_aabb = Some(CachedAabb {
                                     rev: cur_rev,
                                     path,
                                     bar_size: cur_bar_size,
                                     scale_bits,
+                                    vertical_submenu: cur_vertical_submenu,
                                     rect,
                                 });
                                 rect

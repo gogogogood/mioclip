@@ -402,6 +402,59 @@ pub fn dropdown_size(items: &[MenuEntry]) -> (f32, f32) {
     dropdown_size_for(items, BarMetrics::default())
 }
 
+pub const VERTICAL_MENU_MAX_H: f32 = 360.0;
+
+pub fn vertical_row_height_for(m: BarMetrics) -> f32 {
+    (30.0 * m.scale).round()
+}
+
+pub fn vertical_menu_width_for(items: &[MenuEntry], m: BarMetrics) -> f32 {
+    let any_children = items.iter().any(|e| !e.children.is_empty());
+    let chevron_w = if any_children { 16.0 * m.scale } else { 0.0 };
+    let max_text_w = items
+        .iter()
+        .map(|e| {
+            let label = if e.title.trim().is_empty() {
+                menu_entry_caption(e)
+            } else {
+                e.title.clone()
+            };
+            estimate_text_width(&label, m)
+        })
+        .fold(0.0_f32, f32::max);
+    let raw = 24.0 * m.scale + 20.0 * m.scale + 8.0 * m.scale + max_text_w + chevron_w;
+    raw.round().clamp(156.0 * m.scale, 248.0 * m.scale)
+}
+
+pub fn vertical_menu_content_height_for(items: &[MenuEntry], m: BarMetrics) -> f32 {
+    let row_h = vertical_row_height_for(m);
+    let sep_count = items
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| *i > 0 && e.separator)
+        .count();
+    10.0 + items.len() as f32 * row_h + sep_count as f32 * 7.0
+}
+
+pub fn vertical_menu_height_for(items: &[MenuEntry], m: BarMetrics) -> f32 {
+    vertical_menu_content_height_for(items, m).min((VERTICAL_MENU_MAX_H * m.scale).round())
+}
+
+pub fn vertical_entry_y_offset_for(items: &[MenuEntry], idx: usize, m: BarMetrics) -> f32 {
+    let row_h = vertical_row_height_for(m);
+    let mut y = 5.0_f32;
+    for (i, a) in items.iter().enumerate() {
+        if i > 0 && a.separator {
+            y += 7.0;
+        }
+        if i == idx {
+            return y;
+        }
+        y += row_h;
+    }
+    5.0
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropdownPanelRect {
     pub level: usize,
@@ -410,6 +463,8 @@ pub struct DropdownPanelRect {
     pub w: f32,
     pub h: f32,
     pub opens_upward: bool,
+    pub vertical: bool,
+    pub opens_left: bool,
     pub bridge: (f32, f32, f32, f32),
     pub items: Vec<MenuEntry>,
 }
@@ -466,17 +521,33 @@ pub fn compute_overlay_layout_scaled(
     bar_size: u8,
     ui_scale: f32,
 ) -> OverlayLayout {
+    compute_overlay_layout_with_submenu(state, open_path, bar_size, ui_scale, false)
+}
+
+pub fn compute_overlay_layout_with_submenu(
+    state: &ActionBarState,
+    open_path: &[usize],
+    bar_size: u8,
+    ui_scale: f32,
+    vertical_submenu: bool,
+) -> OverlayLayout {
     let m = BarMetrics::for_size_scaled(bar_size, ui_scale);
     let pill_w = bar_width_for(&state.labels, m);
     let mut pill_left = (state.x - f64::from(pill_w) / 2.0).round() as f32;
     let mut min_left = (state.x - f64::from(CONFIRM_PILL_MIN_WIDTH) / 2.0).round() as f32;
+    let clamp_x = |x: f32, w: f32, wl: f32, wr: f32| -> f32 {
+        let min_b = wl + SCREEN_MARGIN;
+        let max_b = (wr - SCREEN_MARGIN - w).max(min_b);
+        x.clamp(min_b, max_b)
+    };
+    let clamp_y = |y: f32, h: f32, wt: f32, wb: f32| -> f32 {
+        let min_b = wt + SCREEN_MARGIN;
+        let max_b = (wb - SCREEN_MARGIN - h).max(min_b);
+        y.clamp(min_b, max_b)
+    };
     if let Some([wl, _wt, wr, _wb]) = state.work_area {
-        let min_x_bound = wl + SCREEN_MARGIN;
-        pill_left = pill_left.clamp(min_x_bound, (wr - SCREEN_MARGIN - pill_w).max(min_x_bound));
-        min_left = min_left.clamp(
-            min_x_bound,
-            (wr - SCREEN_MARGIN - CONFIRM_PILL_MIN_WIDTH).max(min_x_bound),
-        );
+        pill_left = clamp_x(pill_left, pill_w, wl, wr);
+        min_left = clamp_x(min_left, CONFIRM_PILL_MIN_WIDTH, wl, wr);
     }
     let pill_top = state.y.round() as f32;
     let pill_right = pill_left + pill_w;
@@ -510,114 +581,262 @@ pub fn compute_overlay_layout_scaled(
         }
 
         if !chain.is_empty() {
-            // Choose a single coherent vertical direction for the entire active top-level submenu
-            // tree (using its max nested depth) so opening/closing deeper folders never flips
-            // parent bars across the main toolbar.
-            planned_depth = max_submenu_depth(&chain[0].1, MAX_SUBMENU_DEPTH).max(chain.len());
-            let total_stack_h = planned_depth as f32 * (DROP_GAP + m.bar_h);
-            stack_upward = match state.work_area {
-                Some([_wl, wt, _wr, wb]) => {
+            if vertical_submenu {
+                let row_h = vertical_row_height_for(m);
+                let min_panel_h = row_h + 10.0;
+                let (first_idx, first_items) = chain[0].clone();
+                let mut drop_w = vertical_menu_width_for(&first_items, m);
+                let mut drop_h = vertical_menu_height_for(&first_items, m);
+                let (btn_off_x, btn_w) = button_x_range_for(&state.labels, first_idx, m);
+                stack_upward = match state.work_area {
+                    Some([_wl, wt, _wr, wb]) => {
+                        let space_below = (wb - SCREEN_MARGIN) - pill_bottom;
+                        let space_above = pill_top - (wt + SCREEN_MARGIN);
+                        if space_below >= drop_h + DROP_GAP {
+                            false
+                        } else if space_above >= drop_h + DROP_GAP {
+                            true
+                        } else {
+                            space_above > space_below
+                        }
+                    }
+                    None => state.place == BarPlace::Above,
+                };
+                if let Some([wl, wt, wr, wb]) = state.work_area {
+                    let max_work_w = (wr - wl - SCREEN_MARGIN * 2.0).max(120.0);
+                    let max_work_h = (wb - wt - SCREEN_MARGIN * 2.0).max(min_panel_h);
+                    drop_w = drop_w.min(max_work_w);
                     let space_below = (wb - SCREEN_MARGIN) - pill_bottom;
                     let space_above = pill_top - (wt + SCREEN_MARGIN);
-                    if space_below >= total_stack_h {
-                        false
-                    } else if space_above >= total_stack_h {
-                        true
+                    let avail_side = (if stack_upward {
+                        space_above
                     } else {
-                        space_above > space_below
+                        space_below
+                    } - DROP_GAP)
+                        .floor();
+                    if avail_side >= min_panel_h {
+                        drop_h = drop_h.min(avail_side);
                     }
+                    drop_h = drop_h.min(max_work_h);
                 }
-                None => state.place == BarPlace::Above,
-            };
-
-            let (first_idx, first_items) = chain[0].clone();
-            let (drop_w, drop_h) = dropdown_size_for(&first_items, m);
-            let (btn_off_x, btn_w) = button_x_range_for(&state.labels, first_idx, m);
-            // Left-align dropdown with the triggering button (offset 3px for 1px border + 2px padding);
-            // only shift left when the right edge of the work area lacks space.
-            let mut drop_x = (pill_left + btn_off_x - 3.0).round();
-            if let Some([wl, _wt, wr, _wb]) = state.work_area {
-                drop_x = drop_x.clamp(wl + SCREEN_MARGIN, (wr - SCREEN_MARGIN - drop_w).max(wl));
-            }
-            let mut drop_y = if stack_upward {
-                (pill_top - DROP_GAP - drop_h).round()
-            } else {
-                (pill_bottom + DROP_GAP).round()
-            };
-            if let Some([_wl, wt, _wr, wb]) = state.work_area {
-                drop_y = drop_y.clamp(wt + SCREEN_MARGIN, (wb - SCREEN_MARGIN - drop_h).max(wt));
-            }
-            let bx = drop_x.max(pill_left);
-            let bw = ((drop_x + drop_w).min(pill_right) - bx).max(btn_w);
-            let bridge = if stack_upward {
-                (bx, drop_y + drop_h - 1.0, bw, DROP_GAP + 2.0)
-            } else {
-                (bx, pill_bottom - 1.0, bw, DROP_GAP + 2.0)
-            };
-            min_x = min_x.min(drop_x);
-            max_x = max_x.max(drop_x + drop_w);
-            min_y = min_y.min(drop_y);
-            max_y = max_y.max(drop_y + drop_h);
-            panels.push(DropdownPanelRect {
-                level: 0,
-                x: drop_x,
-                y: drop_y,
-                w: drop_w,
-                h: drop_h,
-                opens_upward: stack_upward,
-                bridge,
-                items: first_items,
-            });
-
-            // Deeper cascades (levels 1..=3): horizontal pill bars continuing monotonically.
-            for (child_idx, child_items) in chain.into_iter().skip(1) {
-                let Some(parent) = panels.last() else {
-                    break;
-                };
-                let (cw, ch) = dropdown_size_for(&child_items, m);
-                let (c_off_x, c_btn_w) = menu_entry_x_range_for(&parent.items, child_idx, m);
-                // Left-align nested dropdown with its parent folder button (shift left only near right edge).
-                let mut cx = (parent.x + c_off_x - 3.0).round();
+                let mut drop_x = (pill_left + btn_off_x - 3.0).round();
                 if let Some([wl, _wt, wr, _wb]) = state.work_area {
-                    cx = cx.clamp(wl + SCREEN_MARGIN, (wr - SCREEN_MARGIN - cw).max(wl));
+                    drop_x = clamp_x(drop_x, drop_w, wl, wr);
                 }
-                let mut cy = if stack_upward {
-                    (parent.y - DROP_GAP - ch).round()
+                let mut drop_y = if stack_upward {
+                    (pill_top - DROP_GAP - drop_h).round()
                 } else {
-                    (parent.y + parent.h + DROP_GAP).round()
+                    (pill_bottom + DROP_GAP).round()
                 };
                 if let Some([_wl, wt, _wr, wb]) = state.work_area {
-                    cy = cy.clamp(wt + SCREEN_MARGIN, (wb - SCREEN_MARGIN - ch).max(wt));
+                    drop_y = clamp_y(drop_y, drop_h, wt, wb);
                 }
-                let p_right = parent.x + parent.w;
-                let cbx = cx.max(parent.x);
-                let cbw = ((cx + cw).min(p_right) - cbx).max(c_btn_w);
+                let bx = drop_x.max(pill_left);
+                let bw = ((drop_x + drop_w).min(pill_right) - bx).max(btn_w);
                 let bridge = if stack_upward {
-                    (cbx, cy + ch - 1.0, cbw, DROP_GAP + 2.0)
+                    (bx, drop_y + drop_h - 1.0, bw, DROP_GAP + 2.0)
                 } else {
-                    (cbx, parent.y + parent.h - 1.0, cbw, DROP_GAP + 2.0)
+                    (bx, pill_bottom - 1.0, bw, DROP_GAP + 2.0)
                 };
-                min_x = min_x.min(cx);
-                max_x = max_x.max(cx + cw);
-                min_y = min_y.min(cy);
-                max_y = max_y.max(cy + ch);
+                min_x = min_x.min(drop_x);
+                max_x = max_x.max(drop_x + drop_w);
+                min_y = min_y.min(drop_y);
+                max_y = max_y.max(drop_y + drop_h);
                 panels.push(DropdownPanelRect {
-                    level: panels.len(),
-                    x: cx,
-                    y: cy,
-                    w: cw,
-                    h: ch,
+                    level: 0,
+                    x: drop_x,
+                    y: drop_y,
+                    w: drop_w,
+                    h: drop_h,
                     opens_upward: stack_upward,
+                    vertical: true,
+                    opens_left: false,
                     bridge,
-                    items: child_items,
+                    items: first_items,
                 });
+
+                for (child_idx, child_items) in chain.into_iter().skip(1) {
+                    let Some(parent) = panels.last() else {
+                        break;
+                    };
+                    let mut cw = vertical_menu_width_for(&child_items, m);
+                    let mut ch = vertical_menu_height_for(&child_items, m);
+                    if let Some([wl, wt, wr, wb]) = state.work_area {
+                        let max_work_w = (wr - wl - SCREEN_MARGIN * 2.0).max(120.0);
+                        let max_work_h = (wb - wt - SCREEN_MARGIN * 2.0).max(min_panel_h);
+                        cw = cw.min(max_work_w);
+                        ch = ch.min(max_work_h);
+                    }
+                    let row_y_off = vertical_entry_y_offset_for(&parent.items, child_idx, m)
+                        .min((parent.h - row_h - 4.0).max(0.0));
+                    let right_x = (parent.x + parent.w + DROP_GAP).round();
+                    let left_x = (parent.x - DROP_GAP - cw).round();
+                    let opens_left = match state.work_area {
+                        Some([wl, _wt, wr, _wb]) => {
+                            let fits_right = right_x + cw <= wr - SCREEN_MARGIN;
+                            let fits_left = left_x >= wl + SCREEN_MARGIN;
+                            if parent.opens_left {
+                                fits_left || !fits_right
+                            } else if fits_right {
+                                false
+                            } else if fits_left {
+                                true
+                            } else {
+                                (parent.x - (wl + SCREEN_MARGIN))
+                                    > ((wr - SCREEN_MARGIN) - (parent.x + parent.w))
+                            }
+                        }
+                        None => parent.opens_left,
+                    };
+                    let mut cx = if opens_left { left_x } else { right_x };
+                    if let Some([wl, _wt, wr, _wb]) = state.work_area {
+                        cx = clamp_x(cx, cw, wl, wr);
+                    }
+                    let mut cy = (parent.y + row_y_off - 5.0).round();
+                    if let Some([_wl, wt, _wr, wb]) = state.work_area {
+                        cy = clamp_y(cy, ch, wt, wb);
+                    }
+                    let b_top = cy.max(parent.y);
+                    let b_bottom = (cy + ch).min(parent.y + parent.h);
+                    let bh = (b_bottom - b_top).max(row_h);
+                    let bx = if opens_left {
+                        cx + cw - 1.0
+                    } else {
+                        parent.x + parent.w - 1.0
+                    };
+                    let bridge = (bx, b_top, DROP_GAP + 2.0, bh);
+                    min_x = min_x.min(cx);
+                    max_x = max_x.max(cx + cw);
+                    min_y = min_y.min(cy);
+                    max_y = max_y.max(cy + ch);
+                    panels.push(DropdownPanelRect {
+                        level: panels.len(),
+                        x: cx,
+                        y: cy,
+                        w: cw,
+                        h: ch,
+                        opens_upward: false,
+                        vertical: true,
+                        opens_left,
+                        bridge,
+                        items: child_items,
+                    });
+                }
+            } else {
+                // Choose a single coherent vertical direction for the entire active top-level submenu
+                // tree (using its max nested depth) so opening/closing deeper folders never flips
+                // parent bars across the main toolbar.
+                planned_depth = max_submenu_depth(&chain[0].1, MAX_SUBMENU_DEPTH).max(chain.len());
+                let total_stack_h = planned_depth as f32 * (DROP_GAP + m.bar_h);
+                stack_upward = match state.work_area {
+                    Some([_wl, wt, _wr, wb]) => {
+                        let space_below = (wb - SCREEN_MARGIN) - pill_bottom;
+                        let space_above = pill_top - (wt + SCREEN_MARGIN);
+                        if space_below >= total_stack_h {
+                            false
+                        } else if space_above >= total_stack_h {
+                            true
+                        } else {
+                            space_above > space_below
+                        }
+                    }
+                    None => state.place == BarPlace::Above,
+                };
+
+                let (first_idx, first_items) = chain[0].clone();
+                let (drop_w, drop_h) = dropdown_size_for(&first_items, m);
+                let (btn_off_x, btn_w) = button_x_range_for(&state.labels, first_idx, m);
+                // Left-align dropdown with the triggering button (offset 3px for 1px border + 2px padding);
+                // only shift left when the right edge of the work area lacks space.
+                let mut drop_x = (pill_left + btn_off_x - 3.0).round();
+                if let Some([wl, _wt, wr, _wb]) = state.work_area {
+                    drop_x = clamp_x(drop_x, drop_w, wl, wr);
+                }
+                let mut drop_y = if stack_upward {
+                    (pill_top - DROP_GAP - drop_h).round()
+                } else {
+                    (pill_bottom + DROP_GAP).round()
+                };
+                if let Some([_wl, wt, _wr, wb]) = state.work_area {
+                    drop_y = clamp_y(drop_y, drop_h, wt, wb);
+                }
+                let bx = drop_x.max(pill_left);
+                let bw = ((drop_x + drop_w).min(pill_right) - bx).max(btn_w);
+                let bridge = if stack_upward {
+                    (bx, drop_y + drop_h - 1.0, bw, DROP_GAP + 2.0)
+                } else {
+                    (bx, pill_bottom - 1.0, bw, DROP_GAP + 2.0)
+                };
+                min_x = min_x.min(drop_x);
+                max_x = max_x.max(drop_x + drop_w);
+                min_y = min_y.min(drop_y);
+                max_y = max_y.max(drop_y + drop_h);
+                panels.push(DropdownPanelRect {
+                    level: 0,
+                    x: drop_x,
+                    y: drop_y,
+                    w: drop_w,
+                    h: drop_h,
+                    opens_upward: stack_upward,
+                    vertical: false,
+                    opens_left: false,
+                    bridge,
+                    items: first_items,
+                });
+
+                // Deeper cascades (levels 1..=3): horizontal pill bars continuing monotonically.
+                for (child_idx, child_items) in chain.into_iter().skip(1) {
+                    let Some(parent) = panels.last() else {
+                        break;
+                    };
+                    let (cw, ch) = dropdown_size_for(&child_items, m);
+                    let (c_off_x, c_btn_w) = menu_entry_x_range_for(&parent.items, child_idx, m);
+                    // Left-align nested dropdown with its parent folder button (shift left only near right edge).
+                    let mut cx = (parent.x + c_off_x - 3.0).round();
+                    if let Some([wl, _wt, wr, _wb]) = state.work_area {
+                        cx = clamp_x(cx, cw, wl, wr);
+                    }
+                    let mut cy = if stack_upward {
+                        (parent.y - DROP_GAP - ch).round()
+                    } else {
+                        (parent.y + parent.h + DROP_GAP).round()
+                    };
+                    if let Some([_wl, wt, _wr, wb]) = state.work_area {
+                        cy = clamp_y(cy, ch, wt, wb);
+                    }
+                    let p_right = parent.x + parent.w;
+                    let cbx = cx.max(parent.x);
+                    let cbw = ((cx + cw).min(p_right) - cbx).max(c_btn_w);
+                    let bridge = if stack_upward {
+                        (cbx, cy + ch - 1.0, cbw, DROP_GAP + 2.0)
+                    } else {
+                        (cbx, parent.y + parent.h - 1.0, cbw, DROP_GAP + 2.0)
+                    };
+                    min_x = min_x.min(cx);
+                    max_x = max_x.max(cx + cw);
+                    min_y = min_y.min(cy);
+                    max_y = max_y.max(cy + ch);
+                    panels.push(DropdownPanelRect {
+                        level: panels.len(),
+                        x: cx,
+                        y: cy,
+                        w: cw,
+                        h: ch,
+                        opens_upward: stack_upward,
+                        vertical: false,
+                        opens_left: false,
+                        bridge,
+                        items: child_items,
+                    });
+                }
             }
         }
     }
 
     let vis_min_y = min_y;
     let mut win_min_y = min_y;
-    if stack_upward
+    if !vertical_submenu
+        && stack_upward
         && !panels.is_empty()
         && planned_depth > panels.len()
         && let Some([_wl, wt, _wr, wb]) = state.work_area
@@ -626,9 +845,7 @@ pub fn compute_overlay_layout_scaled(
         // stay identical when expanding or collapsing deeper folders (no SetWindowPos jump).
         let mut reserved_top = panels.last().map_or(pill_top, |p| p.y);
         for _ in panels.len()..planned_depth {
-            reserved_top = (reserved_top - DROP_GAP - m.bar_h)
-                .round()
-                .clamp(wt + SCREEN_MARGIN, (wb - SCREEN_MARGIN - m.bar_h).max(wt));
+            reserved_top = clamp_y(reserved_top - DROP_GAP - m.bar_h, m.bar_h, wt, wb).round();
         }
         win_min_y = win_min_y.min(reserved_top);
     }

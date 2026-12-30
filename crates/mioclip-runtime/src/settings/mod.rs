@@ -226,6 +226,31 @@ impl TooltipSpeed {
     }
 }
 
+/// Floating action bar submenu presentation layout.
+/// Serialized as an integer in synced `settings.json`:
+/// `0` = Horizontal icon strip (default), `1` = Vertical list (icon + title).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum SubmenuLayout {
+    #[default]
+    Horizontal = 0,
+    Vertical = 1,
+}
+
+impl SubmenuLayout {
+    pub const fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Horizontal),
+            1 => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+}
+
 /// Floating action bar display size preset.
 /// Serialized as an integer in machine-local `local/locals.json`:
 /// `0` = Compact (36px), `1` = Standard (40px, default), `2` = Large (44px), `3` = Extra Large (48px).
@@ -434,6 +459,8 @@ pub struct Settings {
     pub click_feedback: ClickFeedback,
     /// Toolbar button tooltip delay speed: 0 = Off, 1 = Fast (300ms), 2 = Normal (600ms), 3 = Slow (1200ms, default).
     pub tooltip_speed: TooltipSpeed,
+    /// Action bar submenu layout: 0 = Horizontal (default), 1 = Vertical list.
+    pub submenu_layout: SubmenuLayout,
     /// Toolbar display size preset: 0 = Compact (36px), 1 = Standard (40px, default), 2 = Large (44px), 3 = Extra Large (48px).
     pub bar_size: BarSize,
     /// Independent Tools Bar display size preset (stored in `local/locals.json`).
@@ -530,6 +557,7 @@ impl Default for Settings {
             language_code: None,
             click_feedback: ClickFeedback::default(),
             tooltip_speed: TooltipSpeed::default(),
+            submenu_layout: SubmenuLayout::default(),
             bar_size: BarSize::default(),
             tools_bar_size: BarSize::default(),
             bar_max_items: 0,
@@ -583,6 +611,7 @@ const KNOWN: &[&str] = &[
     "language code",
     "click feedback",
     "tooltip speed",
+    "submenu layout",
     "bar size",
     "tools bar size",
     "bar max items",
@@ -1305,6 +1334,25 @@ impl Settings {
             )),
         }
 
+        match map.get("submenu layout") {
+            None => {}
+            Some(Value::Number(n)) => match n
+                .as_u64()
+                .and_then(|v| u8::try_from(v).ok())
+                .and_then(SubmenuLayout::from_u8)
+            {
+                Some(layout) => settings.submenu_layout = layout,
+                None => warnings.push(format!(
+                    "\"submenu layout\" should be 0 (Horizontal) or 1 (Vertical), found {n}; using {}",
+                    settings.submenu_layout.as_u8()
+                )),
+            },
+            Some(other) => warnings.push(format!(
+                "\"submenu layout\" should be an integer, found {other}; using {}",
+                settings.submenu_layout.as_u8()
+            )),
+        }
+
         match map.get("bar size") {
             None => {}
             Some(Value::Number(n)) => match n
@@ -1506,6 +1554,7 @@ impl Settings {
             "language": self.language,
             "click feedback": self.click_feedback.as_u8(),
             "tooltip speed": self.tooltip_speed.as_u8(),
+            "submenu layout": self.submenu_layout.as_u8(),
             "bar size": self.bar_size.as_u8(),
             "tools bar size": self.tools_bar_size.as_u8(),
             "bar max items": self.bar_max_items,
@@ -1608,6 +1657,7 @@ impl Settings {
                 | "language code"
                 | "click feedback"
                 | "tooltip speed"
+                | "submenu layout"
         )
     }
 

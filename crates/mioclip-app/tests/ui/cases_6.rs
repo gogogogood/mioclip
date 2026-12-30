@@ -3401,3 +3401,221 @@ module.exports = {
 
     Ok(())
 }
+
+#[test]
+fn action_bar_vertical_submenu_shows_titles_cascades_and_triggers_action() -> Result<(), String> {
+    use mioclip_app::backend::{ActionOffer, MenuEntry};
+    use mioclip_app::ui::action_bar::{
+        ActionBarState, BarPlace, SelectionBarController, selection_bar_overlay_with_session,
+    };
+    use nsh_core::prelude::*;
+
+    let clicked = Arc::new(Mutex::new(Vec::<u32>::new()));
+    let clicked_cb = Arc::clone(&clicked);
+
+    let fid = register_test_fixture(move || {
+        let state = ActionBarState {
+            x: 160.0,
+            y: 40.0,
+            rev: 1,
+            place: BarPlace::Below,
+            work_area: Some([0.0, 0.0, 800.0, 500.0]),
+            is_tools_bar: false,
+            labels: vec![
+                ActionOffer {
+                    title: "Copy".into(),
+                    icon: Some("copy".into()),
+                    separator: false,
+                    deferred_wait: false,
+                    has_submenu: false,
+                    primary_action: false,
+                    submenu: Vec::new(),
+                },
+                ActionOffer {
+                    title: "Tools".into(),
+                    icon: Some("folder".into()),
+                    separator: false,
+                    deferred_wait: false,
+                    has_submenu: true,
+                    primary_action: false,
+                    submenu: vec![
+                        MenuEntry {
+                            id: 101,
+                            title: "Format JSON".into(),
+                            icon: Some("code".into()),
+                            separator: false,
+                            deferred_wait: false,
+                            primary_action: false,
+                            children: Vec::new(),
+                        },
+                        MenuEntry {
+                            id: 102,
+                            title: "More Case Tools".into(),
+                            icon: Some("folder".into()),
+                            separator: true,
+                            deferred_wait: false,
+                            primary_action: false,
+                            children: vec![MenuEntry {
+                                id: 201,
+                                title: "To Upper Case".into(),
+                                icon: Some("upper".into()),
+                                separator: false,
+                                deferred_wait: false,
+                                primary_action: false,
+                                children: Vec::new(),
+                            }],
+                        },
+                    ],
+                },
+            ],
+        };
+        let bar_state = signal(state);
+        let result_state = signal(None);
+        let open_path = signal(vec![1usize]);
+        let loading = signal(false);
+        let ctrl = SelectionBarController::default();
+        let cb_in = Arc::clone(&clicked_cb);
+        view()
+            .w(px(720.0))
+            .h(px(400.0))
+            .child(selection_bar_overlay_with_session(
+                bar_state,
+                result_state,
+                None,
+                None,
+                open_path,
+                loading,
+                ctrl,
+                || 1,
+                || 0,
+                || 1,
+                || 1,
+                || 1.0,
+                move |id| cb_in.lock().unwrap().push(id),
+                || {},
+                |_| {},
+                |_| {},
+                |_| {},
+                || {},
+            ))
+            .into_element()
+    });
+
+    let mut cfg = EngineConfig {
+        viewport: Size::new(Points(720.0), Points(400.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    };
+    cfg.environment.os = Os::Windows;
+    let mut app = Headless::start(cfg).expect("start vertical submenu test");
+
+    // Level 0 vertical menu shows full titles immediately
+    app.wait_for("id:dropdown-panel-0")?;
+    app.wait_for("text:/Format JSON/")?;
+    app.wait_for("text:/More Case Tools/")?;
+
+    // Open Level 1 nested submenu via right-click/hover (context_menu handler immediately expands)
+    app.right_click("id:menu-item-102")?;
+    app.wait_for("id:dropdown-panel-1")?;
+    app.wait_for("text:/To Upper Case/")?;
+
+    // Click leaf action -> dispatches exact id 201
+    app.press("id:menu-item-201")?;
+    app.settle();
+    assert_eq!(*clicked.lock().unwrap(), vec![201]);
+    Ok(())
+}
+
+#[test]
+fn action_toolbar_preview_respects_submenu_layout() -> Result<(), String> {
+    use mioclip_app::backend::{ActionOffer, MenuEntry};
+    use mioclip_app::ui::action_bar::action_toolbar_preview;
+    use nsh_core::prelude::*;
+
+    let make_actions = || {
+        vec![
+            ActionOffer {
+                title: "Copy".into(),
+                icon: Some("copy".into()),
+                separator: false,
+                deferred_wait: false,
+                has_submenu: false,
+                primary_action: false,
+                submenu: Vec::new(),
+            },
+            ActionOffer {
+                title: "Tools".into(),
+                icon: Some("folder".into()),
+                separator: false,
+                deferred_wait: false,
+                has_submenu: true,
+                primary_action: false,
+                submenu: vec![
+                    MenuEntry {
+                        id: 101,
+                        title: "Format JSON".into(),
+                        icon: Some("code".into()),
+                        separator: false,
+                        deferred_wait: false,
+                        primary_action: false,
+                        children: Vec::new(),
+                    },
+                    MenuEntry {
+                        id: 102,
+                        title: "More Case Tools".into(),
+                        icon: Some("folder".into()),
+                        separator: true,
+                        deferred_wait: false,
+                        primary_action: false,
+                        children: Vec::new(),
+                    },
+                ],
+            },
+        ]
+    };
+
+    for (layout, expect_vertical_titles) in [(1_u8, true), (0_u8, false)] {
+        let actions = make_actions();
+        let fid = register_test_fixture(move || {
+            view()
+                .w(px(720.0))
+                .h(px(400.0))
+                .items_center()
+                .justify_center()
+                .child(action_toolbar_preview(
+                    actions.clone(),
+                    || 1,
+                    || 0,
+                    || 1,
+                    move || layout,
+                    |_| {},
+                ))
+                .into_element()
+        });
+
+        let mut cfg = EngineConfig {
+            viewport: Size::new(Points(720.0), Points(400.0)),
+            ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+                id: fid,
+            }))
+        };
+        cfg.environment.os = Os::Windows;
+        let mut app = Headless::start(cfg).expect("start preview submenu layout test");
+
+        app.wait_for("label:Tools")?;
+        app.right_click("label:Tools")?;
+        app.wait_for("id:dropdown-panel-0")?;
+        app.settle();
+
+        let has_format = app.screen().matches("text:/Format JSON/")?;
+        let has_more = app.screen().matches("text:/More Case Tools/")?;
+        assert_eq!(
+            has_format && has_more,
+            expect_vertical_titles,
+            "submenu_layout={layout}: expected vertical titles={expect_vertical_titles}, got format={has_format}, more={has_more}"
+        );
+    }
+
+    Ok(())
+}

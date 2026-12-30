@@ -566,3 +566,252 @@ fn labeled_icon_helpers_and_widths_cover_all_modes() {
     );
     assert!(text_only < labeled_prefix);
 }
+
+#[test]
+fn vertical_submenu_layout_stacks_down_cascades_right_and_flips_on_edges() {
+    let sub_leaf = |id, title: &str, sep| MenuEntry {
+        id,
+        title: title.into(),
+        icon: Some("code".into()),
+        separator: sep,
+        deferred_wait: false,
+        primary_action: false,
+        children: Vec::new(),
+    };
+    let nested_folder = MenuEntry {
+        id: 20,
+        title: "More Formats".into(),
+        icon: Some("folder".into()),
+        separator: true,
+        deferred_wait: false,
+        primary_action: false,
+        children: vec![
+            sub_leaf(21, "Upper Case", false),
+            sub_leaf(22, "Lower Case", false),
+        ],
+    };
+    let state = ActionBarState {
+        x: 400.0,
+        y: 200.0,
+        rev: 1,
+        place: BarPlace::Below,
+        work_area: Some([0.0, 0.0, 1280.0, 720.0]),
+        is_tools_bar: false,
+        labels: vec![
+            ActionOffer {
+                title: "Copy".into(),
+                icon: Some("copy".into()),
+                separator: false,
+                deferred_wait: false,
+                has_submenu: false,
+                primary_action: false,
+                submenu: Vec::new(),
+            },
+            ActionOffer {
+                title: "Tools".into(),
+                icon: Some("folder".into()),
+                separator: false,
+                deferred_wait: false,
+                has_submenu: true,
+                primary_action: false,
+                submenu: vec![sub_leaf(10, "Translate", false), nested_folder],
+            },
+        ],
+    };
+
+    let lo = compute_overlay_layout_with_submenu(&state, &[1, 1], 1, 1.0, true);
+    assert_eq!(lo.panels.len(), 2);
+    let p0 = &lo.panels[0];
+    let p1 = &lo.panels[1];
+    assert!(p0.vertical);
+    assert!(!p0.opens_upward);
+    assert!(!p0.opens_left);
+    assert!((156.0..=248.0).contains(&p0.w), "p0.w={}", p0.w);
+    // 2 rows * 30px + 1 separator * 7px + 10px frame
+    assert_eq!(p0.h, 77.0);
+    assert!(p1.vertical);
+    assert!(!p1.opens_left);
+    assert!(
+        p1.x >= p0.x + p0.w,
+        "p1.x={} p0.right={}",
+        p1.x,
+        p0.x + p0.w
+    );
+    assert!(p1.y >= p0.y);
+
+    // Near right edge: nested Level 1 flips to the left of Level 0.
+    let near_right = ActionBarState {
+        x: 1200.0,
+        ..state.clone()
+    };
+    let lo_r = compute_overlay_layout_with_submenu(&near_right, &[1, 1], 1, 1.0, true);
+    assert!(lo_r.panels[1].opens_left);
+    assert!(
+        lo_r.panels[1].x + lo_r.panels[1].w <= lo_r.panels[0].x,
+        "expected left flip: p1.right={} p0.x={}",
+        lo_r.panels[1].x + lo_r.panels[1].w,
+        lo_r.panels[0].x
+    );
+
+    // Near bottom edge: Level 0 flips upward above main pill.
+    let near_bottom = ActionBarState { y: 670.0, ..state };
+    let lo_b = compute_overlay_layout_with_submenu(&near_bottom, &[1], 1, 1.0, true);
+    assert!(lo_b.panels[0].opens_upward);
+    assert!(lo_b.panels[0].y + lo_b.panels[0].h <= near_bottom.y as f32);
+}
+
+#[test]
+fn vertical_submenu_never_exceeds_work_area_or_overlaps_pill_in_tight_screens() {
+    let sub_leaf = |id, title: &str| MenuEntry {
+        id,
+        title: title.into(),
+        icon: Some("code".into()),
+        separator: false,
+        deferred_wait: false,
+        primary_action: false,
+        children: Vec::new(),
+    };
+    let assert_within_work_area = |panels: &[DropdownPanelRect], [wl, wt, wr, wb]: [f32; 4]| {
+        for p in panels {
+            assert!(
+                p.x >= wl + SCREEN_MARGIN - 0.01,
+                "panel {} left={} < min={}",
+                p.level,
+                p.x,
+                wl + SCREEN_MARGIN
+            );
+            assert!(
+                p.x + p.w <= wr - SCREEN_MARGIN + 0.01,
+                "panel {} right={} > max={}",
+                p.level,
+                p.x + p.w,
+                wr - SCREEN_MARGIN
+            );
+            assert!(
+                p.y >= wt + SCREEN_MARGIN - 0.01,
+                "panel {} top={} < min={}",
+                p.level,
+                p.y,
+                wt + SCREEN_MARGIN
+            );
+            assert!(
+                p.y + p.h <= wb - SCREEN_MARGIN + 0.01,
+                "panel {} bottom={} > max={}",
+                p.level,
+                p.y + p.h,
+                wb - SCREEN_MARGIN
+            );
+        }
+    };
+
+    // 1. Mid-screen tight vertical space: 18-item submenu shrinks to fit without overlapping pill.
+    let many_items: Vec<MenuEntry> = (0..18)
+        .map(|i| sub_leaf(100 + i, &format!("Very Long Action Entry #{i}")))
+        .collect();
+    let wa_short = [0.0, 0.0, 1024.0, 520.0];
+    let state_short = ActionBarState {
+        x: 500.0,
+        y: 250.0,
+        rev: 1,
+        place: BarPlace::Below,
+        work_area: Some(wa_short),
+        is_tools_bar: false,
+        labels: vec![ActionOffer {
+            title: "Tools".into(),
+            icon: Some("folder".into()),
+            separator: false,
+            deferred_wait: false,
+            has_submenu: true,
+            primary_action: false,
+            submenu: many_items,
+        }],
+    };
+    let lo_short = compute_overlay_layout_with_submenu(&state_short, &[0], 1, 1.0, true);
+    let p0 = &lo_short.panels[0];
+    let pill_top = lo_short.win_y + lo_short.pill_y;
+    let pill_bottom = pill_top + BarMetrics::for_size_scaled(1, 1.0).bar_h;
+    assert_within_work_area(&lo_short.panels, wa_short);
+    assert!(
+        p0.h < vertical_menu_height_for(&p0.items, BarMetrics::for_size_scaled(1, 1.0)),
+        "expected vertical menu to shrink and scroll, h={}",
+        p0.h
+    );
+    if p0.opens_upward {
+        assert!(
+            p0.y + p0.h <= pill_top,
+            "upward panel overlaps pill: p0.bottom={} pill_top={}",
+            p0.y + p0.h,
+            pill_top
+        );
+    } else {
+        assert!(
+            p0.y >= pill_bottom,
+            "downward panel overlaps pill: p0.top={} pill_bottom={}",
+            p0.y,
+            pill_bottom
+        );
+    }
+
+    // 2. 3-level cascade near right edge: Level 1 flips left, Level 2 keeps cascading left.
+    let deep_tree = ActionOffer {
+        title: "Root".into(),
+        icon: Some("folder".into()),
+        separator: false,
+        deferred_wait: false,
+        has_submenu: true,
+        primary_action: false,
+        submenu: vec![MenuEntry {
+            id: 1,
+            title: "Level 1 Folder".into(),
+            icon: Some("folder".into()),
+            separator: false,
+            deferred_wait: false,
+            primary_action: false,
+            children: vec![MenuEntry {
+                id: 2,
+                title: "Level 2 Folder".into(),
+                icon: Some("folder".into()),
+                separator: false,
+                deferred_wait: false,
+                primary_action: false,
+                children: vec![sub_leaf(3, "Leaf Action")],
+            }],
+        }],
+    };
+    let wa_right = [0.0, 0.0, 1280.0, 720.0];
+    let state_right = ActionBarState {
+        x: 1220.0,
+        y: 120.0,
+        rev: 1,
+        place: BarPlace::Below,
+        work_area: Some(wa_right),
+        is_tools_bar: false,
+        labels: vec![deep_tree.clone()],
+    };
+    let lo_deep = compute_overlay_layout_with_submenu(&state_right, &[0, 0, 0], 1, 1.0, true);
+    assert_eq!(lo_deep.panels.len(), 3);
+    assert!(lo_deep.panels[1].opens_left);
+    assert!(lo_deep.panels[2].opens_left);
+    assert!(
+        lo_deep.panels[2].x + lo_deep.panels[2].w <= lo_deep.panels[1].x,
+        "level 2 should stay left of level 1: l2.right={} l1.x={}",
+        lo_deep.panels[2].x + lo_deep.panels[2].w,
+        lo_deep.panels[1].x
+    );
+    assert_within_work_area(&lo_deep.panels, wa_right);
+
+    // 3. Ultra-narrow/short secondary monitor with negative coordinates: no clamp panic.
+    let wa_neg = [-1920.0, -400.0, -1620.0, -120.0];
+    let state_neg = ActionBarState {
+        x: -1650.0,
+        y: -240.0,
+        rev: 1,
+        place: BarPlace::Below,
+        work_area: Some(wa_neg),
+        is_tools_bar: false,
+        labels: vec![deep_tree],
+    };
+    let lo_neg = compute_overlay_layout_with_submenu(&state_neg, &[0, 0, 0], 1, 1.0, true);
+    assert_eq!(lo_neg.panels.len(), 3);
+    assert_within_work_area(&lo_neg.panels, wa_neg);
+}

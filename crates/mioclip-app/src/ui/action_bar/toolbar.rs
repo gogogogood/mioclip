@@ -606,13 +606,14 @@ pub fn action_toolbar(
     }
 }
 
-/// Interactive Overview toolbar preview supporting cascading horizontal folders/submenus,
+/// Interactive Overview toolbar preview supporting cascading folders/submenus,
 /// right-click primary+submenu actions, and confirmation pill feedback.
 pub fn action_toolbar_preview(
     actions: Vec<ActionOffer>,
     click_feedback: impl Fn() -> u8 + 'static,
     tooltip_speed: impl Fn() -> u8 + 'static,
     bar_size: impl Fn() -> u8 + 'static,
+    submenu_layout: impl Fn() -> u8 + 'static,
     on_press: impl Fn(usize) + 'static,
 ) -> View {
     let click_feedback: Rc<dyn Fn() -> u8> = Rc::new(click_feedback);
@@ -620,6 +621,7 @@ pub fn action_toolbar_preview(
         .unwrap_or_default()
         .delay_ms();
     let cur_bar_size = bar_size();
+    let vertical_submenu = submenu_layout() == 1;
     let metrics = BarMetrics::for_size(cur_bar_size);
     let on_press: Rc<dyn Fn(usize)> = Rc::new(on_press);
     let open_path = signal(Vec::<usize>::new());
@@ -819,7 +821,13 @@ pub fn action_toolbar_preview(
         .relative()
         .style_with(move |s| {
             let p = open_path.get();
-            let lo = compute_overlay_layout_for(&state_for_size, &p, cur_bar_size);
+            let lo = compute_overlay_layout_with_submenu(
+                &state_for_size,
+                &p,
+                cur_bar_size,
+                1.0,
+                vertical_submenu,
+            );
             let w = (lo.win_w - BAR_PAD_X * 2.0).max(metrics.bar_h);
             let h = (lo.win_h - BAR_PAD_TOP - BAR_PAD_BOTTOM).max(metrics.bar_h);
             s.w(px(w)).h(px(h))
@@ -829,7 +837,13 @@ pub fn action_toolbar_preview(
                 .absolute()
                 .style_with(move |s| {
                     let p = open_path.get();
-                    let lo = compute_overlay_layout_for(&state_for_pos, &p, cur_bar_size);
+                    let lo = compute_overlay_layout_with_submenu(
+                        &state_for_pos,
+                        &p,
+                        cur_bar_size,
+                        1.0,
+                        vertical_submenu,
+                    );
                     s.left(px(lo.pill_x - BAR_PAD_X))
                         .top(px(lo.pill_y - BAR_PAD_TOP))
                 })
@@ -849,7 +863,13 @@ pub fn action_toolbar_preview(
                 .zip(cur_path.iter())
                 .take_while(|(a, b)| a == b)
                 .count();
-            let layout = compute_overlay_layout_for(&state_for_drop, &cur_path, cur_bar_size);
+            let layout = compute_overlay_layout_with_submenu(
+                &state_for_drop,
+                &cur_path,
+                cur_bar_size,
+                1.0,
+                vertical_submenu,
+            );
             let mut layer = view()
                 .absolute()
                 .inset(px(0.0))

@@ -399,9 +399,15 @@ fn preferences_and_about_updater_full_flow() -> Result<(), String> {
     // Switch to the standalone 2nd tab: 触发与位置
     app.press("触发与位置")?;
     app.wait_for("长按时长")?;
+    app.press("label:动作条大小")?;
+    app.wait_for("舒适")?;
+    app.press("舒适")?;
     app.press("label:工具条大小")?;
     app.wait_for("舒适")?;
     app.press("舒适")?;
+    app.press("label:子菜单样式")?;
+    app.wait_for("竖向列表")?;
+    app.press("竖向列表")?;
     app.press("label:点击反馈")?;
     app.wait_for("关闭")?;
     app.press("关闭")?;
@@ -417,6 +423,16 @@ fn preferences_and_about_updater_full_flow() -> Result<(), String> {
             st.changes
                 .iter()
                 .any(|(k, v, en)| k == "barSize" && v == "2" && *en)
+        );
+        assert!(
+            st.changes
+                .iter()
+                .any(|(k, v, en)| k == "toolsBarSize" && v == "2" && *en)
+        );
+        assert!(
+            st.changes
+                .iter()
+                .any(|(k, v, en)| k == "submenuLayout" && v == "1" && *en)
         );
         assert!(
             st.changes

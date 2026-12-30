@@ -1430,6 +1430,43 @@ where
                         .justify_between()
                         .py_3()
                         .child(
+                            text(|| t_owned("Submenu layout"))
+                                .text_size(px(13.0))
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(dynamic({
+                            let gs_sl = gs_cfb.clone();
+                            let ch_sl = ch_cfb.clone();
+                            move || {
+                                let _ = crate::i18n::language();
+                                let gs_s = gs_sl.clone();
+                                let ch_s = ch_sl.clone();
+                                untracked(move || {
+                                    apple_select(
+                                        vec![
+                                            SelectItem::new("0", t_owned("Horizontal icons")),
+                                            SelectItem::new("1", t_owned("Vertical list")),
+                                        ],
+                                        move || {
+                                            SharedString::from(gs_s().submenu_layout.to_string())
+                                        },
+                                        move || t_owned("Submenu layout"),
+                                        false,
+                                        Some(140.0),
+                                        move |next| ch_s("submenuLayout", next, true),
+                                    )
+                                })
+                            }
+                        })),
+                )
+                .child(pref_divider())
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .py_3()
+                        .child(
                             text(|| t_owned("Click feedback"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),

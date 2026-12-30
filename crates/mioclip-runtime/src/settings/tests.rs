@@ -285,6 +285,7 @@ fn save_then_load_is_the_identity() {
         language_code: None,
         click_feedback: ClickFeedback::Off,
         tooltip_speed: TooltipSpeed::Fast,
+        submenu_layout: SubmenuLayout::Vertical,
         bar_size: BarSize::Large,
         tools_bar_size: BarSize::Compact,
         bar_max_items: 10,
@@ -1209,4 +1210,26 @@ fn language_code_validates_syncs_and_omits_when_empty() {
     let (bad_type, w_type) = Settings::from_value(&json!({ "language code": 42 }));
     assert_eq!(bad_type.language_code, None);
     assert_eq!(w_type.len(), 1);
+}
+
+#[test]
+fn submenu_layout_serializes_in_sync_and_falls_back_on_invalid() {
+    let def = Settings::default();
+    assert_eq!(def.submenu_layout, SubmenuLayout::Horizontal);
+    assert_eq!(def.submenu_layout.as_u8(), 0);
+    assert_eq!(def.to_value()["submenu layout"], json!(0));
+    assert_eq!(def.sync_value()["submenu layout"], json!(0));
+
+    let (vert, w_ok) = Settings::from_value(&json!({ "submenu layout": 1 }));
+    assert_eq!(vert.submenu_layout, SubmenuLayout::Vertical);
+    assert!(w_ok.is_empty());
+    assert_eq!(vert.sync_value()["submenu layout"], json!(1));
+
+    let (bad_num, w_num) = Settings::from_value(&json!({ "submenu layout": 9 }));
+    assert_eq!(bad_num.submenu_layout, SubmenuLayout::Horizontal);
+    assert_eq!(w_num.len(), 1);
+
+    let (bad_str, w_str) = Settings::from_value(&json!({ "submenu layout": "vertical" }));
+    assert_eq!(bad_str.submenu_layout, SubmenuLayout::Horizontal);
+    assert_eq!(w_str.len(), 1);
 }

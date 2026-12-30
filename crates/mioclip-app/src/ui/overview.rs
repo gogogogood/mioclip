@@ -207,6 +207,7 @@ where
                             } else {
                                 snap.bar_size
                             };
+                            let sl = snap.submenu_layout;
                             let max_items = snap.bar_max_items;
                             let actions = collapse_overflow_actions(
                                 &actions,
@@ -251,6 +252,7 @@ where
                                     move || cf,
                                     move || ts,
                                     move || bs,
+                                    move || sl,
                                     move |idx| on_act(idx),
                                 ))
                                 .into_element()

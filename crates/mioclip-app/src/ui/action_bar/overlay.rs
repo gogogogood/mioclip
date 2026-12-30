@@ -101,15 +101,197 @@ pub(super) fn dropdown_menu_panel(
     let panel_motion = motion();
     cleanup(move || panel_motion.stop());
     if animate && !reduce_motion() {
-        let from_y = if panel.opens_upward { 4.0 } else { -4.0 };
-        panel_motion.value(MotionChannel::Opacity).set(0.0);
-        panel_motion.value(MotionChannel::TranslateY).set(from_y);
-        let spec = MotionSpec::new(KeyframeTiming::new(95.0).easing(Easing::EaseOut))
-            .values(MotionChannel::Opacity, [0.0, 1.0])
-            .values(MotionChannel::TranslateY, [from_y, 0.0]);
-        let _ = panel_motion.play(spec);
+        if panel.vertical && level >= 1 {
+            let from_x = if panel.opens_left { 4.0 } else { -4.0 };
+            panel_motion.value(MotionChannel::Opacity).set(0.0);
+            panel_motion.value(MotionChannel::TranslateX).set(from_x);
+            let spec = MotionSpec::new(KeyframeTiming::new(95.0).easing(Easing::EaseOut))
+                .values(MotionChannel::Opacity, [0.0, 1.0])
+                .values(MotionChannel::TranslateX, [from_x, 0.0]);
+            let _ = panel_motion.play(spec);
+        } else {
+            let from_y = if panel.opens_upward { 4.0 } else { -4.0 };
+            panel_motion.value(MotionChannel::Opacity).set(0.0);
+            panel_motion.value(MotionChannel::TranslateY).set(from_y);
+            let spec = MotionSpec::new(KeyframeTiming::new(95.0).easing(Easing::EaseOut))
+                .values(MotionChannel::Opacity, [0.0, 1.0])
+                .values(MotionChannel::TranslateY, [from_y, 0.0]);
+            let _ = panel_motion.play(spec);
+        }
     } else {
         panel_motion.reset();
+    }
+
+    if panel.vertical {
+        let row_h = vertical_row_height_for(metrics);
+        let content_h = vertical_menu_content_height_for(&panel.items, metrics);
+        let needs_scroll = content_h > panel.h + 0.5;
+        let mut rows_col = view().w_full();
+        for (item_idx, entry) in panel.items.iter().enumerate() {
+            let has_children = !entry.children.is_empty();
+            let is_primary = entry.primary_action && has_children;
+            let is_pure_submenu = has_children && !is_primary;
+            let entry_id = entry.id;
+            let (inner_icon, _) = split_labeled_icon(entry.icon.as_deref());
+            let has_vis = entry_has_visual_icon(entry.icon.as_deref());
+            let inner_owned = inner_icon.map(str::to_owned);
+            let label_text = if entry.title.trim().is_empty() {
+                menu_entry_caption(entry)
+            } else {
+                entry.title.clone()
+            };
+            let title_ss = SharedString::from(label_text.clone());
+            let is_item_active = move || {
+                open_path.try_get().and_then(|p| p.get(level + 1).copied()) == Some(item_idx)
+            };
+            let on_act_item = on_action.clone();
+            let icon_el: AnyElement = if has_vis {
+                render_bar_glyph(
+                    inner_owned.as_deref(),
+                    (metrics.icon_size * 0.9).clamp(13.0, 18.0),
+                    IconName::Code,
+                )
+            } else if is_pure_submenu {
+                icon(
+                    IconName::Folder,
+                    (14.0 * metrics.scale).round(),
+                    1.8,
+                    move || theme().muted_foreground,
+                )
+                .into_element()
+            } else {
+                view().w(px(1.0)).into_element()
+            };
+            let row_btn = button()
+                .test_id(&format!("menu-item-{entry_id}"))
+                .accessibility_label(title_ss.clone())
+                .w_full()
+                .h(px(row_h))
+                .px(px(8.0 * metrics.scale))
+                .flex_row()
+                .items_center()
+                .gap(px(8.0 * metrics.scale))
+                .rounded(px(6.0 * metrics.scale))
+                .hover(|s| {
+                    s.bg(AdaptiveColor::new(
+                        rgb(0x000000).opacity(0.07),
+                        rgb(0xFFFFFF).opacity(0.12),
+                    ))
+                })
+                .active(move |s| {
+                    if is_pure_submenu {
+                        s
+                    } else {
+                        s.bg(AdaptiveColor::new(
+                            rgb(0x000000).opacity(0.13),
+                            rgb(0xFFFFFF).opacity(0.18),
+                        ))
+                    }
+                })
+                .style_when(is_item_active, |s| {
+                    s.bg(AdaptiveColor::new(
+                        rgb(0x000000).opacity(0.09),
+                        rgb(0xFFFFFF).opacity(0.15),
+                    ))
+                })
+                .on_mouse_enter(move |_: &MouseEvent| {
+                    let prev = untracked(|| open_path.try_get()).unwrap_or_default();
+                    let mut path = prev.clone();
+                    if path.len() > level + 1 {
+                        path.truncate(level + 1);
+                    }
+                    if has_children && !is_primary && path.len() == level + 1 {
+                        path.push(item_idx);
+                    }
+                    if path != prev {
+                        let _ = open_path.try_set(path);
+                    }
+                })
+                .on_press(move || {
+                    if is_pure_submenu {
+                        return;
+                    }
+                    let _ = open_path.try_set(Vec::new());
+                    on_act_item(entry_id);
+                })
+                .on_context_menu(move |_: &ContextMenuEvent| {
+                    if has_children {
+                        let prev = untracked(|| open_path.try_get()).unwrap_or_default();
+                        let mut path = prev.clone();
+                        if path.len() > level + 1 {
+                            path.truncate(level + 1);
+                        }
+                        if path.len() == level + 1 {
+                            path.push(item_idx);
+                        }
+                        if path != prev {
+                            let _ = open_path.try_set(path);
+                        }
+                    }
+                })
+                .child(
+                    view()
+                        .w(px(18.0 * metrics.scale))
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .child(icon_el),
+                )
+                .child(
+                    text(title_ss)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(12.5 * metrics.scale))
+                        .number_of_lines(1)
+                        .truncate()
+                        .text_color(move || theme().popover_foreground),
+                )
+                .child(has_children.then(|| {
+                    view().flex_shrink_0().child(icon(
+                        IconName::ChevronRight,
+                        12.0 * metrics.scale,
+                        1.8,
+                        move || theme().muted_foreground,
+                    ))
+                }));
+
+            if item_idx > 0 && entry.separator {
+                rows_col = rows_col.child(view().w_full().h(px(1.0)).my(px(3.0)).bg(
+                    AdaptiveColor::new(rgb(0x000000).opacity(0.09), rgb(0xFFFFFF).opacity(0.12)),
+                ));
+            }
+            rows_col = rows_col.child(row_btn);
+        }
+
+        let body: AnyElement = if needs_scroll {
+            scroll()
+                .w_full()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(rows_col)
+                .into_element()
+        } else {
+            rows_col.into_element()
+        };
+        return view()
+            .test_id(&format!("dropdown-panel-{level}"))
+            .w(px(panel.w))
+            .h(px(panel.h))
+            .p(px(4.0))
+            .rounded(px(10.0 * metrics.scale))
+            .bg(AdaptiveColor::new(
+                rgb(0xFFFFFF).opacity(0.97),
+                rgb(0x242426).opacity(0.96),
+            ))
+            .border_1()
+            .border_color(AdaptiveColor::new(
+                rgb(0x000000).opacity(0.09),
+                rgb(0xFFFFFF).opacity(0.14),
+            ))
+            .shadow_xl()
+            .overflow_hidden()
+            .bind_motion(&panel_motion)
+            .child(body);
     }
 
     let mut pill = view()
@@ -336,6 +518,7 @@ pub fn selection_bar_overlay_with_session(
     controller: SelectionBarController,
     click_feedback: impl Fn() -> u8 + 'static,
     tooltip_speed: impl Fn() -> u8 + 'static,
+    submenu_layout: impl Fn() -> u8 + 'static,
     bar_size: impl Fn() -> u8 + 'static,
     ui_scale: impl Fn() -> f32 + 'static,
     on_action: impl Fn(u32) + 'static,
@@ -356,6 +539,7 @@ pub fn selection_bar_overlay_with_session(
         controller,
         click_feedback,
         tooltip_speed,
+        submenu_layout,
         bar_size,
         ui_scale,
         on_action,
@@ -398,6 +582,7 @@ pub fn selection_bar_overlay_with_ui(
         controller,
         click_feedback,
         tooltip_speed,
+        || 0,
         bar_size,
         ui_scale,
         on_action,
@@ -421,6 +606,7 @@ fn selection_bar_overlay_inner(
     controller: SelectionBarController,
     click_feedback: impl Fn() -> u8 + 'static,
     tooltip_speed: impl Fn() -> u8 + 'static,
+    submenu_layout: impl Fn() -> u8 + 'static,
     bar_size: impl Fn() -> u8 + 'static,
     ui_scale: impl Fn() -> f32 + 'static,
     on_action: impl Fn(u32) + 'static,
@@ -432,6 +618,7 @@ fn selection_bar_overlay_inner(
 ) -> View {
     let click_feedback: Rc<dyn Fn() -> u8> = Rc::new(click_feedback);
     let tooltip_speed: Rc<dyn Fn() -> u8> = Rc::new(tooltip_speed);
+    let submenu_layout: Rc<dyn Fn() -> u8> = Rc::new(submenu_layout);
     let bar_size: Rc<dyn Fn() -> u8> = Rc::new(bar_size);
     let ui_scale: Rc<dyn Fn() -> f32> = Rc::new(ui_scale);
     let on_action: Rc<dyn Fn(u32)> = Rc::new(on_action);
@@ -755,6 +942,7 @@ fn selection_bar_overlay_inner(
             .otherwise(move || {
                 let cf = click_feedback.clone();
                 let ts = tooltip_speed.clone();
+                let sl = submenu_layout.clone();
                 let bs = bar_size.clone();
                 let sc_fn = ui_scale.clone();
                 let cb = on_action.clone();
@@ -862,6 +1050,7 @@ fn selection_bar_overlay_inner(
                     }
                     let current = actions.get();
                     let cur_bar_size = bs();
+                    let vertical_submenu = sl() == 1;
                     let metrics = BarMetrics::for_size_scaled(cur_bar_size, cur_scale);
                     let tip_delay_ms = mioclip_runtime::settings::TooltipSpeed::from_u8(ts())
                         .unwrap_or_default()
@@ -985,11 +1174,12 @@ fn selection_bar_overlay_inner(
 
                         let layout_memo = computed(move || {
                             let p = open_path.get();
-                            Rc::new(compute_overlay_layout_scaled(
+                            Rc::new(compute_overlay_layout_with_submenu(
                                 &current_for_layout,
                                 &p,
                                 cur_bar_size,
                                 cur_scale,
+                                vertical_submenu,
                             ))
                         });
                         let pill_holder = view()

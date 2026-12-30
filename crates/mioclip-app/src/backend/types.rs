@@ -366,6 +366,8 @@ pub struct AppSnapshot {
     pub click_feedback: u8,
     #[serde(default = "default_tooltip_speed")]
     pub tooltip_speed: u8,
+    #[serde(default)]
+    pub submenu_layout: u8,
     #[serde(default = "default_bar_size")]
     pub bar_size: u8,
     #[serde(default = "default_bar_size")]
@@ -503,6 +505,7 @@ impl Default for AppSnapshot {
             appearance: 0,
             click_feedback: 1,
             tooltip_speed: 3,
+            submenu_layout: 0,
             bar_size: 1,
             tools_bar_size: 1,
             bar_max_items: 0,

@@ -809,6 +809,7 @@ impl Model {
             appearance: self.prefs.theme,
             click_feedback: self.prefs.click_feedback.as_u8(),
             tooltip_speed: self.prefs.tooltip_speed.as_u8(),
+            submenu_layout: self.prefs.submenu_layout.as_u8(),
             bar_size: self.prefs.bar_size.as_u8(),
             tools_bar_size: self.prefs.tools_bar_size.as_u8(),
             bar_max_items: self.prefs.bar_max_items,
@@ -1184,6 +1185,14 @@ impl Model {
                     .and_then(mioclip_runtime::settings::TooltipSpeed::from_u8)
                     .ok_or("Invalid preference")?;
                 next.tooltip_speed = speed;
+            }
+            "submenuLayout" => {
+                let layout = value
+                    .parse::<u8>()
+                    .ok()
+                    .and_then(mioclip_runtime::settings::SubmenuLayout::from_u8)
+                    .ok_or("Invalid preference")?;
+                next.submenu_layout = layout;
             }
             "barSize" => {
                 let size = value

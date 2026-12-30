@@ -109,6 +109,7 @@ pub(crate) fn sample_snapshot() -> AppSnapshot {
         appearance: 1,
         click_feedback: 1,
         tooltip_speed: 2,
+        submenu_layout: 0,
         bar_size: 1,
         tools_bar_size: 1,
         bar_max_items: 0,
@@ -465,6 +466,7 @@ impl AppBackend for MockBackend {
             "barSize" => st.snapshot.bar_size = value.parse().unwrap_or(1),
             "toolsBarSize" => st.snapshot.tools_bar_size = value.parse().unwrap_or(1),
             "barMaxItems" => st.snapshot.bar_max_items = value.parse().unwrap_or(0),
+            "submenuLayout" => st.snapshot.submenu_layout = value.parse().unwrap_or(0),
             "uiScale" => st.snapshot.ui_scale = value.parse().unwrap_or(0),
             "cloudProvider" => st.snapshot.cloud_provider = value.parse().unwrap_or(0),
             "language" => match value {
