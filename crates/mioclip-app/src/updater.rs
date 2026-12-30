@@ -518,6 +518,11 @@ impl UpdaterController {
                         return;
                     }
                     if i + 1 == total_feeds {
+                        tracing::warn!(
+                            source = name,
+                            error = %err,
+                            "update check failed across all feeds"
+                        );
                         let _ = self.error.try_set(SharedString::from(err));
                     }
                 }
@@ -623,6 +628,11 @@ impl UpdaterController {
                             break;
                         }
                         if i + 1 == total_feeds {
+                            tracing::warn!(
+                                source = name,
+                                version = %update.version,
+                                "update download aborted: release changed across all feeds"
+                            );
                             let _ = self.error.try_set(SharedString::from("Release changed"));
                         }
                         continue;
@@ -633,6 +643,12 @@ impl UpdaterController {
                             break;
                         }
                         if i + 1 == total_feeds {
+                            tracing::warn!(
+                                source = name,
+                                version = %update.version,
+                                error = %e,
+                                "update re-check failed across all feeds"
+                            );
                             let _ = self.error.try_set(SharedString::from(e));
                         }
                         continue;
@@ -672,6 +688,12 @@ impl UpdaterController {
                         break;
                     }
                     if i + 1 == total_feeds {
+                        tracing::warn!(
+                            source = name,
+                            version = %update.version,
+                            error = %e,
+                            "update download failed across all feeds"
+                        );
                         let _ = self.error.try_set(SharedString::from(e));
                     }
                 }
@@ -713,6 +735,7 @@ impl UpdaterController {
             return;
         };
         if let Err(err) = driver.install_and_restart().await {
+            tracing::error!(error = %err, "update install_and_restart failed");
             let _ = self.error.try_set(SharedString::from(err));
             let _ = self.phase.try_set(UpdatePhase::Ready);
         }

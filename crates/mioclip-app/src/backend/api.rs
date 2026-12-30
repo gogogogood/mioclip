@@ -116,6 +116,36 @@ pub trait AppBackend: Send + Sync + 'static {
     fn open_diagnostic_log(&self) -> Result<(), String> {
         Ok(())
     }
+    /// Whether a non-empty previous-session rotated diagnostic log exists.
+    fn has_previous_diagnostic_log(&self) -> bool {
+        false
+    }
+    /// Read a filtered tail window of the previous-session diagnostic log file.
+    fn read_previous_diagnostic_log(
+        &self,
+        _max_bytes: usize,
+        _min_level: Option<&str>,
+        _scope: Option<&str>,
+        _query: Option<&str>,
+    ) -> Result<mioclip_core::diag_log::DiagnosticLogPage, String> {
+        Ok(mioclip_core::diag_log::DiagnosticLogPage {
+            path: String::new(),
+            total_bytes: 0,
+            loaded_bytes: 0,
+            start_offset: 0,
+            has_more: false,
+            truncated_by_line_cap: false,
+            lines: Vec::new(),
+        })
+    }
+    /// Remove the previous-session diagnostic log file.
+    fn clear_previous_diagnostic_log(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Open the previous-session diagnostic log file (or its parent folder) with the system handler.
+    fn open_previous_diagnostic_log(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// Statelessly dispatches a declarative card UI event back into its owning extension.
     fn dispatch_ui_event(
         &self,

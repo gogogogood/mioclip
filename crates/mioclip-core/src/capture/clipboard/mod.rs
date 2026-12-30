@@ -619,7 +619,7 @@ pub(super) fn read_auto_copy(
                         GetWindowThreadProcessId(hwnd, Some(&mut source));
                         GetWindowThreadProcessId(owner, Some(&mut writer));
                         if writer == 0 || source != writer {
-                            tracing::debug!(
+                            tracing::warn!(
                                 before_seq = trigger.clipboard_sequence,
                                 locked_seq,
                                 source_pid = source,

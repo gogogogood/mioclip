@@ -184,23 +184,40 @@ pub fn config_path_in(dir: &Path) -> PathBuf {
 
 pub fn load_from(dir: &Path) -> CloudSyncConfig {
     let path = config_path_in(dir);
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return CloudSyncConfig::default();
+    let raw = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CloudSyncConfig::default(),
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "failed to read cloud sync config");
+            return CloudSyncConfig::default();
+        }
     };
-    serde_json::from_str::<CloudSyncConfig>(&raw).unwrap_or_default()
+    match serde_json::from_str::<CloudSyncConfig>(&raw) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "cloud sync config is not valid JSON");
+            CloudSyncConfig::default()
+        }
+    }
 }
 
 pub fn save_to(dir: &Path, cfg: &CloudSyncConfig) -> Result<(), String> {
     let path = config_path_in(dir);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("无法创建配置目录: {e}"))?;
+    let res = (|| -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("无法创建配置目录: {e}"))?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        let text =
+            serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化云同步配置失败: {e}"))?;
+        fs::write(&tmp, text).map_err(|e| format!("写入云同步配置失败: {e}"))?;
+        fs::rename(&tmp, &path).map_err(|e| format!("保存云同步配置失败: {e}"))?;
+        Ok(())
+    })();
+    if let Err(ref e) = res {
+        tracing::error!(path = %path.display(), error = %e, "failed to save cloud sync config");
     }
-    let tmp = path.with_extension("json.tmp");
-    let text =
-        serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化云同步配置失败: {e}"))?;
-    fs::write(&tmp, text).map_err(|e| format!("写入云同步配置失败: {e}"))?;
-    fs::rename(&tmp, &path).map_err(|e| format!("保存云同步配置失败: {e}"))?;
-    Ok(())
+    res
 }
 
 #[cfg(test)]

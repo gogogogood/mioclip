@@ -1,8 +1,10 @@
-//! Always-on bounded single-file diagnostic logger stored under `<local_dir>/diagnostic.log`.
+//! Always-on bounded diagnostic logger stored under `<local_dir>/diagnostic.log` (with one
+//! rotated previous non-empty session retained as `diagnostic.prev.log`).
 //!
 //! Defenses against bloat and runaway extension loops:
-//! 1. Single file overwritten fresh on each app launch, with a strict 5 MiB per-session cap
-//!    (drops the file handle once hit so later writes are O(1) no-ops with zero disk I/O).
+//! 1. Fresh log per app launch (rotating the last non-empty session to `diagnostic.prev.log`),
+//!    with a strict 5 MiB cap per file (≤ 10 MiB total across current + previous; drops the
+//!    file handle once hit so later writes are O(1) no-ops with zero disk I/O).
 //! 2. Per-scope sliding-window rate limiting (`60` entries per `10s`) with a single summary
 //!    warning when a window rolls over, plus a bounded scope table (`256` scopes max).
 //! 3. Consecutive identical-entry collapsing within each scope (`... (repeated N times)`).
@@ -430,19 +432,48 @@ fn format_utc_timestamp() -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
-/// Initializes (truncates fresh) `<local_dir>/diagnostic.log` and sets it as the active
-/// primary diagnostic log file for this process.
+/// Derives the previous-session rotated log path (e.g. `diagnostic.log` -> `diagnostic.prev.log`).
+pub fn previous_log_path(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("diagnostic");
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => path.with_file_name(format!("{stem}.prev.{ext}")),
+        _ => path.with_file_name(format!("{stem}.prev")),
+    }
+}
+
+fn rotate_previous_log(path: &Path) {
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if meta.len() == 0 {
+        let _ = fs::remove_file(path);
+        return;
+    }
+    let prev = previous_log_path(path);
+    let _ = fs::remove_file(&prev);
+    if fs::rename(path, &prev).is_err() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Initializes `<local_dir>/diagnostic.log`, rotating any previous non-empty session to
+/// `<local_dir>/diagnostic.prev.log`, and sets it as the active primary log for this process.
 pub fn init_for_local_dir(local_dir: &Path) -> PathBuf {
     init_for_path(local_dir.join("diagnostic.log"))
 }
 
-/// Prepares `<local_dir>/diagnostic.log` lazily: deletes any stale file from a previous
-/// session and waits until the first real entry is written before creating the file.
+/// Prepares `<local_dir>/diagnostic.log` lazily: rotates any non-empty file from the previous
+/// session to `*.prev.log` (preserving an older `*.prev.log` if the last session stayed empty)
+/// and waits until the first real entry is written before creating the new file.
 pub fn init_for_path(path: PathBuf) -> PathBuf {
     if let Ok(mut guard) = registry().lock() {
         guard.primary_path = Some(path.clone());
         guard.writers.remove(&path);
-        let _ = fs::remove_file(&path);
+        rotate_previous_log(&path);
         let writer = DiagLogWriter::new(path.clone(), MAX_DIAGNOSTIC_LOG_BYTES);
         guard.writers.insert(path.clone(), writer);
         bump_revision();
@@ -612,6 +643,7 @@ pub fn read_log_tail(
 
             let level_ok = entry_rank >= min_rank;
             let scope_ok = match scope_needle.as_deref() {
+                Some("mioclip") => !entry_scope.to_ascii_lowercase().starts_with("ext:"),
                 Some(s) => entry_scope.eq_ignore_ascii_case(s),
                 None => true,
             };
@@ -975,8 +1007,13 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    static GLOBAL_LOG_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn log_entry_is_lazy_and_gates_info_debug_behind_verbose() {
+        let _guard = GLOBAL_LOG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let dir = temp_dir("lazy_verbose");
         let log_path = dir.join("diagnostic.log");
         init_for_path(log_path.clone());
@@ -1007,6 +1044,72 @@ mod tests {
 
         let after_verbose = fs::read_to_string(&log_path).unwrap();
         assert!(after_verbose.contains("captured info"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_log_tail_mioclip_scope_includes_all_system_scopes_and_excludes_extensions() {
+        let dir = temp_dir("sys_scope");
+        let log_path = dir.join("diagnostic.log");
+        let mut writer = DiagLogWriter::new(log_path.clone(), MAX_DIAGNOSTIC_LOG_BYTES);
+        writer.open_fresh().unwrap();
+
+        writer.write_entry("WARN", "mioclip", "core warning");
+        writer.write_entry("WARN", "secret", "dpapi fallback");
+        writer.write_entry("WARN", "capture", "clipboard busy");
+        writer.write_entry("WARN", "ext:alpha", "extension warning");
+
+        let sys_only = read_log_tail(
+            &log_path,
+            DEFAULT_LOG_READ_BYTES,
+            Some("warn"),
+            Some("mioclip"),
+            None,
+        )
+        .unwrap();
+        let scopes: Vec<&str> = sys_only.lines.iter().map(|l| l.scope.as_str()).collect();
+        assert_eq!(scopes, vec!["mioclip", "secret", "capture"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn init_for_path_rotates_non_empty_log_to_prev_and_preserves_prev_across_empty_restarts() {
+        let _guard = GLOBAL_LOG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("rotate_prev");
+        let log_path = dir.join("diagnostic.log");
+        let prev_path = previous_log_path(&log_path);
+        assert_eq!(prev_path, dir.join("diagnostic.prev.log"));
+
+        // Session 1: write a warning so diagnostic.log is non-empty.
+        init_for_path(log_path.clone());
+        warn("mioclip", "session 1 warning");
+        flush_log_file(&log_path);
+        assert!(log_path.exists());
+
+        // Session 2: rotates session 1 into diagnostic.prev.log; session 2 itself stays empty.
+        init_for_path(log_path.clone());
+        assert!(!log_path.exists());
+        assert!(prev_path.exists());
+        let prev_after_s2 = fs::read_to_string(&prev_path).unwrap();
+        assert!(prev_after_s2.contains("session 1 warning"));
+
+        // Session 3 (after empty session 2): existing diagnostic.prev.log must remain intact.
+        init_for_path(log_path.clone());
+        assert!(prev_path.exists());
+        let prev_after_s3 = fs::read_to_string(&prev_path).unwrap();
+        assert!(prev_after_s3.contains("session 1 warning"));
+
+        // Session 3 writes a new warning -> Session 4 rotates it over session 1.
+        warn("mioclip", "session 3 warning");
+        flush_log_file(&log_path);
+        init_for_path(log_path.clone());
+        let prev_after_s4 = fs::read_to_string(&prev_path).unwrap();
+        assert!(prev_after_s4.contains("session 3 warning"));
+        assert!(!prev_after_s4.contains("session 1 warning"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -570,7 +570,17 @@ mod platform {
                     }
 
                     let mut msg = MSG::default();
-                    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+                    loop {
+                        let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
+                        if ret <= 0 {
+                            if ret < 0 {
+                                tracing::warn!(
+                                    error = %std::io::Error::last_os_error(),
+                                    "clipboard monitor GetMessageW exited with error"
+                                );
+                            }
+                            break;
+                        }
                         let _ = unsafe { TranslateMessage(&msg) };
                         unsafe { DispatchMessageW(&msg) };
                     }
@@ -586,10 +596,12 @@ mod platform {
                     handle: Some(handle),
                 }),
                 Ok(Err(e)) => {
+                    tracing::error!(error = %e, "clipboard monitor failed to start");
                     let _ = handle.join();
                     Err(e)
                 }
                 Err(_) => {
+                    tracing::error!("clipboard monitor thread exited before startup");
                     let _ = handle.join();
                     Err(anyhow::anyhow!(
                         "clipboard monitor thread exited before startup"

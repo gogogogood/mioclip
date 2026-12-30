@@ -83,14 +83,13 @@ pub fn protect_named_secret(account: &str, plain: &str) -> String {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = account;
         match win_dpapi::protect(plain.as_bytes(), None) {
             Ok(cipher) => {
                 let encoded = base64::engine::general_purpose::STANDARD.encode(cipher);
                 format!("{DPAPI_PREFIX}{encoded}")
             }
             Err(e) => {
-                tracing::warn!("DPAPI protection failed, keeping plaintext: {e}");
+                tracing::warn!(account, error = %e, "DPAPI protection failed, keeping plaintext");
                 plain.to_string()
             }
         }
@@ -106,7 +105,7 @@ pub fn protect_named_secret(account: &str, plain: &str) -> String {
         match mac_keychain::store(&key_id, &encoded) {
             Ok(()) => format!("{KEYCHAIN_PREFIX}{key_id}"),
             Err(e) => {
-                tracing::warn!("Keychain protection failed, keeping plaintext: {e}");
+                tracing::warn!(account, error = %e, "Keychain protection failed, keeping plaintext");
                 plain.to_string()
             }
         }
@@ -117,7 +116,7 @@ pub fn protect_named_secret(account: &str, plain: &str) -> String {
         match linux_secret_service::store(&key_id, plain) {
             Ok(()) => format!("{SECRET_SERVICE_PREFIX}{key_id}"),
             Err(e) => {
-                tracing::warn!("Secret Service protection failed, keeping plaintext: {e}");
+                tracing::warn!(account, error = %e, "Secret Service protection failed, keeping plaintext");
                 plain.to_string()
             }
         }
@@ -226,13 +225,15 @@ pub fn protect_scoped_secret(scope: &str, account: &str, plain: &str) -> Result<
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = account;
         match win_dpapi::protect(plain.as_bytes(), Some(scope.as_bytes())) {
             Ok(cipher) => {
                 let encoded = base64::engine::general_purpose::STANDARD.encode(cipher);
                 Ok(format!("{DPAPI_SCOPED_PREFIX}{encoded}"))
             }
-            Err(e) => Err(format!("scoped DPAPI protection failed: {e}")),
+            Err(e) => {
+                tracing::warn!(scope, account, error = %e, "scoped DPAPI protection failed");
+                Err(format!("scoped DPAPI protection failed: {e}"))
+            }
         }
     }
     #[cfg(target_os = "macos")]
@@ -245,7 +246,10 @@ pub fn protect_scoped_secret(scope: &str, account: &str, plain: &str) -> Result<
         );
         match mac_keychain::store(&key_id, &encoded) {
             Ok(()) => Ok(format!("{KEYCHAIN_PREFIX}{key_id}")),
-            Err(e) => Err(format!("scoped Keychain protection failed: {e}")),
+            Err(e) => {
+                tracing::warn!(scope, account, error = %e, "scoped Keychain protection failed");
+                Err(format!("scoped Keychain protection failed: {e}"))
+            }
         }
     }
     #[cfg(target_os = "linux")]
@@ -253,12 +257,19 @@ pub fn protect_scoped_secret(scope: &str, account: &str, plain: &str) -> Result<
         let key_id = format!("{}:{}", sanitize_scope(scope), key_id_for(account, plain));
         match linux_secret_service::store(&key_id, plain) {
             Ok(()) => Ok(format!("{SECRET_SERVICE_PREFIX}{key_id}")),
-            Err(e) => Err(format!("scoped Secret Service protection failed: {e}")),
+            Err(e) => {
+                tracing::warn!(scope, account, error = %e, "scoped Secret Service protection failed");
+                Err(format!("scoped Secret Service protection failed: {e}"))
+            }
         }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
-        let _ = (scope, account);
+        tracing::warn!(
+            scope,
+            account,
+            "OS-backed secret storage is unavailable on this platform"
+        );
         Err("OS-backed secret storage is unavailable on this platform".to_string())
     }
 }
@@ -272,11 +283,27 @@ pub fn unprotect_scoped_secret(scope: &str, stored: &str) -> Option<String> {
     if let Some(_encoded) = stored.strip_prefix(DPAPI_SCOPED_PREFIX) {
         #[cfg(target_os = "windows")]
         {
-            let cipher = base64::engine::general_purpose::STANDARD
-                .decode(_encoded.trim())
-                .ok()?;
-            let plain = win_dpapi::unprotect(&cipher, Some(scope.as_bytes())).ok()?;
-            String::from_utf8(plain).ok()
+            let cipher = match base64::engine::general_purpose::STANDARD.decode(_encoded.trim()) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    tracing::warn!(scope, error = %e, "invalid base64 in scoped DPAPI secret");
+                    return None;
+                }
+            };
+            let plain = match win_dpapi::unprotect(&cipher, Some(scope.as_bytes())) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    tracing::warn!(scope, error = %e, "scoped DPAPI decryption failed");
+                    return None;
+                }
+            };
+            match String::from_utf8(plain) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    tracing::warn!(scope, error = %e, "scoped DPAPI secret is not valid UTF-8");
+                    None
+                }
+            }
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -290,14 +317,31 @@ pub fn unprotect_scoped_secret(scope: &str, stored: &str) -> Option<String> {
             let expected_prefix = format!("{}:", sanitize_scope(scope));
             let trimmed = _key_id.trim();
             if !trimmed.starts_with(&expected_prefix) {
+                tracing::warn!(scope, "scoped Keychain secret prefix mismatch");
                 return None;
             }
-            let raw = mac_keychain::load(trimmed).ok()?;
+            let raw = match mac_keychain::load(trimmed) {
+                Ok(val) => val,
+                Err(e) => {
+                    tracing::warn!(scope, error = %e, "scoped Keychain lookup failed");
+                    return None;
+                }
+            };
             if let Some(b64) = raw.strip_prefix("b64:") {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(b64.trim())
-                    .ok()?;
-                String::from_utf8(bytes).ok()
+                let bytes = match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        tracing::warn!(scope, error = %e, "invalid base64 in scoped Keychain secret");
+                        return None;
+                    }
+                };
+                match String::from_utf8(bytes) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        tracing::warn!(scope, error = %e, "scoped Keychain secret is not valid UTF-8");
+                        None
+                    }
+                }
             } else {
                 Some(raw)
             }
@@ -313,9 +357,16 @@ pub fn unprotect_scoped_secret(scope: &str, stored: &str) -> Option<String> {
             let expected_prefix = format!("{}:", sanitize_scope(scope));
             let trimmed = _key_id.trim();
             if !trimmed.starts_with(&expected_prefix) {
+                tracing::warn!(scope, "scoped Secret Service secret prefix mismatch");
                 return None;
             }
-            linux_secret_service::load(trimmed).ok()
+            match linux_secret_service::load(trimmed) {
+                Ok(val) => Some(val),
+                Err(e) => {
+                    tracing::warn!(scope, error = %e, "scoped Secret Service lookup failed");
+                    None
+                }
+            }
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -325,7 +376,7 @@ pub fn unprotect_scoped_secret(scope: &str, stored: &str) -> Option<String> {
     } else {
         // Reject unprefixed plaintext so tampered or legacy unencrypted values
         // can never masquerade as scoped encrypted secrets.
-        let _ = scope;
+        tracing::warn!(scope, "rejected unprefixed scoped secret value");
         None
     }
 }
@@ -408,6 +459,8 @@ mod win_dpapi {
         ) -> i32;
 
         fn LocalFree(h_mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+
+        fn GetLastError() -> u32;
     }
 
     const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
@@ -441,7 +494,9 @@ mod win_dpapi {
             )
         };
         if ok == 0 || out_blob.pb_data.is_null() {
-            return Err("CryptProtectData failed".into());
+            // SAFETY: GetLastError reads the calling thread's last-error code.
+            let code = unsafe { GetLastError() };
+            return Err(format!("CryptProtectData failed (code=0x{code:08x})"));
         }
         // SAFETY: out_blob.pb_data points to cb_data valid bytes allocated by crypt32.
         let result = unsafe {
@@ -482,7 +537,9 @@ mod win_dpapi {
             )
         };
         if ok == 0 || out_blob.pb_data.is_null() {
-            return Err("CryptUnprotectData failed".into());
+            // SAFETY: GetLastError reads the calling thread's last-error code.
+            let code = unsafe { GetLastError() };
+            return Err(format!("CryptUnprotectData failed (code=0x{code:08x})"));
         }
         // SAFETY: out_blob.pb_data points to cb_data valid bytes allocated by crypt32.
         let result = unsafe {

@@ -1994,6 +1994,7 @@ mod platform {
                             ),
                         );
                         tracing::warn!(
+                            diag_logged = true,
                             x = scr.cg_x,
                             y = scr.cg_y,
                             w = scr.cg_w,
@@ -2102,7 +2103,7 @@ mod platform {
                     "ocr",
                     &format!("dim-overlay capture failed, falling back to screencapture -i: {err}"),
                 );
-                tracing::warn!(error = %err, "dim-overlay capture failed, falling back to screencapture -i");
+                tracing::warn!(diag_logged = true, error = %err, "dim-overlay capture failed, falling back to screencapture -i");
                 capture_via_screencapture_cli(dest_dir)
             }
         }
@@ -2273,15 +2274,26 @@ mod platform {
 }
 
 pub(crate) fn capture_screen_region(dest_dir: &Path) -> Result<Option<ClipboardImageInfo>, String> {
-    let _guard = acquire_capture_guard()?;
-    platform::capture_screen_region(dest_dir)
+    let _guard = acquire_capture_guard().inspect_err(|e| {
+        tracing::warn!(error = %e, "screen region capture failed");
+    })?;
+    platform::capture_screen_region(dest_dir).inspect_err(|e| {
+        tracing::warn!(error = %e, "screen region capture failed");
+    })
 }
 
 pub(crate) fn recognize_ocr(
     image_path: &Path,
     language: Option<&str>,
 ) -> Result<OcrResult, String> {
-    platform::recognize_ocr(image_path, language)
+    platform::recognize_ocr(image_path, language).inspect_err(|e| {
+        tracing::warn!(
+            path = %image_path.display(),
+            language = ?language,
+            error = %e,
+            "OCR recognition failed"
+        );
+    })
 }
 
 #[cfg(test)]

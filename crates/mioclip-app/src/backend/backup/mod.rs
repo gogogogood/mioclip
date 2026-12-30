@@ -166,163 +166,219 @@ pub fn save_config(input: SaveCloudSyncInput) -> Result<CloudSyncPublicConfig, S
     Ok(cfg.to_public())
 }
 
+fn log_backup_err<T>(op: &str, provider: &str, res: Result<T, String>) -> Result<T, String> {
+    if let Err(ref e) = res {
+        tracing::warn!(op, provider, error = %e, "backup operation failed");
+    }
+    res
+}
+
 pub fn export_local(path: &str, include_secrets: bool) -> Result<BackupSummary, String> {
-    let dir = require_config_dir()?;
-    let target = Path::new(path.trim());
-    if path.trim().is_empty() {
-        return Err("请选择导出文件路径".into());
-    }
-    let (zip_bytes, mut summary) = {
-        let model = MODEL.lock().unwrap();
-        let subs_count = model.subs.subscription_count();
-        archive::create_backup_bytes(&dir, &model.prefs, subs_count, include_secrets)?
-    };
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败: {e}"))?;
-    }
-    let tmp = target.with_extension("zip.tmp");
-    fs::write(&tmp, &zip_bytes).map_err(|e| format!("写入备份文件失败: {e}"))?;
-    fs::rename(&tmp, target).map_err(|e| format!("保存备份文件失败: {e}"))?;
-    summary.saved_path = Some(target.to_string_lossy().into_owned());
-    Ok(summary)
+    log_backup_err(
+        "export",
+        "local",
+        (|| {
+            let dir = require_config_dir()?;
+            let target = Path::new(path.trim());
+            if path.trim().is_empty() {
+                return Err("请选择导出文件路径".into());
+            }
+            let (zip_bytes, mut summary) = {
+                let model = MODEL.lock().unwrap();
+                let subs_count = model.subs.subscription_count();
+                archive::create_backup_bytes(&dir, &model.prefs, subs_count, include_secrets)?
+            };
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败: {e}"))?;
+            }
+            let tmp = target.with_extension("zip.tmp");
+            fs::write(&tmp, &zip_bytes).map_err(|e| format!("写入备份文件失败: {e}"))?;
+            fs::rename(&tmp, target).map_err(|e| format!("保存备份文件失败: {e}"))?;
+            summary.saved_path = Some(target.to_string_lossy().into_owned());
+            Ok(summary)
+        })(),
+    )
 }
 
 pub fn inspect_local(path: &str) -> Result<BackupPreview, String> {
-    let bytes = fs::read(path.trim()).map_err(|e| format!("读取备份文件失败: {e}"))?;
-    archive::inspect_backup_bytes("local", &bytes)
+    log_backup_err(
+        "inspect",
+        "local",
+        (|| {
+            let bytes = fs::read(path.trim()).map_err(|e| format!("读取备份文件失败: {e}"))?;
+            archive::inspect_backup_bytes("local", &bytes)
+        })(),
+    )
 }
 
 pub fn restore_local(path: &str) -> Result<BackupRestoreReport, String> {
-    let dir = require_config_dir()?;
-    let bytes = fs::read(path.trim()).map_err(|e| format!("读取备份文件失败: {e}"))?;
-    let mut model = MODEL.lock().unwrap();
-    let report = archive::restore_backup_bytes(&dir, &bytes)?;
-    model.reload_after_restore();
-    Ok(report)
+    log_backup_err(
+        "restore",
+        "local",
+        (|| {
+            let dir = require_config_dir()?;
+            let bytes = fs::read(path.trim()).map_err(|e| format!("读取备份文件失败: {e}"))?;
+            let mut model = MODEL.lock().unwrap();
+            let report = archive::restore_backup_bytes(&dir, &bytes)?;
+            model.reload_after_restore();
+            Ok(report)
+        })(),
+    )
 }
 
 pub fn test_cloud(provider: &str) -> Result<CloudTestReport, String> {
-    let dir = require_config_dir()?;
-    let cfg = config::load_from(&dir);
-    match config::normalize_provider(provider) {
-        "s3" => s3::test_connection(&cfg.s3),
-        _ => webdav::test_connection(&cfg.webdav),
-    }
+    let prov = config::normalize_provider(provider);
+    log_backup_err(
+        "test",
+        prov,
+        (|| {
+            let dir = require_config_dir()?;
+            let cfg = config::load_from(&dir);
+            match prov {
+                "s3" => s3::test_connection(&cfg.s3),
+                _ => webdav::test_connection(&cfg.webdav),
+            }
+        })(),
+    )
 }
 
 pub fn upload_cloud(provider: &str) -> Result<CloudUploadReport, String> {
-    let dir = require_config_dir()?;
-    let mut cfg = config::load_from(&dir);
     let prov = config::normalize_provider(provider);
-    let include_secrets = if prov == "s3" {
-        cfg.s3.include_secrets
-    } else {
-        cfg.webdav.include_secrets
-    };
+    log_backup_err(
+        "upload",
+        prov,
+        (|| {
+            let dir = require_config_dir()?;
+            let mut cfg = config::load_from(&dir);
+            let include_secrets = if prov == "s3" {
+                cfg.s3.include_secrets
+            } else {
+                cfg.webdav.include_secrets
+            };
 
-    let (zip_bytes, summary) = {
-        let model = MODEL.lock().unwrap();
-        let subs_count = model.subs.subscription_count();
-        archive::create_backup_bytes(&dir, &model.prefs, subs_count, include_secrets)?
-    };
+            let (zip_bytes, summary) = {
+                let model = MODEL.lock().unwrap();
+                let subs_count = model.subs.subscription_count();
+                archive::create_backup_bytes(&dir, &model.prefs, subs_count, include_secrets)?
+            };
 
-    let remote_url = match prov {
-        "s3" => s3::upload(&cfg.s3, &zip_bytes)?,
-        _ => webdav::upload(&cfg.webdav, &zip_bytes)?,
-    };
+            let remote_url = match prov {
+                "s3" => s3::upload(&cfg.s3, &zip_bytes)?,
+                _ => webdav::upload(&cfg.webdav, &zip_bytes)?,
+            };
 
-    let synced_at_ms = archive::now_millis();
-    if prov == "s3" {
-        cfg.s3.last_synced_at_ms = synced_at_ms;
-        cfg.s3.last_remote_bytes = Some(summary.bytes);
-    } else {
-        cfg.webdav.last_synced_at_ms = synced_at_ms;
-        cfg.webdav.last_remote_bytes = Some(summary.bytes);
-    }
-    let _ = config::save_to(&dir, &cfg);
+            let synced_at_ms = archive::now_millis();
+            if prov == "s3" {
+                cfg.s3.last_synced_at_ms = synced_at_ms;
+                cfg.s3.last_remote_bytes = Some(summary.bytes);
+            } else {
+                cfg.webdav.last_synced_at_ms = synced_at_ms;
+                cfg.webdav.last_remote_bytes = Some(summary.bytes);
+            }
+            let _ = config::save_to(&dir, &cfg);
 
-    Ok(CloudUploadReport {
-        provider: prov.to_owned(),
-        remote_url,
-        summary,
-        synced_at_ms,
-    })
+            Ok(CloudUploadReport {
+                provider: prov.to_owned(),
+                remote_url,
+                summary,
+                synced_at_ms,
+            })
+        })(),
+    )
 }
 
 pub fn inspect_cloud(provider: &str) -> Result<BackupPreview, String> {
-    let dir = require_config_dir()?;
-    let cfg = config::load_from(&dir);
     let prov = config::normalize_provider(provider);
-    let (bytes, _) = match prov {
-        "s3" => s3::download(&cfg.s3)?,
-        _ => webdav::download(&cfg.webdav)?,
-    };
-    let preview = archive::inspect_backup_bytes(prov, &bytes)?;
-    *PENDING_CLOUD.lock().unwrap() = Some(PendingCloudArchive {
-        provider: prov.to_owned(),
-        bytes,
-    });
-    Ok(preview)
+    log_backup_err(
+        "inspect",
+        prov,
+        (|| {
+            let dir = require_config_dir()?;
+            let cfg = config::load_from(&dir);
+            let (bytes, _) = match prov {
+                "s3" => s3::download(&cfg.s3)?,
+                _ => webdav::download(&cfg.webdav)?,
+            };
+            let preview = archive::inspect_backup_bytes(prov, &bytes)?;
+            *PENDING_CLOUD.lock().unwrap() = Some(PendingCloudArchive {
+                provider: prov.to_owned(),
+                bytes,
+            });
+            Ok(preview)
+        })(),
+    )
 }
 
 pub fn restore_cloud(provider: &str) -> Result<BackupRestoreReport, String> {
-    let dir = require_config_dir()?;
-    let mut cfg = config::load_from(&dir);
     let prov = config::normalize_provider(provider);
+    log_backup_err(
+        "restore",
+        prov,
+        (|| {
+            let dir = require_config_dir()?;
+            let mut cfg = config::load_from(&dir);
 
-    let cached = {
-        let mut slot = PENDING_CLOUD.lock().unwrap();
-        if slot.as_ref().is_some_and(|p| p.provider == prov) {
-            slot.take().map(|p| p.bytes)
-        } else {
-            None
-        }
-    };
-    let bytes = match cached {
-        Some(b) => b,
-        None => match prov {
-            "s3" => s3::download(&cfg.s3)?.0,
-            _ => webdav::download(&cfg.webdav)?.0,
-        },
-    };
-    let size = bytes.len() as u64;
+            let cached = {
+                let mut slot = PENDING_CLOUD.lock().unwrap();
+                if slot.as_ref().is_some_and(|p| p.provider == prov) {
+                    slot.take().map(|p| p.bytes)
+                } else {
+                    None
+                }
+            };
+            let bytes = match cached {
+                Some(b) => b,
+                None => match prov {
+                    "s3" => s3::download(&cfg.s3)?.0,
+                    _ => webdav::download(&cfg.webdav)?.0,
+                },
+            };
+            let size = bytes.len() as u64;
 
-    let report = {
-        let mut model = MODEL.lock().unwrap();
-        let rep = archive::restore_backup_bytes(&dir, &bytes)?;
-        model.reload_after_restore();
-        rep
-    };
+            let report = {
+                let mut model = MODEL.lock().unwrap();
+                let rep = archive::restore_backup_bytes(&dir, &bytes)?;
+                model.reload_after_restore();
+                rep
+            };
 
-    let synced_at_ms = archive::now_millis();
-    if prov == "s3" {
-        cfg.s3.last_synced_at_ms = synced_at_ms;
-        cfg.s3.last_remote_bytes = Some(size);
-    } else {
-        cfg.webdav.last_synced_at_ms = synced_at_ms;
-        cfg.webdav.last_remote_bytes = Some(size);
-    }
-    let _ = config::save_to(&dir, &cfg);
+            let synced_at_ms = archive::now_millis();
+            if prov == "s3" {
+                cfg.s3.last_synced_at_ms = synced_at_ms;
+                cfg.s3.last_remote_bytes = Some(size);
+            } else {
+                cfg.webdav.last_synced_at_ms = synced_at_ms;
+                cfg.webdav.last_remote_bytes = Some(size);
+            }
+            let _ = config::save_to(&dir, &cfg);
 
-    Ok(report)
+            Ok(report)
+        })(),
+    )
 }
 
 pub fn clear_cloud(provider: &str) -> Result<(), String> {
-    let dir = require_config_dir()?;
-    let mut cfg = config::load_from(&dir);
     let prov = config::normalize_provider(provider);
-    match prov {
-        "s3" => {
-            s3::delete_remote(&cfg.s3)?;
-            cfg.s3.last_remote_bytes = None;
-        }
-        _ => {
-            webdav::delete_remote(&cfg.webdav)?;
-            cfg.webdav.last_remote_bytes = None;
-        }
-    }
-    *PENDING_CLOUD.lock().unwrap() = None;
-    config::save_to(&dir, &cfg)
+    log_backup_err(
+        "clear",
+        prov,
+        (|| {
+            let dir = require_config_dir()?;
+            let mut cfg = config::load_from(&dir);
+            match prov {
+                "s3" => {
+                    s3::delete_remote(&cfg.s3)?;
+                    cfg.s3.last_remote_bytes = None;
+                }
+                _ => {
+                    webdav::delete_remote(&cfg.webdav)?;
+                    cfg.webdav.last_remote_bytes = None;
+                }
+            }
+            *PENDING_CLOUD.lock().unwrap() = None;
+            config::save_to(&dir, &cfg)
+        })(),
+    )
 }
 
 #[cfg(target_os = "windows")]

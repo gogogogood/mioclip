@@ -373,7 +373,7 @@ where
             );
         }
         Err(e) => {
-            tracing::error!(action = %action.title, error = %e, "action execution failed");
+            tracing::error!(diag_logged = true, action = %action.title, error = %e, "action execution failed");
             mioclip_core::diag_log::error(
                 &diag_scope,
                 &format!(
@@ -551,7 +551,7 @@ pub fn run_module_action_with_callbacks<E>(
             );
         }
         Err(e) => {
-            tracing::error!(title = %target.title, error = %e, "module action failed");
+            tracing::error!(diag_logged = true, title = %target.title, error = %e, "module action failed");
             mioclip_core::diag_log::error(
                 &diag_scope,
                 &format!(

@@ -64,7 +64,7 @@ pub(super) fn register_sync_net_bindings<'js>(
                         serde_json::json!({ "status": status_u16, "statusText": status_text, "ok": is_ok, "body": body }).to_string()
                     }
                     Err(e) => {
-                        tracing::warn!(url = %log_url, error = %e, "fetch transport error");
+                        tracing::warn!(diag_logged = true, url = %log_url, error = %e, "fetch transport error");
                         mioclip_core::diag_log::warn(
                             &fetch_log_scope,
                             &format!("fetch failed ({log_url}): {e}"),
@@ -107,7 +107,7 @@ pub(super) fn register_sync_net_bindings<'js>(
                 let (mut resp, idle_timeout) = match run_http_stream_open(&url, parse_fetch_opts(&opts_json), started, &stream_deadline) {
                     Ok(pair) => pair,
                     Err(e) => {
-                        tracing::warn!(url = %log_url, error = %e, "fetch stream transport error");
+                        tracing::warn!(diag_logged = true, url = %log_url, error = %e, "fetch stream transport error");
                         mioclip_core::diag_log::warn(
                             &stream_log_scope,
                             &format!("stream fetch failed ({log_url}): {e}"),

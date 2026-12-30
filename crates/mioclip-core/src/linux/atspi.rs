@@ -120,7 +120,7 @@ pub(crate) fn ensure_started() {
             .stack_size(512 * 1024)
             .spawn(|| {
                 if let Err(err) = run_atspi_monitor() {
-                    tracing::debug!(error = %err, "AT-SPI2 monitor unavailable; falling back to PRIMARY/CLIPBOARD");
+                    tracing::warn!(error = %err, "AT-SPI2 monitor unavailable; falling back to PRIMARY/CLIPBOARD");
                     AVAILABLE.store(false, Ordering::Release);
                 }
             });

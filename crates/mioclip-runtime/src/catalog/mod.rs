@@ -35,6 +35,23 @@ pub fn load_all(settings: &Settings) -> (Vec<ExtensionEntry>, Vec<Offer>) {
     }
     apply_platform_gate(&mut entries);
     apply_version_gate(&mut entries, mioclip_core::manifest::CURRENT_APP_VERSION);
+    for entry in &entries {
+        if matches!(entry.state, mioclip_ext::registry::ExtensionState::Failed) {
+            tracing::warn!(
+                ext = %entry_id(entry),
+                path = %entry.path.display(),
+                error = entry.error.as_deref().unwrap_or("unknown"),
+                "extension failed to load"
+            );
+        }
+        for w in &entry.warnings {
+            tracing::warn!(
+                ext = %entry_id(entry),
+                warning = %w,
+                "extension load warning"
+            );
+        }
+    }
 
     // Restore user-saved separators from settings.extension_order
     for id in &settings.extension_order {

@@ -1894,6 +1894,58 @@ impl AppBackend for LiveBackend {
         }
     }
 
+    fn has_previous_diagnostic_log(&self) -> bool {
+        let Some(path) = mioclip_core::diag_log::primary_log_path()
+            .or_else(|| settings::local_dir().map(|d| d.join("diagnostic.log")))
+        else {
+            return false;
+        };
+        let prev = mioclip_core::diag_log::previous_log_path(&path);
+        prev.metadata().is_ok_and(|m| m.len() > 0)
+    }
+
+    fn read_previous_diagnostic_log(
+        &self,
+        max_bytes: usize,
+        min_level: Option<&str>,
+        scope: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<mioclip_core::diag_log::DiagnosticLogPage, String> {
+        let path = mioclip_core::diag_log::primary_log_path()
+            .or_else(|| settings::local_dir().map(|d| d.join("diagnostic.log")))
+            .ok_or_else(|| "找不到日志目录".to_owned())?;
+        let prev = mioclip_core::diag_log::previous_log_path(&path);
+        mioclip_core::diag_log::read_log_tail(&prev, max_bytes, min_level, scope, query)
+    }
+
+    fn clear_previous_diagnostic_log(&self) -> Result<(), String> {
+        let path = mioclip_core::diag_log::primary_log_path()
+            .or_else(|| settings::local_dir().map(|d| d.join("diagnostic.log")))
+            .ok_or_else(|| "找不到日志目录".to_owned())?;
+        let prev = mioclip_core::diag_log::previous_log_path(&path);
+        mioclip_core::diag_log::clear_log_file(&prev);
+        Ok(())
+    }
+
+    fn open_previous_diagnostic_log(&self) -> Result<(), String> {
+        let path = mioclip_core::diag_log::primary_log_path()
+            .or_else(|| settings::local_dir().map(|d| d.join("diagnostic.log")))
+            .ok_or_else(|| "找不到日志目录".to_owned())?;
+        let prev = mioclip_core::diag_log::previous_log_path(&path);
+        let opened = if prev.exists() {
+            mioclip_exec::open_path_in_default_app(&prev.to_string_lossy())
+        } else if let Some(parent) = prev.parent() {
+            mioclip_exec::open_dir_in_default_manager(parent.to_path_buf())
+        } else {
+            false
+        };
+        if opened {
+            Ok(())
+        } else {
+            Err("无法打开日志文件".into())
+        }
+    }
+
     fn dispatch_ui_event(
         &self,
         bubble_id: u64,

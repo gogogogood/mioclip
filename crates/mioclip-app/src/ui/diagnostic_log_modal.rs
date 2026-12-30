@@ -430,6 +430,7 @@ where
     let scope_filter = signal(SharedString::from("all"));
     let query = signal(String::new());
     let debounced_query = signal(String::new());
+    let viewing_prev = signal(false);
     let copied = signal(false);
     let copy_gen = stored(0_u64);
     let poll_gen = stored(0_u64);
@@ -441,6 +442,16 @@ where
         let _ = search_gen.try_with(|g| *g += 1);
     });
 
+    let b_has_prev = backend.clone();
+    let has_prev: Memo<bool> = computed(move || {
+        let is_open = ctrl.open.get();
+        let _tick = ctrl.reload_tick.get();
+        if !is_open {
+            return false;
+        }
+        b_has_prev.has_previous_diagnostic_log()
+    });
+
     let b_read = backend.clone();
     let log_state: Memo<Rc<(DiagnosticLogPage, Option<String>)>> = computed(move || {
         let is_open = ctrl.open.get();
@@ -449,6 +460,7 @@ where
         let level = min_level.get();
         let q = debounced_query.get();
         let window = max_bytes.get();
+        let use_prev = viewing_prev.get() && has_prev.get();
         if !is_open {
             return Rc::new((empty_diagnostic_log_page(), None));
         }
@@ -457,8 +469,17 @@ where
         } else {
             Some(scope.as_ref())
         };
-        match b_read.read_diagnostic_log(window, Some(level.as_ref()), scope_arg, Some(q.as_str()))
-        {
+        let res = if use_prev {
+            b_read.read_previous_diagnostic_log(
+                window,
+                Some(level.as_ref()),
+                scope_arg,
+                Some(q.as_str()),
+            )
+        } else {
+            b_read.read_diagnostic_log(window, Some(level.as_ref()), scope_arg, Some(q.as_str()))
+        };
+        match res {
             Ok(p) => Rc::new((p, None)),
             Err(e) => Rc::new((empty_diagnostic_log_page(), Some(e))),
         }
@@ -537,10 +558,43 @@ where
                         .min_w(px(0.0))
                         .gap(px(2.0))
                         .child(
-                            text(|| t_owned("Diagnostic Log"))
-                                .text_size(px(14.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(text_primary),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    text(|| t_owned("Diagnostic Log"))
+                                        .text_size(px(14.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(text_primary),
+                                )
+                                .child(when(
+                                    move || has_prev.get(),
+                                    move || {
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(4.0))
+                                            .child(level_pill(
+                                                "diag-log-session-current",
+                                                || t_owned("Current"),
+                                                move || !viewing_prev.get(),
+                                                move || {
+                                                    viewing_prev.set(false);
+                                                    max_bytes.set(DEFAULT_LOG_READ_BYTES);
+                                                },
+                                            ))
+                                            .child(level_pill(
+                                                "diag-log-session-previous",
+                                                || t_owned("Previous"),
+                                                move || viewing_prev.get(),
+                                                move || {
+                                                    viewing_prev.set(true);
+                                                    max_bytes.set(DEFAULT_LOG_READ_BYTES);
+                                                },
+                                            ))
+                                    },
+                                )),
                         )
                         .child(
                             text(move || {
@@ -660,7 +714,13 @@ where
                                 false,
                                 false,
                                 move || {
-                                    let _ = b_open.open_diagnostic_log();
+                                    let _ = if viewing_prev.get_untracked()
+                                        && has_prev.get_untracked()
+                                    {
+                                        b_open.open_previous_diagnostic_log()
+                                    } else {
+                                        b_open.open_diagnostic_log()
+                                    };
                                 },
                             )
                             .test_id("diag-log-open-btn"),
@@ -673,7 +733,18 @@ where
                                 true,
                                 false,
                                 move || {
-                                    if b_clear.clear_diagnostic_log().is_ok() {
+                                    let cleared = if viewing_prev.get_untracked()
+                                        && has_prev.get_untracked()
+                                    {
+                                        let ok = b_clear.clear_previous_diagnostic_log().is_ok();
+                                        if ok {
+                                            viewing_prev.set(false);
+                                        }
+                                        ok
+                                    } else {
+                                        b_clear.clear_diagnostic_log().is_ok()
+                                    };
+                                    if cleared {
                                         max_bytes.set(DEFAULT_LOG_READ_BYTES);
                                         ctrl.reload_tick.update(|n| *n = n.wrapping_add(1));
                                     }

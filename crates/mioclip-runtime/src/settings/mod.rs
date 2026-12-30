@@ -1778,6 +1778,22 @@ impl Settings {
                 &mut settings.secret_extension_options,
                 &mut warnings,
             );
+            let mut plaintext_entries = Vec::new();
+            for (ext_id, inner) in &settings.secret_extension_options {
+                for (key, val) in inner {
+                    if !val.is_empty() && !mioclip_core::secret::is_protected(val) {
+                        plaintext_entries.push(format!("{ext_id}.{key}"));
+                    }
+                }
+            }
+            if !plaintext_entries.is_empty() {
+                plaintext_entries.sort();
+                tracing::warn!(
+                    count = plaintext_entries.len(),
+                    entries = %plaintext_entries.join(", "),
+                    "local/secrets.json contains unprotected plaintext entries; will re-encrypt on next save"
+                );
+            }
             for inner in settings.secret_extension_options.values_mut() {
                 for val in inner.values_mut() {
                     *val = mioclip_core::secret::unprotect_secret(val);
@@ -1838,22 +1854,28 @@ impl Settings {
 
     /// Each file is replaced atomically. Device-only changes leave the sync file untouched.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        Self::write_file(&Self::locals_path(path), &self.local_value())?;
-        let secrets_path = Self::secrets_path(path);
-        if self.secret_extension_options.is_empty() {
-            match std::fs::remove_file(&secrets_path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
+        let res: std::io::Result<()> = (|| {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
             }
-        } else if !self.disk_secrets_match(&secrets_path) {
-            Self::write_file(&secrets_path, &self.protected_secret_value())?;
-            restrict_secret_permissions(&secrets_path);
+            Self::write_file(&Self::locals_path(path), &self.local_value())?;
+            let secrets_path = Self::secrets_path(path);
+            if self.secret_extension_options.is_empty() {
+                match std::fs::remove_file(&secrets_path) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            } else if !self.disk_secrets_match(&secrets_path) {
+                Self::write_file(&secrets_path, &self.protected_secret_value())?;
+                restrict_secret_permissions(&secrets_path);
+            }
+            Self::write_file(path, &self.sync_value())
+        })();
+        if let Err(ref e) = res {
+            tracing::error!(path = %path.display(), error = %e, "failed to save settings");
         }
-        Self::write_file(path, &self.sync_value())
+        res
     }
 
     fn write_file(path: &Path, value: &Value) -> std::io::Result<()> {

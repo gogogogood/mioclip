@@ -117,6 +117,11 @@ fn download_with_mirrors(canonical_url: &str, update_priority: &str) -> Result<V
         }
     }
     let detail = last_err.unwrap_or_default();
+    tracing::warn!(
+        url = canonical_url,
+        error = %detail,
+        "extension package download failed across all mirrors"
+    );
     if let Some(code) = detail
         .strip_prefix("http status: ")
         .and_then(|s| s.split_whitespace().next())
@@ -325,6 +330,7 @@ pub fn finish(key: &str, confirm: bool) -> Result<()> {
             .map_err(anyhow::Error::msg)
     })();
     if let Err(error) = result {
+        tracing::error!(ext = %id, error = %error, "extension install commit failed");
         model.prefs.extension_sources = before;
         let rollback = (|| -> Result<()> {
             if !new.exists() {
@@ -336,6 +342,10 @@ pub fn finish(key: &str, confirm: bool) -> Result<()> {
             Ok(())
         })();
         if rollback.is_err() {
+            tracing::error!(
+                ext = %id,
+                "extension install rollback failed; recovery files preserved"
+            );
             anyhow::bail!("Recovery files: {}", temp.keep().display());
         }
         return Err(error);
@@ -429,6 +439,7 @@ pub fn install_from_store(
             .map_err(anyhow::Error::msg)
     })();
     if let Err(error) = result {
+        tracing::error!(ext = %id, error = %error, "store extension install commit failed");
         model.prefs.extension_sources = before;
         let rollback = (|| -> Result<()> {
             if !new_dir.exists() {
@@ -440,6 +451,10 @@ pub fn install_from_store(
             Ok(())
         })();
         if rollback.is_err() {
+            tracing::error!(
+                ext = %id,
+                "store extension install rollback failed; recovery files preserved"
+            );
             anyhow::bail!("Recovery files: {}", temp.keep().display());
         }
         return Err(error);
@@ -587,6 +602,7 @@ pub fn prepare_update_all() -> Result<String> {
             BatchCheckOutcome::UpToDate => up_to_date += 1,
             BatchCheckOutcome::Update(item) => items.push(item),
             BatchCheckOutcome::Failed { id, name, error } => {
+                tracing::warn!(ext = %id, error = %error, "extension update check failed");
                 failed.push(json!({ "id": id, "name": name, "error": error }));
             }
         }
@@ -690,11 +706,15 @@ pub fn finish_update_all(ticket: &str, confirm: bool, selected_ids: &[String]) -
                 updated_events.push((id, version, old));
                 updated += 1;
             }
-            Err(e) => failed.push(json!({
-                "id": id,
-                "name": name,
-                "error": format!("{e:#}")
-            })),
+            Err(e) => {
+                let err_text = format!("{e:#}");
+                tracing::warn!(ext = %id, error = %err_text, "extension batch update failed");
+                failed.push(json!({
+                    "id": id,
+                    "name": name,
+                    "error": err_text
+                }));
+            }
         }
     }
 
@@ -761,6 +781,7 @@ pub fn uninstall(id: &str) -> Result<()> {
         .change("refresh", "", true)
         .map_err(anyhow::Error::msg)
     {
+        tracing::error!(ext = id, error = %err, "extension uninstall refresh failed");
         model.prefs = before;
         return Err(err);
     }

@@ -585,6 +585,11 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 if trimmed.is_empty()
                                     || Shortcut::parse(&trimmed, cfg!(target_os = "macos")).is_err()
                                 {
+                                    tracing::warn!(
+                                        shortcut = %trimmed,
+                                        label = log_label,
+                                        "invalid global shortcut"
+                                    );
                                     let _ =
                                         error.try_set(Some(t("Shortcut unavailable or invalid")));
                                     let _ = pending.try_set(false);
@@ -601,6 +606,11 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                     })
                                 });
                                 if !ans.await {
+                                    tracing::warn!(
+                                        shortcut = %key,
+                                        label = log_label,
+                                        "failed to register global shortcut"
+                                    );
                                     let _ =
                                         error.try_set(Some(t("Shortcut unavailable or invalid")));
                                     let _ = pending.try_set(false);
@@ -611,6 +621,12 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                                 }
                             }
                             if save && let Err(err) = persist(&trimmed, enable) {
+                                tracing::warn!(
+                                    shortcut = %trimmed,
+                                    label = log_label,
+                                    error = %err,
+                                    "failed to persist global shortcut"
+                                );
                                 if enable && (was_paused || old.as_deref() != Some(key.as_str())) {
                                     unregister_global_shortcut(&key);
                                 }
@@ -656,11 +672,18 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
                         let prev_log = prev.clone();
                         owner.run(|| {
                             spawn(async move {
-                                let _ = register_global_shortcut(&prev, move || {
+                                let ok = register_global_shortcut(&prev, move || {
                                     tracing::debug!(shortcut = %prev_log, "{log_label}");
                                     trigger_cb(b.as_ref());
                                 })
                                 .await;
+                                if !ok {
+                                    tracing::warn!(
+                                        shortcut = %prev,
+                                        label = log_label,
+                                        "failed to re-register global shortcut on resume"
+                                    );
+                                }
                             });
                         });
                     }

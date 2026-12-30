@@ -63,11 +63,21 @@ impl ClipboardSession {
                 sleep_ms(OPEN_RETRY_MS + (attempt as u64 % 3) - 1);
             }
         }
-        tracing::debug!(
-            waited_ms = started.elapsed().as_millis() as u64,
-            holder = %blocked_by.unwrap_or_else(holder_name),
-            "gave up waiting for the clipboard"
-        );
+        let waited_ms = started.elapsed().as_millis() as u64;
+        let holder = blocked_by.unwrap_or_else(holder_name);
+        if attempts > 1 {
+            tracing::warn!(
+                waited_ms,
+                holder = %holder,
+                "gave up waiting for the clipboard"
+            );
+        } else {
+            tracing::debug!(
+                waited_ms,
+                holder = %holder,
+                "gave up waiting for the clipboard"
+            );
+        }
         None
     }
 }

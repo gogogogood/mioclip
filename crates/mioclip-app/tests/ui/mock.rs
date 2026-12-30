@@ -1853,6 +1853,48 @@ impl AppBackend for MockBackend {
         Ok(())
     }
 
+    fn has_previous_diagnostic_log(&self) -> bool {
+        let Some(path) = self.state.lock().unwrap().diag_log_path.clone() else {
+            return false;
+        };
+        let prev = mioclip_core::diag_log::previous_log_path(&path);
+        prev.metadata().is_ok_and(|m| m.len() > 0)
+    }
+
+    fn read_previous_diagnostic_log(
+        &self,
+        max_bytes: usize,
+        min_level: Option<&str>,
+        scope: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<mioclip_core::diag_log::DiagnosticLogPage, String> {
+        let Some(path) = self.state.lock().unwrap().diag_log_path.clone() else {
+            return Ok(mioclip_core::diag_log::DiagnosticLogPage {
+                path: String::new(),
+                total_bytes: 0,
+                loaded_bytes: 0,
+                start_offset: 0,
+                has_more: false,
+                truncated_by_line_cap: false,
+                lines: Vec::new(),
+            });
+        };
+        let prev = mioclip_core::diag_log::previous_log_path(&path);
+        mioclip_core::diag_log::read_log_tail(&prev, max_bytes, min_level, scope, query).inspect(
+            |_| {
+                self.state.lock().unwrap().diag_read_count += 1;
+            },
+        )
+    }
+
+    fn clear_previous_diagnostic_log(&self) -> Result<(), String> {
+        if let Some(path) = self.state.lock().unwrap().diag_log_path.clone() {
+            let prev = mioclip_core::diag_log::previous_log_path(&path);
+            mioclip_core::diag_log::clear_log_file(&prev);
+        }
+        Ok(())
+    }
+
     fn run_extension_command(&self, ext_id: &str, command_id: &str, target_hwnd: isize) -> bool {
         self.state
             .lock()

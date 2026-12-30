@@ -478,6 +478,7 @@ impl ExtensionEventHost {
                                         }
                                         Err(e) => {
                                             tracing::warn!(
+                                                diag_logged = true,
                                                 ext = %ext_id,
                                                 error = %e,
                                                 "failed to initialize stateful event VM"
@@ -508,6 +509,7 @@ impl ExtensionEventHost {
                                 };
                                 if let Some(err) = failed {
                                     tracing::warn!(
+                                        diag_logged = true,
                                         ext = %ext_id,
                                         event = %ev.event_type,
                                         error = %err,

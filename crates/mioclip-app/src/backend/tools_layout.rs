@@ -389,6 +389,7 @@ fn populate_dynamic_command_items(
         Ok(items) => items,
         Err(e) => {
             tracing::warn!(
+                diag_logged = true,
                 ext = %ext_id,
                 cmd = %command_id,
                 error = %e,

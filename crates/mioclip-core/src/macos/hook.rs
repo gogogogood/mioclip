@@ -145,6 +145,7 @@ fn hook_thread(
         )
     };
     let Some(_tap_guard) = CfGuard::new(tap) else {
+        tracing::error!("CGEventTapCreate returned null (Accessibility permission required)");
         let _ = ready.send(Err(anyhow::anyhow!(
             "CGEventTapCreate returned null (Accessibility permission required)"
         )));
@@ -153,6 +154,7 @@ fn hook_thread(
 
     let source = unsafe { CFMachPortCreateRunLoopSource(ptr::null(), tap, 0) };
     let Some(_source_guard) = CfGuard::new(source) else {
+        tracing::error!("CFMachPortCreateRunLoopSource returned null");
         let _ = ready.send(Err(anyhow::anyhow!(
             "CFMachPortCreateRunLoopSource returned null"
         )));
@@ -214,6 +216,10 @@ unsafe extern "C" fn event_tap_callback(
         if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT
             || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
         {
+            tracing::warn!(
+                event_type,
+                "macOS CGEventTap disabled by system; re-enabling"
+            );
             let tap = TAP_PTR.load(Ordering::Acquire) as CFMachPortRef;
             if !tap.is_null() {
                 unsafe {

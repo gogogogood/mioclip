@@ -225,7 +225,7 @@ pub(super) fn register_async_bindings<'js>(
                             })
                         }
                         Err(e) => {
-                            tracing::warn!(url = %log_url, error = %e, "async fetch transport error");
+                            tracing::warn!(diag_logged = true, url = %log_url, error = %e, "async fetch transport error");
                             mioclip_core::diag_log::warn(
                                 &log_scope_w,
                                 &format!("fetch failed ({log_url}): {e}"),
@@ -425,7 +425,7 @@ pub(super) fn register_async_bindings<'js>(
                             })
                         }
                         Err(e) => {
-                            tracing::warn!(url = %log_url, error = %e, "async download error");
+                            tracing::warn!(diag_logged = true, url = %log_url, error = %e, "async download error");
                             mioclip_core::diag_log::warn(
                                 &log_scope_w,
                                 &format!("download failed ({log_url}): {e}"),
@@ -767,6 +767,7 @@ pub(super) fn register_async_bindings<'js>(
     let ws_conn_ext = ext_cancel.clone();
     let ws_conn_reg = Arc::clone(&state.ws_registry);
     let ws_conn_deadline = Arc::clone(&deadline_ms);
+    let ws_conn_log_scope = js_log_scope.clone();
     let ws_connect_fn = Function::new(ctx.clone(), move |url: String, opts_json: String| -> f64 {
         if *ws_conn_pending.borrow() >= MAX_PENDING_ASYNC_TASKS {
             return -1.0;
@@ -786,6 +787,8 @@ pub(super) fn register_async_bindings<'js>(
         let ac_w = Arc::clone(&ws_conn_cancel);
         let ec_w = ws_conn_ext.clone();
         let reg_w = Arc::clone(&ws_conn_reg);
+        let log_scope_w = ws_conn_log_scope.clone();
+        let log_url = url.split('?').next().unwrap_or(&url).to_string();
         let spawned = std::thread::Builder::new()
             .name("js-ws-connect".to_owned())
             .spawn(move || {
@@ -795,7 +798,21 @@ pub(super) fn register_async_bindings<'js>(
                 }
                 let val = match super::ws::ws_connect(&reg_w, &url, &headers, timeout_ms, &flags) {
                     Ok(conn_id) => serde_json::json!({ "connId": conn_id }),
-                    Err(e) => serde_json::json!({ "error": e }),
+                    Err(e) => {
+                        if !ac_w.load(Ordering::Acquire) {
+                            tracing::warn!(
+                                diag_logged = true,
+                                url = %log_url,
+                                error = %e,
+                                "async wsConnect error"
+                            );
+                            mioclip_core::diag_log::warn(
+                                &log_scope_w,
+                                &format!("wsConnect failed ({log_url}): {e}"),
+                            );
+                        }
+                        serde_json::json!({ "error": e })
+                    }
                 };
                 if !ac_w.load(Ordering::Acquire) {
                     let _ = tx_w.send(AsyncTaskResult::Ws(id, val));

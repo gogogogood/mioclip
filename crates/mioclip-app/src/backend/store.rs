@@ -551,6 +551,12 @@ fn fetch_single_source(
             (catalog.extensions, status)
         }
         Err(err) => {
+            tracing::warn!(
+                source = source_id,
+                url = canonical_url,
+                error = %err,
+                "store source fetch failed"
+            );
             if let Some(p) = disk_path
                 && let Some(stale) = load_cache_from_for(
                     p,
@@ -786,6 +792,7 @@ fn fetch_catalog_with_cache(
     }
 
     if merged.is_empty() {
+        tracing::warn!("all extension store sources failed to load");
         return Err("获取扩展商店索引失败 / Failed to load extension store".to_owned());
     }
 

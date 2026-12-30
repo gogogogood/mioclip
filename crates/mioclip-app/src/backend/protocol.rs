@@ -58,7 +58,14 @@ impl RegKey {
                 None,
             )
         };
-        status.is_ok().then_some(Self(key))
+        if status.is_err() {
+            tracing::warn!(
+                code = status.0,
+                "failed to create Windows registry key for protocol/file association"
+            );
+            return None;
+        }
+        Some(Self(key))
     }
 
     fn get_str(&self, name: PCWSTR) -> Option<String> {
@@ -100,7 +107,15 @@ impl RegKey {
         let hstr = HSTRING::from(val);
         let bytes: &[u8] =
             unsafe { std::slice::from_raw_parts(hstr.as_ptr() as *const u8, (hstr.len() + 1) * 2) };
-        unsafe { RegSetValueExW(self.0, name, None, REG_SZ, Some(bytes)) }.is_ok()
+        let status = unsafe { RegSetValueExW(self.0, name, None, REG_SZ, Some(bytes)) };
+        if status.is_err() {
+            tracing::warn!(
+                code = status.0,
+                "failed to write Windows registry value for protocol/file association"
+            );
+            return false;
+        }
+        true
     }
 }
 

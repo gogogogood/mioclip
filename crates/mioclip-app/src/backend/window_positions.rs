@@ -20,11 +20,20 @@ pub(super) const MAX_WINDOW_POSITIONS: usize = 128;
 pub(super) fn load_window_positions(
     path: &std::path::Path,
 ) -> HashMap<String, RememberedWindowBounds> {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return HashMap::new();
+    let raw = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "failed to read window positions");
+            return HashMap::new();
+        }
     };
-    let Ok(parsed) = serde_json::from_str::<HashMap<String, RememberedWindowBounds>>(&raw) else {
-        return HashMap::new();
+    let parsed = match serde_json::from_str::<HashMap<String, RememberedWindowBounds>>(&raw) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "window positions file is not valid JSON");
+            return HashMap::new();
+        }
     };
     parsed
         .into_iter()
@@ -43,18 +52,34 @@ pub(super) fn save_window_positions(
     path: &std::path::Path,
     map: &HashMap<String, RememberedWindowBounds>,
 ) {
-    let Ok(bytes) = serde_json::to_vec(map) else {
-        return;
+    let bytes = match serde_json::to_vec(map) {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "failed to serialize window positions");
+            return;
+        }
     };
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
+        && let Err(e) = std::fs::create_dir_all(parent)
     {
-        let _ = std::fs::create_dir_all(parent);
+        tracing::warn!(path = %parent.display(), error = %e, "failed to create window positions directory");
     }
     let tmp = path.with_file_name(format!(".window_positions.tmp-{}", std::process::id()));
-    if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, path).is_err() {
+    if let Err(e) = std::fs::write(&tmp, &bytes) {
+        tracing::warn!(path = %tmp.display(), error = %e, "failed to write temporary window positions file");
+        return;
+    }
+    if let Err(rename_err) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
-        let _ = std::fs::write(path, &bytes);
+        if let Err(e) = std::fs::write(path, &bytes) {
+            tracing::warn!(
+                path = %path.display(),
+                rename_error = %rename_err,
+                error = %e,
+                "failed to persist window positions"
+            );
+        }
     }
 }
 

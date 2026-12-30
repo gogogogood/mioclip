@@ -162,6 +162,12 @@ impl SubscriptionManager {
                         mgr.manifests.insert(rec.id.clone(), manifest);
                     }
                     Err(err) => {
+                        tracing::warn!(
+                            id = %rec.id,
+                            code = err.code.as_str(),
+                            error = %err.message,
+                            "cached rule subscription manifest invalid"
+                        );
                         rec.last_error = Some(err.message);
                         rec.last_error_code = Some(err.code.as_str().into());
                     }
@@ -353,6 +359,12 @@ impl SubscriptionManager {
                 }
                 Err(err) => {
                     let rec = &mut self.records[rec_idx];
+                    tracing::warn!(
+                        id = %rec.id,
+                        code = err.code,
+                        error = %err.message,
+                        "rule subscription sync failed"
+                    );
                     rec.last_error = Some(err.message);
                     rec.last_error_code = Some(err.code.into());
                     changed = true;

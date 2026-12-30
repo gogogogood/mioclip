@@ -133,6 +133,153 @@ pub(crate) struct Model {
 
 const DEFAULT_DEBUG_FILTER: &str = "mioclip_app=debug,mioclip_runtime=debug,mioclip_core=debug,mioclip_exec=debug,mioclip_ext=info";
 
+fn target_to_diag_scope(target: &str) -> &'static str {
+    if target.contains("::secret") {
+        "secret"
+    } else if target.contains("::settings") {
+        "settings"
+    } else if target.contains("::capture")
+        || target.contains("::hook")
+        || target.contains("::clipboard_monitor")
+    {
+        "capture"
+    } else if target.contains("::subscriptions") {
+        "rules"
+    } else if target.contains("::catalog") {
+        "catalog"
+    } else if target.contains("::store") || target.contains("::install") {
+        "store"
+    } else if target.contains("::backup") {
+        "backup"
+    } else if target.contains("::updater") {
+        "updater"
+    } else if target.contains("::screen_ocr") {
+        "ocr"
+    } else if target.starts_with("mioclip_exec") {
+        "exec"
+    } else {
+        "mioclip"
+    }
+}
+
+#[derive(Default)]
+struct DiagLogVisitor {
+    message: Option<String>,
+    fields: Vec<String>,
+    diag_logged: bool,
+}
+
+impl DiagLogVisitor {
+    fn finish(self) -> String {
+        match (self.message, self.fields.is_empty()) {
+            (Some(msg), true) => msg,
+            (Some(msg), false) => format!("{msg} ({})", self.fields.join(", ")),
+            (None, false) => self.fields.join(", "),
+            (None, true) => String::new(),
+        }
+    }
+}
+
+impl tracing::field::Visit for DiagLogVisitor {
+    fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+        if field.name() == "diag_logged" {
+            self.diag_logged = value;
+            return;
+        }
+        self.fields.push(format!("{}={value}", field.name()));
+    }
+
+    fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
+        self.fields.push(format!("{}={value}", field.name()));
+    }
+
+    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+        self.fields.push(format!("{}={value}", field.name()));
+    }
+
+    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+        self.fields.push(format!("{}={value}", field.name()));
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            self.message = Some(value.to_owned());
+        } else {
+            self.fields.push(format!("{}={value}", field.name()));
+        }
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.message = Some(format!("{value:?}"));
+        } else {
+            self.fields.push(format!("{}={value:?}", field.name()));
+        }
+    }
+}
+
+struct DiagLogLayer;
+
+impl DiagLogLayer {
+    fn is_mioclip_target(target: &str) -> bool {
+        target.starts_with("mioclip_") && target != "mioclip_js"
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for DiagLogLayer {
+    fn register_callsite(
+        &self,
+        metadata: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        if !Self::is_mioclip_target(metadata.target()) {
+            tracing::subscriber::Interest::never()
+        } else if *metadata.level() <= tracing::Level::WARN {
+            tracing::subscriber::Interest::always()
+        } else if *metadata.level() == tracing::Level::INFO {
+            tracing::subscriber::Interest::sometimes()
+        } else {
+            tracing::subscriber::Interest::never()
+        }
+    }
+
+    fn enabled(
+        &self,
+        metadata: &tracing::Metadata<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) -> bool {
+        Self::is_mioclip_target(metadata.target())
+            && (*metadata.level() <= tracing::Level::WARN
+                || (*metadata.level() == tracing::Level::INFO
+                    && mioclip_core::diag_log::is_verbose()))
+    }
+
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let meta = event.metadata();
+        if !Self::is_mioclip_target(meta.target()) {
+            return;
+        }
+        let level_str = match *meta.level() {
+            tracing::Level::ERROR => "ERROR",
+            tracing::Level::WARN => "WARN",
+            tracing::Level::INFO if mioclip_core::diag_log::is_verbose() => "INFO",
+            _ => return,
+        };
+        let mut visitor = DiagLogVisitor::default();
+        event.record(&mut visitor);
+        if visitor.diag_logged {
+            return;
+        }
+        let msg = visitor.finish();
+        if !msg.is_empty() {
+            mioclip_core::diag_log::log_entry(level_str, target_to_diag_scope(meta.target()), &msg);
+        }
+    }
+}
+
 struct AsyncTeeWriter(std::sync::mpsc::SyncSender<Vec<u8>>);
 
 impl Write for AsyncTeeWriter {
@@ -150,6 +297,14 @@ static TRACING_INIT: Once = Once::new();
 
 pub(crate) fn init_tracing() {
     TRACING_INIT.call_once(|| {
+        use tracing_subscriber::{
+            Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _,
+        };
+
+        if let Some(dir) = settings::local_dir() {
+            mioclip_core::diag_log::init_for_local_dir(&dir);
+        }
+
         let rust_log = std::env::var("RUST_LOG")
             .ok()
             .map(|s| s.trim().to_string())
@@ -160,56 +315,67 @@ pub(crate) fn init_tracing() {
             .is_some_and(|s| !s.is_empty() && s != "0" && s != "false");
 
         let filter = match rust_log {
-            Some(spec) => tracing_subscriber::EnvFilter::try_new(&spec)
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_DEBUG_FILTER)),
-            None if debug_flag => tracing_subscriber::EnvFilter::new(DEFAULT_DEBUG_FILTER),
-            None => return,
+            Some(spec) => Some(
+                tracing_subscriber::EnvFilter::try_new(&spec)
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_DEBUG_FILTER)),
+            ),
+            None if debug_flag => Some(tracing_subscriber::EnvFilter::new(DEFAULT_DEBUG_FILTER)),
+            None => None,
         };
 
-        let log_path: Option<PathBuf> = settings::local_dir().map(|dir| dir.join("mioclip.log"));
-        let mut file: Option<File> = log_path.as_ref().and_then(|path| {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(path)
-                .ok()
-        });
-
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
-        let _ = std::thread::Builder::new()
-            .name("mioclip-log-writer".into())
-            .spawn(move || {
-                let mut stderr = io::stderr();
-                let write_chunk =
-                    |chunk: &[u8], stderr: &mut io::Stderr, file: &mut Option<File>| {
-                        let _ = stderr.write_all(chunk);
-                        if let Some(f) = file.as_mut() {
-                            let _ = f.write_all(chunk);
-                        }
-                    };
-                while let Ok(first) = rx.recv() {
-                    write_chunk(&first, &mut stderr, &mut file);
-                    while let Ok(more) = rx.try_recv() {
-                        write_chunk(&more, &mut stderr, &mut file);
-                    }
-                    let _ = stderr.flush();
-                    if let Some(f) = file.as_mut() {
-                        let _ = f.flush();
-                    }
+        if let Some(filter) = filter {
+            let log_path: Option<PathBuf> =
+                settings::local_dir().map(|dir| dir.join("mioclip.log"));
+            let mut file: Option<File> = log_path.as_ref().and_then(|path| {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
                 }
+                OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(path)
+                    .ok()
             });
 
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_ansi(false)
-            .with_writer(move || AsyncTeeWriter(tx.clone()))
-            .try_init();
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+            let _ = std::thread::Builder::new()
+                .name("mioclip-log-writer".into())
+                .spawn(move || {
+                    let mut stderr = io::stderr();
+                    let write_chunk =
+                        |chunk: &[u8], stderr: &mut io::Stderr, file: &mut Option<File>| {
+                            let _ = stderr.write_all(chunk);
+                            if let Some(f) = file.as_mut() {
+                                let _ = f.write_all(chunk);
+                            }
+                        };
+                    while let Ok(first) = rx.recv() {
+                        write_chunk(&first, &mut stderr, &mut file);
+                        while let Ok(more) = rx.try_recv() {
+                            write_chunk(&more, &mut stderr, &mut file);
+                        }
+                        let _ = stderr.flush();
+                        if let Some(f) = file.as_mut() {
+                            let _ = f.flush();
+                        }
+                    }
+                });
 
-        tracing::info!(log_file = ?log_path, "MioClip debug tracing initialized");
+            let fmt_layer = tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(move || AsyncTeeWriter(tx.clone()))
+                .with_filter(filter);
+
+            let _ = tracing_subscriber::registry()
+                .with(DiagLogLayer)
+                .with(fmt_layer)
+                .try_init();
+
+            tracing::info!(log_file = ?log_path, "MioClip debug tracing initialized");
+        } else {
+            let _ = tracing_subscriber::registry().with(DiagLogLayer).try_init();
+        }
     });
 }
 
@@ -283,13 +449,13 @@ pub(super) fn sync_extension_language(lang_spec: &str) {
 
 pub(crate) static MODEL: LazyLock<Mutex<Model>> = LazyLock::new(|| {
     init_tracing();
-    if let Some(dir) = settings::local_dir() {
-        mioclip_core::diag_log::init_for_local_dir(&dir);
-    }
     protocol::register_if_packaged();
-    let mut prefs = settings::config_path()
-        .map(|path| Settings::load(&path).0)
-        .unwrap_or_default();
+    let (mut prefs, load_warnings) = settings::config_path()
+        .map(|path| Settings::load(&path))
+        .unwrap_or_else(|| (Settings::default(), Vec::new()));
+    for w in &load_warnings {
+        tracing::warn!(warning = %w, "settings load warning");
+    }
     mioclip_core::diag_log::set_verbose(prefs.verbose_diagnostic_log);
     sync_extension_language(prefs.effective_language());
     let subs = SubscriptionManager::load();
@@ -305,7 +471,20 @@ pub(crate) static MODEL: LazyLock<Mutex<Model>> = LazyLock::new(|| {
     let (entries, actions) = catalog::load_all(&prefs);
     let options = catalog::flatten_options(&entries, &prefs.merged_extension_options());
     let want_hook = prefs.auto_trigger || prefs.hold_trigger;
-    let started = want_hook && capture::spawn(shared.clone(), deliver).is_ok();
+    let started = if want_hook {
+        match capture::spawn(shared.clone(), deliver) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "failed to start capture hook; disabling auto-trigger and hold-trigger"
+                );
+                false
+            }
+        }
+    } else {
+        false
+    };
     if want_hook && !started {
         prefs.auto_trigger = false;
         prefs.hold_trigger = false;
@@ -1592,5 +1771,74 @@ impl Model {
             prev_view,
             parent_index,
         })
+    }
+}
+
+#[cfg(test)]
+mod diag_layer_tests {
+    use super::*;
+
+    #[test]
+    fn target_to_diag_scope_maps_known_modules() {
+        assert_eq!(target_to_diag_scope("mioclip_core::secret"), "secret");
+        assert_eq!(
+            target_to_diag_scope("mioclip_runtime::settings::mod"),
+            "settings"
+        );
+        assert_eq!(
+            target_to_diag_scope("mioclip_core::capture::clipboard"),
+            "capture"
+        );
+        assert_eq!(target_to_diag_scope("mioclip_core::hook::win"), "capture");
+        assert_eq!(
+            target_to_diag_scope("mioclip_core::clipboard_monitor"),
+            "capture"
+        );
+        assert_eq!(
+            target_to_diag_scope("mioclip_runtime::subscriptions::manager"),
+            "rules"
+        );
+        assert_eq!(target_to_diag_scope("mioclip_runtime::catalog"), "catalog");
+        assert_eq!(target_to_diag_scope("mioclip_app::backend::store"), "store");
+        assert_eq!(
+            target_to_diag_scope("mioclip_app::backend::install"),
+            "store"
+        );
+        assert_eq!(target_to_diag_scope("mioclip_runtime::backup"), "backup");
+        assert_eq!(target_to_diag_scope("mioclip_app::updater"), "updater");
+        assert_eq!(
+            target_to_diag_scope("mioclip_app::backend::screen_ocr"),
+            "ocr"
+        );
+        assert_eq!(
+            target_to_diag_scope("mioclip_exec::javascript::bindings_net"),
+            "exec"
+        );
+        assert_eq!(
+            target_to_diag_scope("mioclip_app::backend::model"),
+            "mioclip"
+        );
+    }
+
+    #[test]
+    fn diag_log_layer_filters_targets_and_visitor_tracks_diag_logged_flag() {
+        assert!(!DiagLogLayer::is_mioclip_target("mioclip_js"));
+        assert!(!DiagLogLayer::is_mioclip_target("reqwest::connect"));
+        assert!(DiagLogLayer::is_mioclip_target("mioclip_core::secret"));
+
+        let v = DiagLogVisitor {
+            message: Some("DPAPI failed".into()),
+            fields: vec!["account=ext.api_key".into()],
+            ..Default::default()
+        };
+        assert!(!v.diag_logged);
+        assert_eq!(v.finish(), "DPAPI failed (account=ext.api_key)");
+
+        let v_skip = DiagLogVisitor {
+            message: Some("already logged".into()),
+            diag_logged: true,
+            ..Default::default()
+        };
+        assert!(v_skip.diag_logged);
     }
 }

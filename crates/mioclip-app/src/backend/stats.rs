@@ -223,7 +223,9 @@ fn writer() -> &'static BgWriter {
                         continue;
                     };
                     drop(guard);
-                    let _ = write_atomic(&path, &bytes);
+                    if let Err(e) = write_atomic(&path, &bytes) {
+                        tracing::warn!(path = %path.display(), error = %e, "failed to save usage stats");
+                    }
                 }
             });
         BgWriter {
@@ -241,7 +243,9 @@ pub fn flush_pending() {
         && let Some((path, bytes)) = guard.take()
     {
         drop(guard);
-        let _ = write_atomic(&path, &bytes);
+        if let Err(e) = write_atomic(&path, &bytes) {
+            tracing::warn!(path = %path.display(), error = %e, "failed to save usage stats");
+        }
     }
 }
 
@@ -286,11 +290,20 @@ impl UsageStats {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        let Ok(raw) = fs::read_to_string(path) else {
-            return Self::default();
+        let raw = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "failed to read usage stats");
+                return Self::default();
+            }
         };
-        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-            return Self::default();
+        let value = match serde_json::from_str::<Value>(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "usage stats file is not valid JSON");
+                return Self::default();
+            }
         };
         let Some(obj) = value.as_object() else {
             return Self::default();
