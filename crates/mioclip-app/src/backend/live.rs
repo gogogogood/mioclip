@@ -146,7 +146,12 @@ impl AppBackend for LiveBackend {
             let fg = win::foreground_window_no_pump();
             #[cfg(not(target_os = "macos"))]
             let fg = win::foreground_window();
-            if fg != Some(win::to_hwnd(m.source)) {
+            #[cfg(target_os = "linux")]
+            let fg_changed = fg
+                .is_some_and(|w| w != win::to_hwnd(m.source) && !win::is_current_process_window(w));
+            #[cfg(not(target_os = "linux"))]
+            let fg_changed = fg != Some(win::to_hwnd(m.source));
+            if fg_changed {
                 tracing::debug!(
                     source = m.source,
                     fg = ?fg,
@@ -211,9 +216,19 @@ impl AppBackend for LiveBackend {
                 .max(1.0);
             Some(((pt.x as f64 / scale) as f32, (pt.y as f64 / scale) as f32))
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         {
             let pt = win::cursor_pos();
+            let scale = MODEL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_scale
+                .max(1.0);
+            Some(((pt.x as f64 / scale) as f32, (pt.y as f64 / scale) as f32))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let pt = win::cursor_pos_opt()?;
             let scale = MODEL
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -260,23 +275,53 @@ impl AppBackend for LiveBackend {
     fn position_overlay(&self, x: f32, y: f32, w: f32, h: f32) {
         #[cfg(target_os = "linux")]
         {
-            let (scale, shared) = {
+            static POSITION_GEN: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let pos_gen = POSITION_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+            let (scale, source, shared) = {
                 let m = MODEL.lock().unwrap();
-                (m.last_scale.max(1.0), m.shared.clone())
+                (m.last_scale.max(1.0), m.source, m.shared.clone())
             };
-            if let Some(xid) = win::position_overlay_window("MioClip Actions", x, y, w, h, scale) {
-                shared.set_bar_hwnd(xid);
-                return;
+            if let Some(res) =
+                win::position_overlay_window("MioClip Actions", x, y, w, h, scale, source)
+            {
+                shared.set_bar_hwnd(res.xid);
             }
-            // Retry briefly for freshly-opened GTK 4 windows not yet mapped into X11.
+            // Retry briefly while GTK 4 maps the window and Mutter settles its coordinates.
             std::thread::spawn(move || {
-                for delay_ms in [16u64, 32, 50, 60] {
+                let mut seen_window = false;
+                for delay_ms in [16u64, 24, 32, 40, 50, 60, 80, 100] {
                     std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-                    if let Some(xid) =
-                        win::position_overlay_window("MioClip Actions", x, y, w, h, scale)
-                    {
-                        shared.set_bar_hwnd(xid);
+                    if POSITION_GEN.load(Ordering::Acquire) != pos_gen {
                         return;
+                    }
+                    if seen_window && shared.bar_hwnd.load(Ordering::Acquire) == 0 {
+                        return;
+                    }
+                    if let Some(res) =
+                        win::position_overlay_window("MioClip Actions", x, y, w, h, scale, source)
+                    {
+                        seen_window = true;
+                        shared.set_bar_hwnd(res.xid);
+                        if res.settled {
+                            // One final settle pass in case the WM re-centers right after map.
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                            if POSITION_GEN.load(Ordering::Acquire) != pos_gen
+                                || shared.bar_hwnd.load(Ordering::Acquire) == 0
+                            {
+                                return;
+                            }
+                            let _ = win::position_overlay_window(
+                                "MioClip Actions",
+                                x,
+                                y,
+                                w,
+                                h,
+                                scale,
+                                source,
+                            );
+                            return;
+                        }
                     }
                 }
             });

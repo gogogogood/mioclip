@@ -350,6 +350,7 @@ pub(super) fn build_open_detached_bubble(
                 // non-topmost window behind the active app; non-pinned detached windows drop back
                 // to Normal right after initial presentation, while transient movable popups stay
                 // floating and auto-close on blur / Esc.
+                pin_attrs.title = Some("MioClip Result".to_owned());
                 pin_attrs.level = Some(WindowLevel::Floating);
                 pin_attrs.taskbar = Some(!initial_on_top && !auto_dismiss);
                 // On macOS, activating an NSWindow activates the entire NSApplication,

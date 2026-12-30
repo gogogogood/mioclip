@@ -88,17 +88,20 @@ pub fn tick_count() -> u32 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u32
 }
 
-pub fn cursor_pos() -> Point {
+pub fn cursor_pos_opt() -> Option<Point> {
     if crate::linux::is_wayland_session()
         && let Some(pt) = x11::hyprland_cursor_pos()
     {
-        return pt;
+        return Some(pt);
     }
     x11::with_client(|c| {
         let reply = c.conn.query_pointer(c.root).ok()?.reply().ok()?;
         Some(Point::new(i32::from(reply.root_x), i32::from(reply.root_y)))
     })
-    .unwrap_or_default()
+}
+
+pub fn cursor_pos() -> Point {
+    cursor_pos_opt().unwrap_or_default()
 }
 
 fn window_pid_x11(c: &X11Client, win: Window) -> Option<u32> {
@@ -566,8 +569,16 @@ fn find_own_window_by_title(c: &X11Client, title: &str) -> Option<Window> {
         .find(|&win| window_pid_x11(c, win) == Some(self_pid) && window_title_x11(c, win) == title)
 }
 
+/// Result of attempting to locate, configure, and position the X11 overlay window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayPositionResult {
+    pub xid: isize,
+    pub settled: bool,
+}
+
 /// Positions and raises MioClip's GTK 4 overlay window on X11 with no-focus hints.
-/// Returns the overlay XID when located and configured.
+/// Sends both `_NET_MOVERESIZE_WINDOW` and `configure_window`, sets `_NET_WM_USER_TIME = 0`,
+/// and optionally returns focus to `restore_focus_to` if the WM transiently activated the overlay.
 pub fn position_overlay_window(
     title: &str,
     x_dip: f32,
@@ -575,7 +586,8 @@ pub fn position_overlay_window(
     _w_dip: f32,
     _h_dip: f32,
     scale: f64,
-) -> Option<isize> {
+    restore_focus_to: isize,
+) -> Option<OverlayPositionResult> {
     let scale = scale.max(1.0);
     let x_px = (f64::from(x_dip) * scale).round() as i32;
     let y_px = (f64::from(y_dip) * scale).round() as i32;
@@ -592,6 +604,24 @@ pub fn position_overlay_window(
             c.atoms.WM_HINTS,
             c.atoms.WM_HINTS,
             &wm_hints,
+        );
+
+        // EWMH _NET_WM_USER_TIME = 0 tells Mutter/KWin not to focus this window on map.
+        let _ = c.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            c.atoms._NET_WM_USER_TIME,
+            AtomEnum::CARDINAL,
+            &[0u32],
+        );
+
+        // Hint utility window type so WMs avoid treating the overlay as a primary app window.
+        let _ = c.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            c.atoms._NET_WM_WINDOW_TYPE,
+            AtomEnum::ATOM,
+            &[c.atoms._NET_WM_WINDOW_TYPE_UTILITY],
         );
 
         // Set EWMH state hints directly and notify root WM via ClientMessage.
@@ -620,13 +650,65 @@ pub fn position_overlay_window(
             );
         }
 
+        // Move via both EWMH _NET_MOVERESIZE_WINDOW (flags: NorthWestGravity | X | Y | source=pager)
+        // and raw ConfigureWindow so reparenting WMs like Mutter honor the target coordinates.
+        let move_ev = ClientMessageEvent::new(
+            32,
+            win,
+            c.atoms._NET_MOVERESIZE_WINDOW,
+            [0x2301, x_px as u32, y_px as u32, 0, 0],
+        );
+        let _ = c.conn.send_event(
+            false,
+            c.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            move_ev,
+        );
+
         let aux = ConfigureWindowAux::new()
             .x(x_px)
             .y(y_px)
             .stack_mode(StackMode::ABOVE);
         let _ = c.conn.configure_window(win, &aux);
         let _ = c.conn.flush();
-        Some(win as isize)
+
+        let viewable = c
+            .conn
+            .get_window_attributes(win)
+            .ok()
+            .and_then(|ck| ck.reply().ok())
+            .is_some_and(|attr| attr.map_state == x11rb::protocol::xproto::MapState::VIEWABLE);
+        let rect = window_rect_x11(c, win);
+        let settled = viewable
+            && rect.is_some_and(|r| (r.left - x_px).abs() <= 4 && (r.top - y_px).abs() <= 4);
+
+        // If the WM transiently activated our overlay on map, hand focus back to the source app.
+        if viewable
+            && restore_focus_to > 0
+            && let Some(active) = c
+                .get_property_u32(c.root, c.atoms._NET_ACTIVE_WINDOW)
+                .and_then(|v| v.into_iter().next())
+            && active == win
+        {
+            let restore_ev = ClientMessageEvent::new(
+                32,
+                restore_focus_to as u32,
+                c.atoms._NET_ACTIVE_WINDOW,
+                [1u32, x11rb::CURRENT_TIME, 0, 0, 0],
+            );
+            let _ = c.conn.send_event(
+                false,
+                c.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                restore_ev,
+            );
+            let _ = c.conn.flush();
+        }
+
+        Some(OverlayPositionResult {
+            xid: win as isize,
+            settled,
+        })
     })
 }
 

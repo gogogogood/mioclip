@@ -304,6 +304,9 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                 }
             } else {
                 let mut bar_attrs = WindowAttributes::for_kind(WindowKind::Overlay);
+                // Keep explicit title inside `bar_attrs` because `.attributes(bar_attrs)`
+                // merges `WindowAttributes::for_kind(Overlay)`'s `title: Some("")` over `.title(...)`.
+                bar_attrs.title = Some("MioClip Actions".to_owned());
                 bar_attrs.transparent = Some(true);
                 bar_attrs.shadow = Some(false);
                 bar_attrs.focusable = Some(false);

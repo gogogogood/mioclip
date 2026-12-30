@@ -31,6 +31,8 @@ atom_manager! {
         _NET_CLIENT_LIST_STACKING,
         _NET_WORKAREA,
         _NET_FRAME_EXTENTS,
+        _NET_MOVERESIZE_WINDOW,
+        _NET_WM_USER_TIME,
         WM_CLASS,
         WM_NAME,
         WM_HINTS,
