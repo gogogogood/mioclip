@@ -158,6 +158,17 @@ pub struct NshUpdaterDriver {
     pending: Arc<Mutex<PendingInstall>>,
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_system_managed_install(exe: &std::path::Path, sandboxed_pkg: bool) -> bool {
+    if sandboxed_pkg {
+        return true;
+    }
+    let normalized = exe.to_string_lossy().replace('\\', "/");
+    ["/usr/", "/opt/", "/nix/store/", "/snap/", "/app/"]
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
+}
+
 fn installation_root_for_exe(exe: &std::path::Path, is_macos: bool) -> Option<&std::path::Path> {
     if is_macos {
         let bundle = exe.parent()?.parent()?.parent()?;
@@ -241,7 +252,16 @@ impl UpdateDriver for NshUpdaterDriver {
                     .or_else(|| Installation::current("com.unifan.mioclip", &[]));
                 #[cfg(target_os = "windows")]
                 let can_install = inst.is_some();
-                #[cfg(not(target_os = "windows"))]
+                #[cfg(target_os = "linux")]
+                let can_install = inst.is_some_and(|inst| {
+                    let sandboxed = std::env::var_os("FLATPAK_ID").is_some()
+                        || std::env::var_os("SNAP").is_some();
+                    let system_managed = std::env::current_exe()
+                        .ok()
+                        .is_some_and(|exe| is_linux_system_managed_install(&exe, sandboxed));
+                    !system_managed && inst.can_install()
+                });
+                #[cfg(not(any(target_os = "windows", target_os = "linux")))]
                 let can_install = inst.is_some_and(|inst| inst.can_install());
                 Ok(Some(AppUpdateInfo {
                     version: avail.version,
@@ -1268,5 +1288,30 @@ mod tests {
             installation_root_for_exe(Path::new("/opt/mioclip/MioClip"), false),
             Some(Path::new("/opt/mioclip"))
         );
+    }
+
+    #[test]
+    fn linux_system_managed_install_blocks_system_packages_and_allows_user_dir() {
+        use std::path::Path;
+        for sys_exe in [
+            "/usr/bin/MioClip",
+            "/opt/mioclip/MioClip",
+            "/nix/store/abc-mioclip/bin/MioClip",
+            "/snap/mioclip/current/MioClip",
+            "/app/bin/MioClip",
+        ] {
+            assert!(
+                is_linux_system_managed_install(Path::new(sys_exe), false),
+                "expected {sys_exe} to be blocked from in-app self-update"
+            );
+        }
+        assert!(is_linux_system_managed_install(
+            Path::new("/home/alice/.local/opt/MioClip/MioClip"),
+            true
+        ));
+        assert!(!is_linux_system_managed_install(
+            Path::new("/home/alice/.local/opt/MioClip/MioClip"),
+            false
+        ));
     }
 }

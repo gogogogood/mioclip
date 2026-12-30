@@ -9,6 +9,8 @@
 //! updates Inno Setup's `DisplayVersion` best-effort, and relaunches the app
 //! de-elevated under the desktop shell's user token.
 
+#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
+
 use std::{
     ffi::OsString,
     fs,
@@ -758,6 +760,7 @@ mod tests {
         assert_eq!(quote_win_arg(r#"a\b\"c\"#), r#""a\b\\\"c\\""#);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn apply_elevated_update_core_validates_target_verifies_sha256_and_preserves_inno_uninstaller()
     {
