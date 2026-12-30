@@ -68,8 +68,22 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         }
     })
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
-    let fs_read_dir_fn = Function::new(ctx.clone(), |path: String| -> String {
-        match crate::fs_ops::read_dir(&path) {
+    let fs_read_dir_fn = Function::new(ctx.clone(), |path: String, opts_json: String| -> String {
+        let opts: crate::fs_ops::ReadDirOptions = if opts_json.trim().is_empty() {
+            crate::fs_ops::ReadDirOptions::default()
+        } else {
+            match serde_json::from_str(&opts_json) {
+                Ok(v) => v,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("invalid fs.readDir options: {e}")
+                    })
+                    .to_string();
+                }
+            }
+        };
+        match crate::fs_ops::read_dir_with_options(&path, &opts) {
             Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
@@ -329,11 +343,36 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         },
     )
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let image_scan_codes_fn =
+        Function::new(ctx.clone(), |path: String, opts_json: String| -> String {
+            let opts: crate::image_ops::ScanCodesOptions = if opts_json.trim().is_empty() {
+                crate::image_ops::ScanCodesOptions::default()
+            } else {
+                match serde_json::from_str(&opts_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid image.scanCodes options: {e}")
+                        })
+                        .to_string();
+                    }
+                }
+            };
+            match crate::image_ops::scan_codes(&path, &opts) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        })
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_image_info", image_info_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_image_process", image_process_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_image_scan_codes", image_scan_codes_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     let text_segment_fn = Function::new(

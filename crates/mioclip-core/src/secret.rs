@@ -14,6 +14,7 @@ pub const DPAPI_PREFIX: &str = "dpapi:";
 pub const DPAPI_SCOPED_PREFIX: &str = "dpapi-scoped:";
 pub const KEYCHAIN_PREFIX: &str = "keychain:";
 pub const SECRET_SERVICE_PREFIX: &str = "secret-service:";
+pub const PLAIN_SCOPED_PREFIX: &str = "plain-scoped:";
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const KEYRING_SERVICE: &str = "com.unifan.mioclip";
@@ -27,7 +28,6 @@ pub fn is_protected(stored: &str) -> bool {
         || stored.starts_with(SECRET_SERVICE_PREFIX)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn sanitize_scope(scope: &str) -> String {
     let sanitized: String = scope
         .trim()
@@ -48,6 +48,10 @@ fn sanitize_scope(scope: &str) -> String {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+fn make_plain_scoped(scope: &str, plain: &str) -> String {
+    format!("{PLAIN_SCOPED_PREFIX}{}:{plain}", sanitize_scope(scope))
+}
+
 fn key_id_for(account: &str, plain: &str) -> String {
     let trimmed = account.trim();
     if !trimmed.is_empty() {
@@ -116,7 +120,7 @@ pub fn protect_named_secret(account: &str, plain: &str) -> String {
         match linux_secret_service::store(&key_id, plain) {
             Ok(()) => format!("{SECRET_SERVICE_PREFIX}{key_id}"),
             Err(e) => {
-                tracing::warn!(account, error = %e, "Secret Service protection failed, keeping plaintext");
+                tracing::debug!(account, error = %e, "Secret Service unavailable, keeping plaintext");
                 plain.to_string()
             }
         }
@@ -217,8 +221,9 @@ pub fn unprotect_secret(stored: &str) -> String {
 /// - **macOS / Linux**: Keychain / Secret Service account namespaced with `scope`.
 ///
 /// Unlike [`protect_named_secret`], this does not short-circuit on `is_protected(plain)`
-/// so arbitrary JSON payloads are always encrypted under `scope`. Fails closed instead of
-/// falling back to plaintext when OS-backed encryption is unavailable.
+/// so arbitrary JSON payloads are always encrypted under `scope`. Falls back to
+/// scope-tagged plaintext (`plain-scoped:<scope>:<plain>`) when OS-backed encryption is
+/// unavailable, logging a `WARN` diagnostic on Windows/macOS and staying silent on Linux.
 pub fn protect_scoped_secret(scope: &str, account: &str, plain: &str) -> Result<String, String> {
     if plain.is_empty() {
         return Ok(String::new());
@@ -231,8 +236,8 @@ pub fn protect_scoped_secret(scope: &str, account: &str, plain: &str) -> Result<
                 Ok(format!("{DPAPI_SCOPED_PREFIX}{encoded}"))
             }
             Err(e) => {
-                tracing::warn!(scope, account, error = %e, "scoped DPAPI protection failed");
-                Err(format!("scoped DPAPI protection failed: {e}"))
+                tracing::warn!(scope, account, error = %e, "scoped DPAPI protection failed, falling back to plaintext");
+                Ok(make_plain_scoped(scope, plain))
             }
         }
     }
@@ -247,8 +252,8 @@ pub fn protect_scoped_secret(scope: &str, account: &str, plain: &str) -> Result<
         match mac_keychain::store(&key_id, &encoded) {
             Ok(()) => Ok(format!("{KEYCHAIN_PREFIX}{key_id}")),
             Err(e) => {
-                tracing::warn!(scope, account, error = %e, "scoped Keychain protection failed");
-                Err(format!("scoped Keychain protection failed: {e}"))
+                tracing::warn!(scope, account, error = %e, "scoped Keychain protection failed, falling back to plaintext");
+                Ok(make_plain_scoped(scope, plain))
             }
         }
     }
@@ -258,19 +263,19 @@ pub fn protect_scoped_secret(scope: &str, account: &str, plain: &str) -> Result<
         match linux_secret_service::store(&key_id, plain) {
             Ok(()) => Ok(format!("{SECRET_SERVICE_PREFIX}{key_id}")),
             Err(e) => {
-                tracing::warn!(scope, account, error = %e, "scoped Secret Service protection failed");
-                Err(format!("scoped Secret Service protection failed: {e}"))
+                tracing::debug!(scope, account, error = %e, "Linux Secret Service unavailable, storing scoped secret as plaintext");
+                Ok(make_plain_scoped(scope, plain))
             }
         }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
-        tracing::warn!(
+        tracing::debug!(
             scope,
             account,
-            "OS-backed secret storage is unavailable on this platform"
+            "OS-backed secret storage unavailable on this platform, storing scoped secret as plaintext"
         );
-        Err("OS-backed secret storage is unavailable on this platform".to_string())
+        Ok(make_plain_scoped(scope, plain))
     }
 }
 
@@ -373,11 +378,25 @@ pub fn unprotect_scoped_secret(scope: &str, stored: &str) -> Option<String> {
             let _ = scope;
             None
         }
+    } else if let Some(rest) = stored.strip_prefix(PLAIN_SCOPED_PREFIX) {
+        let expected_prefix = format!("{}:", sanitize_scope(scope));
+        if let Some(plain) = rest.strip_prefix(&expected_prefix) {
+            #[cfg(not(target_os = "linux"))]
+            tracing::warn!(
+                scope,
+                "using unprotected plaintext scoped secret (OS encryption fallback)"
+            );
+            Some(plain.to_string())
+        } else {
+            tracing::warn!(scope, "scoped plaintext secret prefix mismatch");
+            None
+        }
     } else {
-        // Reject unprefixed plaintext so tampered or legacy unencrypted values
-        // can never masquerade as scoped encrypted secrets.
-        tracing::warn!(scope, "rejected unprefixed scoped secret value");
-        None
+        #[cfg(not(target_os = "linux"))]
+        tracing::warn!(scope, "using unprefixed plaintext scoped secret");
+        #[cfg(target_os = "linux")]
+        tracing::debug!(scope, "using unprefixed plaintext scoped secret");
+        Some(stored.to_string())
     }
 }
 
@@ -722,6 +741,24 @@ mod tests {
             Some("top-secret".to_string())
         );
         assert_eq!(unprotect_scoped_secret("ext.b", &enc), None);
-        assert_eq!(unprotect_scoped_secret("ext.a", "raw-plaintext"), None);
+        assert_eq!(
+            unprotect_scoped_secret("ext.a", "raw-plaintext"),
+            Some("raw-plaintext".to_string())
+        );
+    }
+
+    #[test]
+    fn plain_scoped_fallback_preserves_cross_scope_isolation() {
+        let fallback = make_plain_scoped("ext.a", "top-secret");
+        assert!(!is_protected(&fallback));
+        assert_eq!(
+            unprotect_scoped_secret("ext.a", &fallback),
+            Some("top-secret".to_string())
+        );
+        assert_eq!(unprotect_scoped_secret("ext.b", &fallback), None);
+        assert_eq!(
+            unprotect_scoped_secret("ext.a", "raw-plaintext"),
+            Some("raw-plaintext".to_string())
+        );
     }
 }

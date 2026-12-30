@@ -3619,3 +3619,187 @@ fn action_toolbar_preview_respects_submenu_layout() -> Result<(), String> {
 
     Ok(())
 }
+
+#[test]
+fn ui_engine_slider_renders_patches_and_updates_form_value() -> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session_fill};
+    use mioclip_exec::ui::{
+        ExecutionId, NodePropsPatch, PatchField, UiDoc, UiEnvelope, UiOp, UiUpdate, ViewId,
+        WindowId,
+    };
+    use nsh_core::prelude::*;
+
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
+        "title": "Slider Test",
+        "width": 360,
+        "blocks": [
+            {
+                "type": "slider",
+                "id": "quality",
+                "label": "Quality",
+                "unit": "%",
+                "min": 0,
+                "max": 100,
+                "step": 5,
+                "value": 80,
+                "on": { "change": { "action": "onQuality" } }
+            }
+        ]
+    }))
+    .unwrap();
+
+    let seen_vals = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let seen_cb = Arc::clone(&seen_vals);
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(950), doc.clone());
+        let sess_patch = sess.clone();
+        let eid = ExecutionId(1);
+        let seq = std::cell::Cell::new(0u64);
+        let seen_ev = Arc::clone(&seen_cb);
+        let cbs = UiCallbacks {
+            on_event_for_view: Rc::new(move |_vid, _gen, _src, ev| {
+                if let Some(v) = ev.value {
+                    seen_ev.lock().unwrap().push(v);
+                }
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(380.0))
+            .h(px(260.0))
+            .child(render_ui_session_fill(sess, String::new(), false, cbs))
+            .child(
+                nsh_base::button()
+                    .test_id("patch-slider-45")
+                    .on_press(move || {
+                        let next_seq = seq.get() + 1;
+                        seq.set(next_seq);
+                        sess_patch.apply_envelope(UiEnvelope {
+                            window_id: WindowId(950),
+                            view_id: ViewId(1),
+                            generation: 1,
+                            execution_id: eid,
+                            sequence: next_seq,
+                            update: UiUpdate::single_op(UiOp::PatchNode {
+                                id: "quality".into(),
+                                patch: Box::new(NodePropsPatch {
+                                    value: PatchField::Set(serde_json::json!(45)),
+                                    ..Default::default()
+                                }),
+                            }),
+                            single_entry_ignore_missing: false,
+                        });
+                    })
+                    .child(text("Set 45")),
+            )
+            .into_element()
+    });
+
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(380.0), Points(260.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    })
+    .expect("start slider test");
+
+    app.wait_for("id:card-slider-quality")?;
+    app.wait_for("text:/Quality/")?;
+    app.wait_for("text:/80%/")?;
+
+    // Patch slider value -> UI text updates immediately to 45%.
+    app.press("id:patch-slider-45")?;
+    app.wait_for("text:/45%/")?;
+    Ok(())
+}
+
+#[test]
+fn ui_engine_doc_on_paste_dispatches_image_and_preserves_input_editing() -> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{
+        UiCallbacks, UiSessionHandle, render_ui_session_fill, set_paste_reader_override,
+    };
+    use mioclip_exec::ui::{UiDoc, WindowId};
+    use nsh_core::prelude::*;
+
+    let doc: UiDoc = serde_json::from_value(serde_json::json!({
+        "title": "Paste Test",
+        "width": 360,
+        "blocks": [
+            { "type": "input", "id": "note", "placeholder": "Type here" },
+            { "type": "text", "id": "hint", "text": "Press Ctrl+V" }
+        ],
+        "on": {
+            "paste": { "action": "onPastePayload" }
+        }
+    }))
+    .unwrap();
+
+    let events = Arc::new(Mutex::new(Vec::<(String, Option<serde_json::Value>)>::new()));
+    let events_cb = Arc::clone(&events);
+    let fid = register_test_fixture(move || {
+        set_paste_reader_override(Some(Rc::new(|| {
+            Some(serde_json::json!({
+                "kind": "image",
+                "image": {
+                    "path": "/tmp/mock.png",
+                    "width": 100,
+                    "height": 80,
+                    "bytes": 1234
+                }
+            }))
+        })));
+        cleanup(|| set_paste_reader_override(None));
+        let sess = UiSessionHandle::new(WindowId(951), doc.clone());
+        let ev_log = Arc::clone(&events_cb);
+        let cbs = UiCallbacks {
+            on_event_for_view: Rc::new(move |_vid, _gen, _src, ev| {
+                ev_log.lock().unwrap().push((ev.event, ev.value));
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(380.0))
+            .h(px(260.0))
+            .child(render_ui_session_fill(sess, String::new(), false, cbs))
+            .into_element()
+    });
+
+    let mut cfg = EngineConfig {
+        viewport: Size::new(Points(380.0), Points(260.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    };
+    cfg.environment.os = Os::Windows;
+    let mut app = Headless::start(cfg).expect("start doc on.paste test");
+
+    app.wait_for("id:card-input-note")?;
+    // 1. Not focused on input -> Ctrl+V triggers document on.paste with image payload.
+    app.press_key("ctrl+v")?;
+    app.wait(Duration::from_millis(30))?;
+    {
+        let got = events.lock().unwrap();
+        assert_eq!(got.len(), 1, "expected 1 paste event, got {got:?}");
+        assert_eq!(got[0].0, "paste");
+        assert_eq!(
+            got[0].1.as_ref().and_then(|v| v["kind"].as_str()),
+            Some("image")
+        );
+        assert_eq!(
+            got[0].1.as_ref().and_then(|v| v["image"]["width"].as_u64()),
+            Some(100)
+        );
+    }
+
+    // 2. Focused inside input -> Ctrl+V must NOT fire doc on.paste.
+    app.type_text("id:card-input-note", "hi")?;
+    app.settle();
+    events.lock().unwrap().clear();
+    app.press_key("ctrl+v")?;
+    app.wait(Duration::from_millis(30))?;
+    assert!(
+        events.lock().unwrap().is_empty(),
+        "expected doc on.paste suppressed while editing input"
+    );
+    Ok(())
+}

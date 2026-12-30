@@ -31,6 +31,7 @@ static DIRECT_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .allow_non_standard_methods(true)
         .max_redirects(5)
         .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .tls_config(mioclip_exec::http::shared_tls_config())
         .build();
     ureq::Agent::new_with_config(config)
 });
@@ -42,6 +43,7 @@ static PROXIED_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .max_redirects(5)
         .proxy(ureq::Proxy::try_from_env())
         .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .tls_config(mioclip_exec::http::shared_tls_config())
         .build();
     ureq::Agent::new_with_config(config)
 });

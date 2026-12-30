@@ -116,6 +116,7 @@ fn attach_file_drop(
 
 use crate::ui::surface::{text_muted, text_primary};
 
+pub use interaction::{set_paste_reader_override, with_paste_reader_override};
 pub use store::UiSessionHandle;
 pub(crate) use style::render_icon_or_svg;
 
@@ -188,6 +189,7 @@ pub(crate) fn render_node_by_key(
         | UiNode::Menu { .. }
         | UiNode::Select { .. }
         | UiNode::Toggle { .. }
+        | UiNode::Slider { .. }
         | UiNode::Input { .. } => controls::render_control_node(key, &node, ctx, in_row),
         UiNode::Unknown => view(),
     };

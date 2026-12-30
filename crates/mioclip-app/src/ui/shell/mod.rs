@@ -78,6 +78,9 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
     let backend = cfg.backend.clone();
     let initial_snap = backend.snapshot();
     apply_snapshot_env(&initial_snap);
+    effect(move || {
+        mioclip_exec::set_context_theme(dark());
+    });
 
     let headless = cfg.headless_mode;
     let launch_args = if headless {

@@ -783,6 +783,7 @@ pub enum UiNode {
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
         on: HashMap<String, UiActionRef>,
     },
+    #[serde(rename_all = "camelCase")]
     Toggle {
         #[serde(flatten)]
         common: NodeCommon,
@@ -792,6 +793,29 @@ pub enum UiNode {
         checked: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         variant: Option<String>,
+        #[serde(default)]
+        disabled: bool,
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        on: HashMap<String, UiActionRef>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Slider {
+        #[serde(flatten)]
+        common: NodeCommon,
+        #[serde(default)]
+        value: f64,
+        #[serde(default)]
+        min: f64,
+        #[serde(default = "default_slider_max")]
+        max: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+        #[serde(default = "default_timer_enabled")]
+        show_value: bool,
         #[serde(default)]
         disabled: bool,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -850,6 +874,7 @@ impl UiNode {
             | Self::Menu { common, .. }
             | Self::Select { common, .. }
             | Self::Toggle { common, .. }
+            | Self::Slider { common, .. }
             | Self::Input { common, .. } => Some(common),
             Self::Unknown => None,
         }
@@ -875,6 +900,7 @@ impl UiNode {
             | Self::Menu { common, .. }
             | Self::Select { common, .. }
             | Self::Toggle { common, .. }
+            | Self::Slider { common, .. }
             | Self::Input { common, .. } => Some(common),
             Self::Unknown => None,
         }
@@ -903,6 +929,7 @@ impl UiNode {
             | Self::Button { on, .. }
             | Self::Select { on, .. }
             | Self::Toggle { on, .. }
+            | Self::Slider { on, .. }
             | Self::Input { on, .. } => Some(on),
             _ => None,
         }
@@ -934,6 +961,7 @@ impl UiNode {
             Self::Menu { .. } => "menu",
             Self::Select { .. } => "select",
             Self::Toggle { .. } => "toggle",
+            Self::Slider { .. } => "slider",
             Self::Input { .. } => "input",
             Self::Unknown => "unknown",
         }
@@ -961,6 +989,9 @@ impl UiNode {
             Self::Progress { label, .. }
             | Self::Button { label, .. }
             | Self::Toggle { label, .. } => label.as_deref().map_or(0, str::len),
+            Self::Slider { label, unit, .. } => {
+                label.as_deref().map_or(0, str::len) + unit.as_deref().map_or(0, str::len)
+            }
             Self::Input {
                 value, placeholder, ..
             }
@@ -982,6 +1013,10 @@ impl UiNode {
 
 fn default_timer_enabled() -> bool {
     true
+}
+
+fn default_slider_max() -> f64 {
+    100.0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

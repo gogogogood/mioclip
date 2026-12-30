@@ -14,6 +14,7 @@
 //! event loop.
 
 pub mod archive_ops;
+mod barcode_1d;
 pub mod builtin;
 pub mod crypto_ops;
 pub mod dialog;
@@ -39,6 +40,8 @@ mod open;
 mod send;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use mioclip_ext::keycombo::Modifiers;
 use mioclip_ext::model::Step;
@@ -58,6 +61,107 @@ pub use open::{
     reveal_in_default_manager as open_reveal_in_default_manager, url as open_url,
 };
 pub use send::current_modifiers;
+
+static CONTEXT_THEME: AtomicU8 = AtomicU8::new(0);
+
+/// Updates the resolved UI theme (`"dark"` / `"light"`) exposed on `mioclip.context.theme`.
+pub fn set_context_theme(is_dark: bool) {
+    CONTEXT_THEME.store(if is_dark { 2 } else { 1 }, Ordering::Release);
+}
+
+/// Returns the resolved UI theme (`"dark"` or `"light"`) for `mioclip.context.theme`.
+pub fn context_theme() -> &'static str {
+    if CONTEXT_THEME.load(Ordering::Acquire) == 2 {
+        "dark"
+    } else {
+        "light"
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SystemDirs {
+    pub home_dir: String,
+    pub desktop_dir: String,
+    pub downloads_dir: String,
+    pub temp_dir: String,
+}
+
+#[cfg(target_os = "linux")]
+fn parse_xdg_user_dir(home: &str, key: &str) -> Option<String> {
+    let cfg = std::path::Path::new(home).join(".config/user-dirs.dirs");
+    let text = std::fs::read_to_string(cfg).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(key) else {
+            continue;
+        };
+        let Some(raw) = rest.trim().strip_prefix('=') else {
+            continue;
+        };
+        let val = raw.trim().trim_matches('"');
+        if val.is_empty() {
+            return None;
+        }
+        let expanded = val.replace("$HOME", home).replace("${HOME}", home);
+        return Some(expanded);
+    }
+    None
+}
+
+/// Returns process-wide cached OS user directory paths (computed once, zero external crates).
+pub fn system_dirs() -> &'static SystemDirs {
+    static DIRS: OnceLock<SystemDirs> = OnceLock::new();
+    DIRS.get_or_init(|| {
+        let home = if cfg!(windows) {
+            std::env::var("USERPROFILE")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    let drive = std::env::var("HOMEDRIVE").ok()?;
+                    let path = std::env::var("HOMEPATH").ok()?;
+                    let combined = format!("{drive}{path}");
+                    (!combined.trim().is_empty()).then_some(combined)
+                })
+                .unwrap_or_default()
+        } else {
+            std::env::var("HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_default()
+        };
+
+        let join_home = |name: &str| -> String {
+            if home.is_empty() {
+                String::new()
+            } else {
+                std::path::Path::new(&home)
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+
+        #[cfg(target_os = "linux")]
+        let desktop_dir =
+            parse_xdg_user_dir(&home, "XDG_DESKTOP_DIR").unwrap_or_else(|| join_home("Desktop"));
+        #[cfg(not(target_os = "linux"))]
+        let desktop_dir = join_home("Desktop");
+
+        #[cfg(target_os = "linux")]
+        let downloads_dir =
+            parse_xdg_user_dir(&home, "XDG_DOWNLOAD_DIR").unwrap_or_else(|| join_home("Downloads"));
+        #[cfg(not(target_os = "linux"))]
+        let downloads_dir = join_home("Downloads");
+
+        let temp_dir = std::env::temp_dir().to_string_lossy().into_owned();
+        SystemDirs {
+            home_dir: home,
+            desktop_dir,
+            downloads_dir,
+            temp_dir,
+        }
+    })
+}
 
 /// Everything about the click that invoked an action.
 #[derive(Debug, Clone, Copy)]

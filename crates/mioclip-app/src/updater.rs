@@ -130,7 +130,9 @@ pub fn ordered_routes(priority: UpdatePriority) -> Vec<(&'static str, String)> {
 }
 
 fn fetch_bytes(url: &str) -> anyhow::Result<Vec<u8>> {
-    let mut resp = ureq::get(url).call()?;
+    let mut resp = mioclip_exec::http::agent(std::time::Duration::from_secs(60), true)
+        .get(url)
+        .call()?;
     let mut buf = Vec::new();
     resp.body_mut()
         .as_reader()
@@ -265,7 +267,10 @@ impl UpdateDriver for NshUpdaterDriver {
                     .sha256
                     .as_deref()
                     .ok_or_else(|| "missing sha256 in release manifest".to_owned())?;
-                let mut resp = ureq::get(&update.url).call().map_err(|e| e.to_string())?;
+                let mut resp = mioclip_exec::http::agent(std::time::Duration::from_secs(120), true)
+                    .get(&update.url)
+                    .call()
+                    .map_err(|e| e.to_string())?;
                 let total_size = update.size.or_else(|| {
                     resp.headers()
                         .get("content-length")

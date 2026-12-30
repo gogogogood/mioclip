@@ -263,16 +263,22 @@ pub(crate) fn build_input_json(inv: &Invocation<'_>) -> serde_json::Value {
 }
 
 pub(crate) fn build_context_json(inv: &Invocation<'_>, base: Option<&Path>) -> serde_json::Value {
+    let dirs = crate::system_dirs();
     serde_json::json!({
         "appName": inv.app_name,
         "appIdentifier": inv.process,
         "process": inv.process,
         "platform": current_platform(),
         "language": mioclip_ext::user_language(),
+        "theme": crate::context_theme(),
         "appVersion": env!("CARGO_PKG_VERSION"),
         "extensionDir": base.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         "dataDir": "",
         "cacheDir": "",
+        "homeDir": dirs.home_dir,
+        "desktopDir": dirs.desktop_dir,
+        "downloadsDir": dirs.downloads_dir,
+        "tempDir": dirs.temp_dir,
         "canPaste": inv.can_paste,
         "canCut": inv.can_cut,
         "hasFormatting": inv.html.is_some_and(|h| !h.trim().is_empty()),

@@ -367,6 +367,13 @@ impl UiModel {
                     res.form_dirty = true;
                 }
             }
+            UiNode::Slider { common, value, .. } => {
+                if let Some(id) = common.id.as_deref().filter(|s| !s.is_empty()) {
+                    self.form_values
+                        .insert(id.to_owned(), serde_json::json!(*value));
+                    res.form_dirty = true;
+                }
+            }
             UiNode::Group { collapsed, .. } => {
                 self.collapsed.insert(key, *collapsed);
             }
@@ -507,7 +514,8 @@ impl UiModel {
             match &node {
                 UiNode::Input { common, .. }
                 | UiNode::Select { common, .. }
-                | UiNode::Toggle { common, .. } => {
+                | UiNode::Toggle { common, .. }
+                | UiNode::Slider { common, .. } => {
                     if let Some(id) = common.id.as_deref()
                         && !self.id_to_key.contains_key(id)
                     {

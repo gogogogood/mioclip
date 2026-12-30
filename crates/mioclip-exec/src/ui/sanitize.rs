@@ -594,6 +594,35 @@ pub(crate) fn sanitize_node(
             }
             sanitize_action_map(on);
         }
+        UiNode::Slider {
+            value,
+            min,
+            max,
+            step,
+            label,
+            unit,
+            on,
+            ..
+        } => {
+            if !min.is_finite() {
+                *min = 0.0;
+            }
+            if !max.is_finite() || *max < *min {
+                *max = *min + 100.0;
+            }
+            *step = step.filter(|s| s.is_finite() && *s > 0.0);
+            if !value.is_finite() {
+                *value = *min;
+            }
+            *value = value.clamp(*min, *max);
+            if let Some(lbl) = label {
+                clamp_text(lbl);
+            }
+            if let Some(u) = unit {
+                clamp_text(u);
+            }
+            sanitize_action_map(on);
+        }
         UiNode::Input {
             value,
             input_type,
@@ -657,6 +686,12 @@ pub(crate) fn collect_defaults_from_node(node: &UiNode, out: &mut HashMap<String
         } => {
             if let Some(id) = common.id.as_deref().filter(|s| !s.is_empty()) {
                 out.entry(id.to_owned()).or_insert(Value::Bool(*checked));
+            }
+        }
+        UiNode::Slider { common, value, .. } => {
+            if let Some(id) = common.id.as_deref().filter(|s| !s.is_empty()) {
+                out.entry(id.to_owned())
+                    .or_insert_with(|| serde_json::json!(*value));
             }
         }
         UiNode::Tabs {

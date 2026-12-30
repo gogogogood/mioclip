@@ -29,9 +29,12 @@ fn duration_ms(d: Duration) -> u64 {
     d.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
-fn shared_tls_config() -> TlsConfig {
+pub fn shared_tls_config() -> TlsConfig {
     static TLS: OnceLock<TlsConfig> = OnceLock::new();
     TLS.get_or_init(|| {
+        #[allow(deprecated)]
+        // Keep lightweight `ring` backend (avoids heavy `aws-lc-rs` C/CMake dep)
+        let _ = rustls::crypto::ring::default_provider().install_default();
         TlsConfig::builder()
             .root_certs(RootCerts::PlatformVerifier)
             .build()

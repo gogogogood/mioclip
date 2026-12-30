@@ -2465,3 +2465,171 @@ fn fs_trash_moves_file_to_recycle_bin_and_enforces_guards() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn fs_read_dir_recursive_and_image_scan_codes_work_in_js() {
+    let root = std::env::temp_dir().join(format!("mioclip_js_batch1_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let sub = root.join("nested");
+    std::fs::create_dir_all(&sub).unwrap();
+
+    let qr_path = sub.join("qr.png");
+    let qr = qrcode::QrCode::new(b"https://example.com/mioclip").unwrap();
+    let w = qr.width() as u32;
+    let (scale, quiet) = (4u32, 4u32);
+    let mut img = image::GrayImage::from_pixel(
+        (w + quiet * 2) * scale,
+        (w + quiet * 2) * scale,
+        image::Luma([255u8]),
+    );
+    for y in 0..w {
+        for x in 0..w {
+            if qr[(x as usize, y as usize)] == qrcode::Color::Dark {
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        img.put_pixel(
+                            (x + quiet) * scale + dx,
+                            (y + quiet) * scale + dy,
+                            image::Luma([0u8]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    img.save(&qr_path).unwrap();
+    std::fs::write(sub.join("ignore.txt"), b"skip").unwrap();
+
+    let root_json = serde_json::to_string(&root.to_string_lossy().into_owned()).unwrap();
+    let qr_json = serde_json::to_string(&qr_path.to_string_lossy().into_owned()).unwrap();
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const files = mioclip.fs.readDir({root_json}, {{ recursive: true, extensions: ["png"] }});
+        const codes = mioclip.image.scanCodes({qr_json}, {{ formats: ["qr"] }});
+        const re = /mioclip$/;
+        const matched = codes.length > 0 && re.test(codes[0].text);
+        return JSON.stringify({{ files, codes, matched }});
+        "#
+    ));
+    let out = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["files"].as_array().unwrap().len(), 1);
+    assert_eq!(v["files"][0]["relativePath"], "nested/qr.png");
+    assert_eq!(v["codes"][0]["format"], "QR_CODE");
+    assert_eq!(v["codes"][0]["text"], "https://example.com/mioclip");
+    assert_eq!(v["matched"], true);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn context_exposes_theme_and_cached_system_dirs() {
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(
+        r#"
+        return JSON.stringify({
+            theme: mioclip.context.theme,
+            homeDir: mioclip.context.homeDir,
+            desktopDir: mioclip.context.desktopDir,
+            downloadsDir: mioclip.context.downloadsDir,
+            tempDir: mioclip.context.tempDir
+        });
+        "#
+        .into(),
+    );
+
+    crate::set_context_theme(true);
+    let dark_raw = run(&code, None, None, &inv).unwrap().unwrap();
+    let dark_v: serde_json::Value = serde_json::from_str(&dark_raw).unwrap();
+    assert_eq!(dark_v["theme"], "dark");
+    assert!(!dark_v["tempDir"].as_str().unwrap_or("").is_empty());
+    assert!(dark_v["homeDir"].is_string());
+    assert!(dark_v["desktopDir"].is_string());
+    assert!(dark_v["downloadsDir"].is_string());
+
+    crate::set_context_theme(false);
+    let light_raw = run(&code, None, None, &inv).unwrap().unwrap();
+    let light_v: serde_json::Value = serde_json::from_str(&light_raw).unwrap();
+    assert_eq!(light_v["theme"], "light");
+}
+
+#[test]
+fn qrcode_extension_round_trips_through_scan_codes_across_versions() {
+    let ext_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../mioclip-extensions/extensions/QRCode.mioclipext");
+    if !ext_dir.is_dir() {
+        return;
+    }
+    let loaded = mioclip_ext::config::load_package(&ext_dir).unwrap();
+    let built = mioclip_ext::model::Extension::from_value(&loaded.value).unwrap();
+    let compiled = mioclip_ext::compile_extension_in(&built.extension, Some(&ext_dir)).unwrap();
+    let mioclip_ext::CompiledKind::JavaScript { source } = &compiled.actions[0].kind else {
+        panic!("expected JS action in QRCode.mioclipext");
+    };
+
+    let root = std::env::temp_dir().join(format!("mioclip_qr_ext_rt_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    // Covers V1 (short ASCII), V3 (exact user string), UTF-8 Chinese, and V7+ (version-info bits).
+    let long_v8 = "https://mioclip.github.io/docs/extensions/qr-round-trip-verification?"
+        .to_owned()
+        + &"param=value12345&".repeat(6);
+    let cases = [
+        ("v1", "mioclip"),
+        ("v3", "ormation about this error, try `rustc --"),
+        ("zh", "你好 MioClip 二维码扫码实测"),
+        ("v8", long_v8.as_str()),
+    ];
+
+    let opts = HashMap::new();
+    for (tag, payload) in cases {
+        let inv = test_inv(payload, payload, &opts);
+        let outcome = run_outcome(source, Some(&ext_dir), None, &inv)
+            .unwrap_or_else(|e| panic!("QRCode {tag} failed: {e}"));
+        let svg = outcome
+            .show_image
+            .and_then(|i| i.svg)
+            .unwrap_or_else(|| panic!("QRCode {tag} returned no SVG"));
+
+        // Parse viewBox="0 0 N N" and M{x},{y}h1v1h-1z modules from the generated SVG.
+        let vb_start = svg.find("viewBox=\"0 0 ").unwrap() + 13;
+        let vb_end = svg[vb_start..].find(' ').unwrap() + vb_start;
+        let modules: u32 = svg[vb_start..vb_end].parse().unwrap();
+        let scale = 6u32;
+        let mut img =
+            image::GrayImage::from_pixel(modules * scale, modules * scale, image::Luma([255u8]));
+        for seg in svg.split('M').skip(1) {
+            let Some(end) = seg.find('h') else {
+                continue;
+            };
+            let Some((xs, ys)) = seg[..end].split_once(',') else {
+                continue;
+            };
+            let (Ok(mx), Ok(my)) = (xs.parse::<u32>(), ys.parse::<u32>()) else {
+                continue;
+            };
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    img.put_pixel(mx * scale + dx, my * scale + dy, image::Luma([0u8]));
+                }
+            }
+        }
+        let png_path = root.join(format!("{tag}.png"));
+        img.save(&png_path).unwrap();
+
+        let decoded = crate::image_ops::scan_codes(
+            &png_path.to_string_lossy(),
+            &crate::image_ops::ScanCodesOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(decoded.len(), 1, "expected {tag} QR to decode");
+        assert_eq!(decoded[0].format, "QR_CODE");
+        assert_eq!(decoded[0].text, payload, "mismatch on {tag}");
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}

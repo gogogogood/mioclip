@@ -607,6 +607,7 @@ globalThis.mioclip = {{
         select: function(id, value, options, opts) {{ return Object.assign({{ type: "select", id: String(id), value: String(value == null ? "" : value), options: options || [] }}, opts || {{}}); }},
         combobox: function(id, value, options, opts) {{ return Object.assign({{ type: "select", id: String(id), value: String(value == null ? "" : value), options: options || [], searchable: true }}, opts || {{}}); }},
         toggle: function(id, checked, opts) {{ return Object.assign({{ type: "toggle", id: String(id), checked: !!checked }}, opts || {{}}); }},
+        slider: function(id, value, opts) {{ return Object.assign({{ type: "slider", id: String(id), value: Number(value) || 0 }}, opts || {{}}); }},
         input: function(id, value, opts) {{ return Object.assign({{ type: "input", id: String(id), value: String(value == null ? "" : value) }}, opts || {{}}); }}
     }},
     fetchAll: function(reqs, onEach) {{
@@ -737,8 +738,11 @@ globalThis.mioclip = {{
             if (!res.ok) throw new Error(res.error || "fs.stat failed");
             return res.value;
         }},
-        readDir: function(path) {{
-            var res = JSON.parse(__mioclip_native_fs_read_dir(String(path)));
+        readDir: function(path, opts) {{
+            var res = JSON.parse(__mioclip_native_fs_read_dir(
+                String(path),
+                JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+            ));
             if (!res.ok) throw new Error(res.error || "fs.readDir failed");
             return res.value;
         }},
@@ -865,6 +869,14 @@ globalThis.mioclip = {{
                 JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
             ));
             if (!res.ok) throw new Error(res.error || "image.process failed");
+            return res.value;
+        }},
+        scanCodes: function(path, opts) {{
+            var res = JSON.parse(__mioclip_native_image_scan_codes(
+                String(path == null ? "" : path),
+                JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+            ));
+            if (!res.ok) throw new Error(res.error || "image.scanCodes failed");
             return res.value;
         }}
     }},

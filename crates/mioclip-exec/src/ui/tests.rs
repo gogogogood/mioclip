@@ -1889,3 +1889,79 @@ fn file_drop_action_sanitizes_and_resolves_on_doc_and_nodes() {
         Some("onFiles")
     );
 }
+
+#[test]
+fn slider_sanitizes_registers_form_value_and_patches() {
+    let raw = json!({
+        "blocks": [
+            {
+                "type": "slider",
+                "id": "quality",
+                "label": "Quality",
+                "unit": "%",
+                "min": 10,
+                "max": 100,
+                "step": 5,
+                "value": 150,
+                "on": { "change": { "action": "setQuality" } }
+            }
+        ]
+    });
+    let doc = serde_json::from_value::<UiDoc>(raw)
+        .unwrap()
+        .sanitize()
+        .expect("sanitize slider");
+    let mut session = UiSession::new(WindowId(1), doc).expect("create session");
+    let view = session.view_by_id(ViewId(1)).unwrap();
+    // Out-of-range initial value 150 clamps to max=100 and seeds form_values.
+    assert_eq!(view.model.form_values.get("quality"), Some(&json!(100.0)));
+
+    let (eid, _) = session.executions.begin_execution(ViewId(1), 1, None);
+    let patch_op = UiUpdate::single_op(UiOp::PatchNode {
+        id: "quality".into(),
+        patch: Box::new(NodePropsPatch {
+            value: PatchField::Set(json!(45)),
+            min: Some(20.0),
+            max: Some(80.0),
+            label: PatchField::Set("JPEG Quality".into()),
+            unit: PatchField::Set("pt".into()),
+            disabled: Some(true),
+            ..Default::default()
+        }),
+    });
+    assert!(matches!(
+        session.apply_envelope(UiEnvelope {
+            window_id: WindowId(1),
+            view_id: ViewId(1),
+            generation: 1,
+            execution_id: eid,
+            sequence: 1,
+            update: patch_op,
+            single_entry_ignore_missing: false,
+        }),
+        EnvelopeOutcome::Applied { .. }
+    ));
+
+    let view = session.view_by_id(ViewId(1)).unwrap();
+    assert_eq!(view.model.form_values.get("quality"), Some(&json!(45.0)));
+    let key = view.model.id_to_key["quality"];
+    match &view.model.nodes[&key] {
+        UiNode::Slider {
+            value,
+            min,
+            max,
+            label,
+            unit,
+            disabled,
+            ..
+        } => {
+            assert_eq!(*value, 45.0);
+            assert_eq!(*min, 20.0);
+            assert_eq!(*max, 80.0);
+            assert_eq!(label.as_deref(), Some("JPEG Quality"));
+            assert_eq!(unit.as_deref(), Some("pt"));
+            assert!(*disabled);
+        }
+        other => panic!("expected slider, got {other:?}"),
+    }
+}

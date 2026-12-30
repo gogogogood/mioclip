@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use nsh_core::prelude::{global, spawn, timer};
 use serde::Deserialize;
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig};
 use url::Url;
 
 use crate::ui::icons::valid_inline_svg;
@@ -428,11 +427,7 @@ fn http_agent() -> Agent {
     Agent::config_builder()
         .timeout_global(Some(HTTP_TIMEOUT))
         .http_status_as_error(false)
-        .tls_config(
-            TlsConfig::builder()
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
+        .tls_config(mioclip_exec::http::shared_tls_config())
         .build()
         .into()
 }

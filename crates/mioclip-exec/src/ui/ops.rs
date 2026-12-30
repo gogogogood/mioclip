@@ -220,6 +220,16 @@ pub struct NodePropsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(default, skip_serializing_if = "PatchField::is_absent")]
+    pub unit: PatchField<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_value: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<NodeVisibility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<UiSelectOption>>,
@@ -288,6 +298,11 @@ impl NodePropsPatch {
                 None => PatchField::Absent,
             },
             checked: p.checked,
+            min: None,
+            max: None,
+            step: None,
+            unit: PatchField::Absent,
+            show_value: None,
             hidden: p.hidden,
             options: p.options.clone(),
             items: p.items.clone(),

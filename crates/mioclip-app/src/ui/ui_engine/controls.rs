@@ -8,7 +8,9 @@
 use std::{rc::Rc, time::Duration};
 
 use mioclip_exec::ui::{NodeKey, UiEventPayload, UiNode, sanitize_input_value_with_multiline};
-use nsh_base::{PopoverEvent, SelectEntry, SelectItem, button, popover, select, theme};
+use nsh_base::{
+    PopoverEvent, SelectEntry, SelectItem, SliderValue, button, popover, select, slider, theme,
+};
 use nsh_core::{KeyboardType, element::input, prelude::*};
 use serde_json::Value;
 
@@ -1111,6 +1113,243 @@ pub(crate) fn render_control_node(
                     ctx_rc.dispatch_spec(&r_spec, "rightClick", "toggle", &tid_rc, None, false);
                 });
             }
+            apply_reactive_style_and_visibility(
+                wrap_rect(wrap, common.rect),
+                meta_sig_opt,
+                node_sig_opt,
+                st,
+                init_vis,
+            )
+        }
+        UiNode::Slider {
+            common,
+            value: default_value,
+            min: init_min,
+            max: init_max,
+            step: init_step,
+            label: init_label,
+            unit: init_unit,
+            show_value: init_show_value,
+            disabled: init_disabled,
+            on,
+        } => {
+            let st = resolve_node_style(&meta, &common.style);
+            let id = common.id.clone().unwrap_or_default();
+            let form_rev_sig = ctx
+                .session
+                .root_signals(ctx.view_id)
+                .map(|(_, _, _, _, _, r)| r)
+                .unwrap_or_else(|| signal(0));
+            let ext_rev_sig = ctx
+                .session
+                .ext_value_rev_sig(ctx.view_id, key)
+                .unwrap_or_else(|| signal(0));
+            let change_spec = ctx
+                .session
+                .resolve_action_ref(ctx.view_id, on.get("change").or_else(|| on.get("input")));
+            let ns_sl = node_sig_opt;
+            let lbl_fallback = init_label.clone().unwrap_or_default();
+            let unit_fallback = init_unit.clone().unwrap_or_default();
+            let (min_init, max_init, step_init, sv_init, dis_init, val_init) = (
+                *init_min,
+                *init_max,
+                *init_step,
+                *init_show_value,
+                *init_disabled,
+                *default_value,
+            );
+
+            let read_bounds = move || -> (f64, f64, f64) {
+                let (mn, mx, stp) = ns_sl
+                    .and_then(|s| s.try_get())
+                    .and_then(|n| match n {
+                        UiNode::Slider { min, max, step, .. } => Some((min, max, step)),
+                        _ => None,
+                    })
+                    .unwrap_or((min_init, max_init, step_init));
+                let eff_max = if mx >= mn { mx } else { mn };
+                let eff_step = stp
+                    .filter(|s| s.is_finite() && *s > 0.0)
+                    .unwrap_or(if (eff_max - mn) <= 2.0 { 0.05 } else { 1.0 });
+                (mn, eff_max, eff_step)
+            };
+            let read_lbl = {
+                let lf = lbl_fallback.clone();
+                move || {
+                    ns_sl
+                        .and_then(|s| s.try_get())
+                        .and_then(|n| match n {
+                            UiNode::Slider { label, .. } => Some(label.unwrap_or_default()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| lf.clone())
+                }
+            };
+            let read_unit = {
+                let uf = unit_fallback.clone();
+                move || {
+                    ns_sl
+                        .and_then(|s| s.try_get())
+                        .and_then(|n| match n {
+                            UiNode::Slider { unit, .. } => Some(unit.unwrap_or_default()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| uf.clone())
+                }
+            };
+            let read_show_val = move || {
+                ns_sl
+                    .and_then(|s| s.try_get())
+                    .and_then(|n| match n {
+                        UiNode::Slider { show_value, .. } => Some(show_value),
+                        _ => None,
+                    })
+                    .unwrap_or(sv_init)
+            };
+            let read_dis = move || {
+                ns_sl
+                    .and_then(|s| s.try_get())
+                    .and_then(|n| match n {
+                        UiNode::Slider { disabled, .. } => Some(disabled),
+                        _ => None,
+                    })
+                    .unwrap_or(dis_init)
+            };
+            let read_val = {
+                let sess = ctx.session.clone();
+                let vid = ctx.view_id;
+                let tid = id.clone();
+                move || {
+                    let _ = form_rev_sig.get();
+                    let _ = ext_rev_sig.get();
+                    let (mn, mx, _) = read_bounds();
+                    sess.form_value_f64(vid, &tid, val_init).clamp(mn, mx)
+                }
+            };
+            let format_slider_val = |v: f64, stp: f64, unit: &str| -> SharedString {
+                let rounded = (v * 10_000.0).round() / 10_000.0;
+                let num_str = if (stp.fract().abs() < 1e-9) && (rounded.fract().abs() < 1e-6) {
+                    format!("{:.0}", rounded.round())
+                } else {
+                    let raw = format!("{rounded:.3}");
+                    raw.trim_end_matches('0').trim_end_matches('.').to_owned()
+                };
+                SharedString::from(format!("{num_str}{unit}"))
+            };
+
+            let read_lbl_hdr = read_lbl.clone();
+            let read_unit_hdr = read_unit;
+            let read_val_txt = read_val.clone();
+            let ctx_chg = ctx.clone();
+            let tid_cb = id.clone();
+            let read_bounds_cb = read_bounds;
+            let read_bounds_min = read_bounds;
+            let read_bounds_max = read_bounds;
+            let read_bounds_step = read_bounds;
+
+            let sl = slider()
+                .test_id(&format!("card-slider-{id}"))
+                .w_full()
+                .min(move || read_bounds_min().0)
+                .max(move || read_bounds_max().1)
+                .step(move || read_bounds_step().2)
+                .disabled(read_dis)
+                .value(move || Some(SliderValue::Single(read_val())))
+                .accessibility_label(move || SharedString::from(read_lbl()))
+                .on_change(move |val: &SliderValue| {
+                    let (mn, mx, _stp) = read_bounds_cb();
+                    let snapped = ((val.end().clamp(mn, mx)) * 10_000.0).round() / 10_000.0;
+                    let num_val = serde_json::json!(snapped);
+                    ctx_chg
+                        .session
+                        .set_form_value(ctx_chg.view_id, &tid_cb, num_val.clone());
+                    if let Some(spec) = &change_spec {
+                        ctx_chg.dispatch_spec(
+                            spec,
+                            "change",
+                            "slider",
+                            &tid_cb,
+                            Some(num_val),
+                            false,
+                        );
+                    } else {
+                        let ev = UiEventPayload {
+                            event: "change".to_owned(),
+                            component: "slider".to_owned(),
+                            id: tid_cb.clone(),
+                            action: None,
+                            payload: None,
+                            value: Some(num_val),
+                            values: ctx_chg.session.form_values_snapshot(ctx_chg.view_id),
+                            state: ctx_chg.session.view_state_snapshot(ctx_chg.view_id),
+                            text: ctx_chg.source_text.clone(),
+                            window_pinned: ctx_chg.pinned,
+                        };
+                        let view_gen = ctx_chg.session.view_generation(ctx_chg.view_id);
+                        (ctx_chg.cbs.on_event_for_view)(
+                            ctx_chg.view_id,
+                            view_gen,
+                            Some(format!("slider:{tid_cb}:change")),
+                            ev.clone(),
+                        );
+                        (ctx_chg.cbs.on_event)(ev);
+                    }
+                })
+                .track_style(|s| s.w_full().h(px(22.0)).px(px(8.0)).justify_center())
+                .indicator_style(|s| {
+                    s.w_full().h(px(4.0)).rounded_full().bg(AdaptiveColor::new(
+                        rgb(0x000000).opacity(0.16),
+                        rgb(0xFFFFFF).opacity(0.18),
+                    ))
+                })
+                .range_style(|s| s.rounded_full().bg(move || theme().primary))
+                .thumb_style(move |s| {
+                    s.w(px(16.0))
+                        .h(px(16.0))
+                        .rounded_full()
+                        .bg(rgb(0xFFFFFF))
+                        .border_1()
+                        .border_color(AdaptiveColor::new(
+                            rgb(0x000000).opacity(0.14),
+                            rgb(0xFFFFFF).opacity(0.24),
+                        ))
+                });
+
+            let has_header = {
+                let l = read_lbl_hdr.clone();
+                move || !l().is_empty() || read_show_val()
+            };
+            let hdr_lbl = read_lbl_hdr;
+            let hdr_val = move || {
+                let (_, _, stp) = read_bounds();
+                format_slider_val(read_val_txt(), stp, &read_unit_hdr())
+            };
+
+            let wrap = view()
+                .test_id(&format!("card-node-{id}"))
+                .w_full()
+                .gap(px(2.0))
+                .child(when(has_header, move || {
+                    let lbl_inner = hdr_lbl.clone();
+                    let val_inner = hdr_val.clone();
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            text(move || SharedString::from(lbl_inner()))
+                                .text_size(px(12.0))
+                                .text_color(text_primary),
+                        )
+                        .child(when(read_show_val, move || {
+                            text(val_inner.clone())
+                                .text_size(px(11.5))
+                                .text_color(text_muted)
+                        }))
+                }))
+                .child(sl);
+
             apply_reactive_style_and_visibility(
                 wrap_rect(wrap, common.rect),
                 meta_sig_opt,

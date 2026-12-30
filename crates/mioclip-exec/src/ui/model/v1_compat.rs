@@ -350,6 +350,34 @@ fn v1_patch_node_recursive(node: &mut UiNode, target_id: &str, patch: &UiNodePat
                 }
                 return hit;
             }
+            UiNode::Slider {
+                value,
+                min,
+                max,
+                label,
+                disabled,
+                ..
+            } => {
+                let mut hit = patch.hidden.is_some() || patch.style.is_some();
+                if let Some(l) = &patch.label {
+                    *label = Some(l.clone());
+                    hit = true;
+                }
+                if let Some(v) = patch
+                    .value
+                    .as_deref()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|n| n.is_finite())
+                {
+                    *value = v.clamp(*min, *max);
+                    hit = true;
+                }
+                if let Some(d) = patch.disabled {
+                    *disabled = d;
+                    hit = true;
+                }
+                return hit;
+            }
             UiNode::Unknown => return false,
         }
     }

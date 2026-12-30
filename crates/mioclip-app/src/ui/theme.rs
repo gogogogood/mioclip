@@ -143,5 +143,11 @@ pub fn apply_appearance(
         _ => Appearance::System,
     };
     set_color_scheme(scheme);
+    let is_dark = match scheme {
+        Appearance::Dark => true,
+        Appearance::Light => false,
+        Appearance::System => dark(),
+    };
+    mioclip_exec::set_context_theme(is_dark);
     apply_accent_theme(AccentPresetId::parse(accent_str));
 }

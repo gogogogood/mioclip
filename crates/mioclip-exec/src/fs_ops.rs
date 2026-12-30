@@ -11,6 +11,24 @@ pub const MAX_BINARY_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_COPY_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Safety limit on entries returned by `mioclip.fs.readDir`.
 pub const MAX_READ_DIR_ENTRIES: usize = 4096;
+/// Default recursion depth when `recursive: true` is passed to `mioclip.fs.readDir`.
+pub const DEFAULT_READ_DIR_MAX_DEPTH: usize = 8;
+/// Hard ceiling on recursion depth for `mioclip.fs.readDir`.
+pub const MAX_READ_DIR_DEPTH: usize = 32;
+/// Hard ceiling on `maxEntries` for `mioclip.fs.readDir`.
+pub const MAX_READ_DIR_ENTRIES_CAP: usize = 5_000;
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadDirOptions {
+    #[serde(default)]
+    pub recursive: bool,
+    pub max_depth: Option<usize>,
+    pub max_entries: Option<usize>,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    pub include_dirs: Option<bool>,
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +45,7 @@ pub struct FsStat {
 pub struct FsDirEntry {
     pub name: String,
     pub path: String,
+    pub relative_path: String,
     pub is_file: bool,
     pub is_dir: bool,
     pub size: u64,
@@ -221,43 +240,121 @@ pub fn stat(raw_path: &str) -> Result<FsStat, String> {
 
 /// Lists immediate entries inside a directory, skipping protected secret paths.
 pub fn read_dir(raw_path: &str) -> Result<Vec<FsDirEntry>, String> {
+    read_dir_with_options(raw_path, &ReadDirOptions::default())
+}
+
+/// Lists entries inside a directory with optional recursion, depth/entry caps, and extension filtering.
+pub fn read_dir_with_options(
+    raw_path: &str,
+    opts: &ReadDirOptions,
+) -> Result<Vec<FsDirEntry>, String> {
     let path = resolve_path(raw_path)?;
     guard_not_protected_secret_path(&path)?;
     let meta = std::fs::metadata(&path).map_err(|e| format!("failed to stat directory: {e}"))?;
     if !meta.is_dir() {
         return Err("target path is not a directory".into());
     }
-    let rd = std::fs::read_dir(&path).map_err(|e| format!("failed to read directory: {e}"))?;
+
+    let normalized_exts: Vec<String> = opts
+        .extensions
+        .iter()
+        .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let include_dirs = opts.include_dirs.unwrap_or(normalized_exts.is_empty());
+    let max_depth = if opts.recursive {
+        opts.max_depth
+            .unwrap_or(DEFAULT_READ_DIR_MAX_DEPTH)
+            .min(MAX_READ_DIR_DEPTH)
+    } else {
+        0
+    };
+    let max_entries = opts
+        .max_entries
+        .unwrap_or(MAX_READ_DIR_ENTRIES)
+        .clamp(1, MAX_READ_DIR_ENTRIES_CAP);
+
     let mut entries = Vec::new();
-    for item in rd {
-        let entry = item.map_err(|e| format!("failed to read directory entry: {e}"))?;
-        let child_path = entry.path();
-        if guard_not_protected_secret_path(&child_path).is_err() {
-            continue;
-        }
-        let child_meta = match std::fs::symlink_metadata(&child_path) {
-            Ok(m) => m,
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back((path, String::new(), 0usize));
+
+    while let Some((dir_path, rel_prefix, depth)) = queue.pop_front() {
+        let rd = match std::fs::read_dir(&dir_path) {
+            Ok(rd) => rd,
+            Err(e) if depth == 0 => {
+                return Err(format!("failed to read directory: {e}"));
+            }
             Err(_) => continue,
         };
-        if child_meta.file_type().is_symlink() {
-            continue;
+        let mut dir_items = Vec::new();
+        for item in rd {
+            let Ok(entry) = item else {
+                if depth == 0 {
+                    return Err("failed to read directory entry".into());
+                }
+                continue;
+            };
+            let child_path = entry.path();
+            if guard_not_protected_secret_path(&child_path).is_err() {
+                continue;
+            }
+            let Ok(child_meta) = std::fs::symlink_metadata(&child_path) else {
+                continue;
+            };
+            if child_meta.file_type().is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative_path = if rel_prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel_prefix}/{name}")
+            };
+            dir_items.push((name, relative_path, child_path, child_meta));
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_file = child_meta.is_file();
-        let is_dir = child_meta.is_dir();
-        entries.push(FsDirEntry {
-            name,
-            path: child_path.to_string_lossy().into_owned(),
-            is_file,
-            is_dir,
-            size: if is_file { child_meta.len() } else { 0 },
-            modified_ms: modified_ms_of(&child_meta),
-        });
-        if entries.len() >= MAX_READ_DIR_ENTRIES {
-            break;
+        dir_items.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (name, relative_path, child_path, child_meta) in dir_items {
+            let is_file = child_meta.is_file();
+            let is_dir = child_meta.is_dir();
+            if is_dir && depth < max_depth {
+                queue.push_back((child_path.clone(), relative_path.clone(), depth + 1));
+            }
+            let matches_type = if is_dir {
+                include_dirs
+            } else if is_file {
+                if normalized_exts.is_empty() {
+                    true
+                } else {
+                    child_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_ascii_lowercase())
+                        .is_some_and(|e| normalized_exts.iter().any(|want| want == &e))
+                }
+            } else {
+                false
+            };
+            if !matches_type {
+                continue;
+            }
+            entries.push(FsDirEntry {
+                name,
+                path: child_path.to_string_lossy().into_owned(),
+                relative_path,
+                is_file,
+                is_dir,
+                size: if is_file { child_meta.len() } else { 0 },
+                modified_ms: modified_ms_of(&child_meta),
+            });
+            if entries.len() >= max_entries {
+                entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+                return Ok(entries);
+            }
         }
     }
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
+
+    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(entries)
 }
 
@@ -1012,8 +1109,86 @@ mod tests {
                 let entries = read_dir(&local_dir.to_string_lossy()).unwrap();
                 let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
                 assert!(names.contains(&"hello.txt"));
+                assert!(entries.iter().all(|e| e.relative_path == e.name));
                 assert!(!names.contains(&"secret_storage"));
                 assert!(!names.contains(&"secrets.json"));
+
+                // Recursive scan with extension filter, depth limit, and maxEntries.
+                let nested_a = local_dir.join("sub1");
+                let nested_b = nested_a.join("sub2");
+                let nested_c = nested_b.join("sub3");
+                std::fs::create_dir_all(&nested_c).unwrap();
+                std::fs::write(nested_a.join("a.PNG"), b"1").unwrap();
+                std::fs::write(nested_a.join("b.txt"), b"2").unwrap();
+                std::fs::write(nested_b.join("c.png"), b"3").unwrap();
+                std::fs::write(nested_c.join("d.png"), b"4").unwrap();
+
+                let rec_imgs = read_dir_with_options(
+                    &local_dir.to_string_lossy(),
+                    &ReadDirOptions {
+                        recursive: true,
+                        extensions: vec![".png".into()],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let rels: Vec<_> = rec_imgs.iter().map(|e| e.relative_path.as_str()).collect();
+                assert_eq!(
+                    rels,
+                    vec!["sub1/a.PNG", "sub1/sub2/c.png", "sub1/sub2/sub3/d.png"]
+                );
+
+                let shallow_imgs = read_dir_with_options(
+                    &local_dir.to_string_lossy(),
+                    &ReadDirOptions {
+                        recursive: true,
+                        max_depth: Some(1),
+                        extensions: vec!["png".into()],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    shallow_imgs
+                        .iter()
+                        .map(|e| e.relative_path.as_str())
+                        .collect::<Vec<_>>(),
+                    vec!["sub1/a.PNG"]
+                );
+
+                let with_dirs = read_dir_with_options(
+                    &local_dir.to_string_lossy(),
+                    &ReadDirOptions {
+                        recursive: true,
+                        max_depth: Some(1),
+                        extensions: vec!["png".into()],
+                        include_dirs: Some(true),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert!(
+                    with_dirs
+                        .iter()
+                        .any(|e| e.is_dir && e.relative_path == "sub1")
+                );
+                assert!(
+                    !with_dirs
+                        .iter()
+                        .any(|e| e.relative_path.starts_with("secret_storage"))
+                );
+
+                let capped = read_dir_with_options(
+                    &local_dir.to_string_lossy(),
+                    &ReadDirOptions {
+                        recursive: true,
+                        max_entries: Some(2),
+                        extensions: vec!["png".into()],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(capped.len(), 2);
 
                 assert!(stat(&secrets_json.to_string_lossy()).is_err());
                 assert!(

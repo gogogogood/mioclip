@@ -1889,10 +1889,17 @@ impl Settings {
             }
             if !plaintext_entries.is_empty() {
                 plaintext_entries.sort();
+                #[cfg(not(target_os = "linux"))]
                 tracing::warn!(
                     count = plaintext_entries.len(),
                     entries = %plaintext_entries.join(", "),
                     "local/secrets.json contains unprotected plaintext entries; will re-encrypt on next save"
+                );
+                #[cfg(target_os = "linux")]
+                tracing::debug!(
+                    count = plaintext_entries.len(),
+                    entries = %plaintext_entries.join(", "),
+                    "local/secrets.json contains unprotected plaintext entries"
                 );
             }
             for inner in settings.secret_extension_options.values_mut() {

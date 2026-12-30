@@ -1,7 +1,100 @@
 //! Action dispatch (including `confirm`, `toast`, `pop`, `focus`, `scrollTo`),
 //! native `Toast` & `Confirm` modal overlays, and the 7-level IME/keyboard priority chain.
 
+use std::cell::RefCell;
 use std::rc::Rc;
+
+type PasteReaderFn = Rc<dyn Fn() -> Option<Value>>;
+
+thread_local! {
+    static PASTE_READER_OVERRIDE: RefCell<Option<PasteReaderFn>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with a thread-local clipboard paste reader override (for isolated UI tests).
+pub fn with_paste_reader_override<R>(
+    reader: impl Fn() -> Option<Value> + 'static,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Guard(Option<PasteReaderFn>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            PASTE_READER_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let prev = PASTE_READER_OVERRIDE.with(|slot| slot.replace(Some(Rc::new(reader))));
+    let _guard = Guard(prev);
+    f()
+}
+
+/// Installs a persistent thread-local clipboard paste reader override (pass `None` to clear).
+#[allow(dead_code)]
+pub fn set_paste_reader_override(reader: Option<PasteReaderFn>) {
+    PASTE_READER_OVERRIDE.with(|slot| *slot.borrow_mut() = reader);
+}
+
+fn read_clipboard_paste_payload() -> Option<Value> {
+    if let Some(override_fn) = PASTE_READER_OVERRIDE.with(|slot| slot.borrow().clone()) {
+        return override_fn();
+    }
+    use mioclip_core::clipboard_monitor::ClipboardCaptured;
+    let captured = mioclip_core::clipboard_monitor::read_clipboard_for_history(true)?;
+    match captured {
+        ClipboardCaptured::Image { .. } => {
+            let paste_dir = std::env::temp_dir().join("mioclip-ui-paste");
+            let info = crate::backend::event_bus::save_clipboard_image_to_dir(&paste_dir)?;
+            Some(serde_json::json!({
+                "kind": "image",
+                "image": {
+                    "path": info.path,
+                    "width": info.width,
+                    "height": info.height,
+                    "bytes": info.bytes,
+                }
+            }))
+        }
+        ClipboardCaptured::Files { paths, .. } => {
+            if paths.is_empty() {
+                return None;
+            }
+            let items: Vec<Value> = paths
+                .iter()
+                .take(super::MAX_DROPPED_FILES)
+                .map(|p| {
+                    let pb = std::path::Path::new(p);
+                    let name = pb
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.clone());
+                    let meta = std::fs::metadata(pb).ok();
+                    let is_dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+                    let is_file = meta.as_ref().is_some_and(std::fs::Metadata::is_file);
+                    let size = meta
+                        .as_ref()
+                        .filter(|m| m.is_file())
+                        .map_or(0, std::fs::Metadata::len);
+                    serde_json::json!({
+                        "path": p,
+                        "name": name,
+                        "isDir": is_dir,
+                        "isFile": is_file,
+                        "size": size,
+                    })
+                })
+                .collect();
+            Some(serde_json::json!({
+                "kind": "files",
+                "paths": paths.into_iter().take(super::MAX_DROPPED_FILES).collect::<Vec<_>>(),
+                "items": items,
+            }))
+        }
+        ClipboardCaptured::Text { text, .. } => (!text.is_empty()).then(|| {
+            serde_json::json!({
+                "kind": "text",
+                "text": text,
+            })
+        }),
+    }
+}
 
 use mioclip_exec::ui::{UiActionSpec, UiEventPayload, ViewId, interpolate_template};
 use nsh_base::{button, dialog, theme};
@@ -281,10 +374,48 @@ pub(crate) fn mount_ui_keybindings(root_ctx: ViewCtx) -> AnyElement {
             }
         }
 
+        // Document-level `on.paste` (`Mod+V` when not editing a text input).
+        let doc_paste_spec = meta
+            .on
+            .get("paste")
+            .and_then(|r| meta.resolve_action(r))
+            .cloned();
+        let has_doc_paste = doc_paste_spec.is_some();
+        if let Some(paste_spec) = doc_paste_spec {
+            let ctx_paste = ViewCtx {
+                session: s.clone(),
+                view_id: top_vid,
+                source_text: root_ctx.source_text.clone(),
+                pinned: root_ctx.pinned,
+                cbs: root_ctx.cbs.clone(),
+            };
+            safe_bind(
+                "mod+v",
+                KeyOptions {
+                    scope: KeyScope::Window,
+                    when: When::NotEditing,
+                    over_focused: OverFocused::Never,
+                    ..Default::default()
+                },
+                move |_| {
+                    if let Some(payload_val) = read_clipboard_paste_payload() {
+                        ctx_paste.dispatch_spec(
+                            &paste_spec,
+                            "paste",
+                            "doc",
+                            "paste",
+                            Some(payload_val),
+                            false,
+                        );
+                    }
+                },
+            );
+        }
+
         // Document-level shortcuts.
         for (raw_key, act_ref) in &meta.shortcuts {
             let norm = raw_key.trim().to_ascii_lowercase();
-            if norm.is_empty() || norm == "escape" {
+            if norm.is_empty() || norm == "escape" || (has_doc_paste && norm == "mod+v") {
                 continue;
             }
             let Some(spec) = meta.resolve_action(act_ref).cloned() else {

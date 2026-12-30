@@ -144,6 +144,7 @@ impl ViewRenderSignals {
             UiNode::Input { .. }
                 | UiNode::Select { .. }
                 | UiNode::Toggle { .. }
+                | UiNode::Slider { .. }
                 | UiNode::Tabs { .. }
         ) {
             let rev = model.external_value_revs.get(&k).copied().unwrap_or(0);
@@ -1266,6 +1267,20 @@ impl UiSessionHandle {
             .and_then(|v| v.model.form_values.get(id))
             .and_then(Value::as_bool)
             .unwrap_or(false)
+    }
+
+    pub fn form_value_f64(&self, view_id: ViewId, id: &str, fallback: f64) -> f64 {
+        self.inner
+            .borrow()
+            .session
+            .view_by_id(view_id)
+            .and_then(|v| v.model.form_values.get(id))
+            .and_then(|val| {
+                val.as_f64()
+                    .or_else(|| val.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+            })
+            .filter(|n| n.is_finite())
+            .unwrap_or(fallback)
     }
 
     pub fn set_form_value(&self, view_id: ViewId, id: &str, value: Value) {

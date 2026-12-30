@@ -383,6 +383,82 @@ impl UiModel {
                     *disabled = d;
                 }
             }
+            UiNode::Slider {
+                value,
+                min,
+                max,
+                step,
+                label,
+                unit,
+                show_value,
+                disabled,
+                ..
+            } => {
+                let mut bounds_changed = false;
+                if let Some(mn) = patch.min.filter(|v| v.is_finite()) {
+                    *min = mn;
+                    bounds_changed = true;
+                }
+                if let Some(mx) = patch.max.filter(|v| v.is_finite()) {
+                    *max = mx.max(*min);
+                    bounds_changed = true;
+                } else if *max < *min {
+                    *max = *min;
+                    bounds_changed = true;
+                }
+                if let Some(st) = patch.step {
+                    *step = (st.is_finite() && st > 0.0).then_some(st);
+                }
+                match patch.label {
+                    PatchField::Absent => {}
+                    PatchField::Clear => *label = None,
+                    PatchField::Set(mut l) => {
+                        clamp_text(&mut l);
+                        *label = Some(l);
+                    }
+                }
+                match patch.unit {
+                    PatchField::Absent => {}
+                    PatchField::Clear => *unit = None,
+                    PatchField::Set(mut u) => {
+                        clamp_text(&mut u);
+                        *unit = Some(u);
+                    }
+                }
+                if let Some(sv) = patch.show_value {
+                    *show_value = sv;
+                }
+                if let Some(d) = patch.disabled {
+                    *disabled = d;
+                }
+                match patch.value {
+                    PatchField::Absent => {
+                        if bounds_changed {
+                            let clamped = value.clamp(*min, *max);
+                            if (clamped - *value).abs() > f64::EPSILON {
+                                *value = clamped;
+                                new_form_val = Some(serde_json::json!(*value));
+                                bump_ext_rev = true;
+                            }
+                        }
+                    }
+                    PatchField::Clear => {
+                        *value = *min;
+                        new_form_val = Some(serde_json::json!(*value));
+                        bump_ext_rev = true;
+                    }
+                    PatchField::Set(raw_v) => {
+                        let parsed = raw_v
+                            .as_f64()
+                            .or_else(|| raw_v.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
+                        if let Some(num) = parsed.filter(|v| v.is_finite()) {
+                            *value = num.clamp(*min, *max);
+                            new_form_val = Some(serde_json::json!(*value));
+                            bump_ext_rev = true;
+                        }
+                    }
+                }
+            }
             UiNode::Row { .. }
             | UiNode::Col { .. }
             | UiNode::Canvas { .. }
@@ -1024,6 +1100,16 @@ impl UiModel {
                 {
                     if let Some(id) = id_opt.as_deref() {
                         self.form_values.insert(id.to_owned(), Value::Bool(*nc));
+                        res.form_dirty = true;
+                    }
+                    self.bump_external_value_rev(key, res);
+                }
+                (UiNode::Slider { value: ov, .. }, UiNode::Slider { value: nv, .. })
+                    if (ov - nv).abs() > f64::EPSILON || bumped =>
+                {
+                    if let Some(id) = id_opt.as_deref() {
+                        self.form_values
+                            .insert(id.to_owned(), serde_json::json!(*nv));
                         res.form_dirty = true;
                     }
                     self.bump_external_value_rev(key, res);
