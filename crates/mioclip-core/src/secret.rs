@@ -47,11 +47,11 @@ fn sanitize_scope(scope: &str) -> String {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn make_plain_scoped(scope: &str, plain: &str) -> String {
     format!("{PLAIN_SCOPED_PREFIX}{}:{plain}", sanitize_scope(scope))
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn key_id_for(account: &str, plain: &str) -> String {
     let trimmed = account.trim();
     if !trimmed.is_empty() {
