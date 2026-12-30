@@ -107,6 +107,14 @@ pub fn sanitize_zip_entry_path(raw: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// Masks a ZIP entry's Unix mode down to standard `rwxrwxrwx` permission bits,
+/// stripping file-type and special (`setuid`/`setgid`/`sticky`) bits.
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
+fn sanitize_unix_mode(raw: u32) -> Option<u32> {
+    let safe = raw & 0o777;
+    (safe != 0).then_some(safe)
+}
+
 fn path_to_posix(path: &Path) -> String {
     let mut parts = Vec::new();
     for c in path.components() {
@@ -425,6 +433,8 @@ pub fn unzip_to_dir(
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("failed to read archive entry {i}: {e}"))?;
+        #[cfg(unix)]
+        let unix_mode = entry.unix_mode();
         let raw_name = entry
             .name()
             .map_err(|e| format!("invalid archive entry name at index {i}: {e}"))?
@@ -485,6 +495,18 @@ pub fn unzip_to_dir(
         if let Err(e) = crate::fs_ops::enforce_local_dir_quota(&out_path, written) {
             let _ = fs::remove_file(&tmp_path);
             return Err(e);
+        }
+        #[cfg(unix)]
+        if let Some(safe_mode) = unix_mode.and_then(sanitize_unix_mode) {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(e) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(safe_mode)) {
+                tracing::warn!(
+                    path = %out_path.display(),
+                    mode = format_args!("{safe_mode:o}"),
+                    error = %e,
+                    "mioclip.archive.unzip failed to restore unix permissions"
+                );
+            }
         }
         if let Err(e) = fs::rename(&tmp_path, &out_path) {
             let _ = fs::remove_file(&tmp_path);
@@ -698,6 +720,49 @@ mod tests {
                 );
             },
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sanitize_unix_mode_strips_special_bits() {
+        assert_eq!(sanitize_unix_mode(0o100755), Some(0o755));
+        assert_eq!(sanitize_unix_mode(0o104755), Some(0o755));
+        assert_eq!(sanitize_unix_mode(0o102755), Some(0o755));
+        assert_eq!(sanitize_unix_mode(0o101777), Some(0o777));
+        assert_eq!(sanitize_unix_mode(0), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unzip_restores_safe_unix_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_root("unix_perms");
+        let zip_path = root.join("tool.zip");
+        let f = File::create(&zip_path).unwrap();
+        let mut zw = ZipWriter::new(f);
+        zw.start_file(
+            "tool",
+            SimpleFileOptions::default().unix_permissions(0o104755),
+        )
+        .unwrap();
+        zw.write_all(b"#!/bin/sh\necho ok\n").unwrap();
+        zw.finish().unwrap();
+
+        let dest = root.join("dest");
+        unzip_to_dir(
+            &zip_path.to_string_lossy(),
+            &dest.to_string_lossy(),
+            &UnzipOptions::default(),
+        )
+        .unwrap();
+        let mode = fs::metadata(dest.join("tool"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(mode, 0o755);
+
         let _ = fs::remove_dir_all(&root);
     }
 }
