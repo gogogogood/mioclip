@@ -11,6 +11,8 @@ use sha2::{Digest as _, Sha256, Sha512};
 
 /// Maximum input payload accepted by `hash` and `hmac` (16 MiB).
 pub const MAX_CRYPTO_INPUT_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum file size accepted by streaming `hash_file` (2 GiB).
+pub const MAX_HASH_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Maximum byte count accepted by `random_bytes`.
 pub const MAX_RANDOM_BYTES: usize = 4096;
 
@@ -30,46 +32,46 @@ fn encode_output(bytes: &[u8], encoding: Option<&str>) -> Result<String, String>
     }
 }
 
-fn md5_digest(data: &[u8]) -> [u8; 16] {
-    const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
-        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
-        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-    ];
-    const K: [u32; 64] = [
-        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
-        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
-        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
-        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
-        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
-        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
-        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
-        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
-        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
-        0xeb86d391,
-    ];
+const MD5_S: [u32; 64] = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
+    21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+const MD5_K: [u32; 64] = [
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+];
 
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = Vec::with_capacity(data.len() + 72);
-    msg.extend_from_slice(data);
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
+struct Md5Hasher {
+    state: [u32; 4],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Md5Hasher {
+    fn new() -> Self {
+        Self {
+            state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
     }
-    msg.extend_from_slice(&bit_len.to_le_bytes());
 
-    let mut a0: u32 = 0x67452301;
-    let mut b0: u32 = 0xefcdab89;
-    let mut c0: u32 = 0x98badcfe;
-    let mut d0: u32 = 0x10325476;
-
-    for chunk in msg.as_chunks::<64>().0 {
+    fn compress(state: &mut [u32; 4], chunk: &[u8; 64]) {
         let mut m = [0u32; 16];
         for (i, w) in m.iter_mut().enumerate() {
             let o = i * 4;
             *w = u32::from_le_bytes([chunk[o], chunk[o + 1], chunk[o + 2], chunk[o + 3]]);
         }
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        let (mut a, mut b, mut c, mut d) = (state[0], state[1], state[2], state[3]);
         for i in 0..64 {
             let (f, g) = match i {
                 0..=15 => ((b & c) | ((!b) & d), i),
@@ -77,43 +79,86 @@ fn md5_digest(data: &[u8]) -> [u8; 16] {
                 32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
                 _ => (c ^ (b | (!d)), (7 * i) % 16),
             };
-            let f = f.wrapping_add(a).wrapping_add(K[i]).wrapping_add(m[g]);
+            let f = f.wrapping_add(a).wrapping_add(MD5_K[i]).wrapping_add(m[g]);
             a = d;
             d = c;
             c = b;
-            b = b.wrapping_add(f.rotate_left(S[i]));
+            b = b.wrapping_add(f.rotate_left(MD5_S[i]));
         }
-        a0 = a0.wrapping_add(a);
-        b0 = b0.wrapping_add(b);
-        c0 = c0.wrapping_add(c);
-        d0 = d0.wrapping_add(d);
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
     }
 
-    let mut out = [0u8; 16];
-    out[0..4].copy_from_slice(&a0.to_le_bytes());
-    out[4..8].copy_from_slice(&b0.to_le_bytes());
-    out[8..12].copy_from_slice(&c0.to_le_bytes());
-    out[12..16].copy_from_slice(&d0.to_le_bytes());
-    out
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                Self::compress(&mut self.state, &self.buf);
+                self.buf_len = 0;
+            }
+        }
+        let (chunks, rem) = data.as_chunks::<64>();
+        for chunk in chunks {
+            Self::compress(&mut self.state, chunk);
+        }
+        if !rem.is_empty() {
+            self.buf[..rem.len()].copy_from_slice(rem);
+            self.buf_len = rem.len();
+        }
+    }
+
+    fn finalize(mut self) -> [u8; 16] {
+        let bit_len = self.total_len.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..64].fill(0);
+            Self::compress(&mut self.state, &self.buf);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bit_len.to_le_bytes());
+        Self::compress(&mut self.state, &self.buf);
+
+        let mut out = [0u8; 16];
+        out[0..4].copy_from_slice(&self.state[0].to_le_bytes());
+        out[4..8].copy_from_slice(&self.state[1].to_le_bytes());
+        out[8..12].copy_from_slice(&self.state[2].to_le_bytes());
+        out[12..16].copy_from_slice(&self.state[3].to_le_bytes());
+        out
+    }
 }
 
-fn sha1_digest(data: &[u8]) -> [u8; 20] {
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = Vec::with_capacity(data.len() + 72);
-    msg.extend_from_slice(data);
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
+fn md5_digest(data: &[u8]) -> [u8; 16] {
+    let mut h = Md5Hasher::new();
+    h.update(data);
+    h.finalize()
+}
+
+struct Sha1Hasher {
+    state: [u32; 5],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Sha1Hasher {
+    fn new() -> Self {
+        Self {
+            state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
     }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    let mut h0: u32 = 0x67452301;
-    let mut h1: u32 = 0xefcdab89;
-    let mut h2: u32 = 0x98badcfe;
-    let mut h3: u32 = 0x10325476;
-    let mut h4: u32 = 0xc3d2e1f0;
-
-    for chunk in msg.as_chunks::<64>().0 {
+    fn compress(state: &mut [u32; 5], chunk: &[u8; 64]) {
         let mut w = [0u32; 80];
         for (i, slot) in w.iter_mut().enumerate().take(16) {
             let o = i * 4;
@@ -122,7 +167,8 @@ fn sha1_digest(data: &[u8]) -> [u8; 20] {
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
         }
-        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
+        let (mut a, mut b, mut c, mut d, mut e) =
+            (state[0], state[1], state[2], state[3], state[4]);
         for (i, wi) in w.iter().enumerate() {
             let (f, k) = match i {
                 0..=19 => ((b & c) | ((!b) & d), 0x5a827999u32),
@@ -142,20 +188,62 @@ fn sha1_digest(data: &[u8]) -> [u8; 20] {
             b = a;
             a = temp;
         }
-        h0 = h0.wrapping_add(a);
-        h1 = h1.wrapping_add(b);
-        h2 = h2.wrapping_add(c);
-        h3 = h3.wrapping_add(d);
-        h4 = h4.wrapping_add(e);
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
     }
 
-    let mut out = [0u8; 20];
-    out[0..4].copy_from_slice(&h0.to_be_bytes());
-    out[4..8].copy_from_slice(&h1.to_be_bytes());
-    out[8..12].copy_from_slice(&h2.to_be_bytes());
-    out[12..16].copy_from_slice(&h3.to_be_bytes());
-    out[16..20].copy_from_slice(&h4.to_be_bytes());
-    out
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                Self::compress(&mut self.state, &self.buf);
+                self.buf_len = 0;
+            }
+        }
+        let (chunks, rem) = data.as_chunks::<64>();
+        for chunk in chunks {
+            Self::compress(&mut self.state, chunk);
+        }
+        if !rem.is_empty() {
+            self.buf[..rem.len()].copy_from_slice(rem);
+            self.buf_len = rem.len();
+        }
+    }
+
+    fn finalize(mut self) -> [u8; 20] {
+        let bit_len = self.total_len.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..64].fill(0);
+            Self::compress(&mut self.state, &self.buf);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        Self::compress(&mut self.state, &self.buf);
+
+        let mut out = [0u8; 20];
+        out[0..4].copy_from_slice(&self.state[0].to_be_bytes());
+        out[4..8].copy_from_slice(&self.state[1].to_be_bytes());
+        out[8..12].copy_from_slice(&self.state[2].to_be_bytes());
+        out[12..16].copy_from_slice(&self.state[3].to_be_bytes());
+        out[16..20].copy_from_slice(&self.state[4].to_be_bytes());
+        out
+    }
+}
+
+fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    let mut h = Sha1Hasher::new();
+    h.update(data);
+    h.finalize()
 }
 
 fn raw_hash(algo: &str, data: &[u8]) -> Result<(Vec<u8>, usize), String> {
@@ -178,6 +266,77 @@ pub fn hash(algo: &str, data: &str, encoding: Option<&str>) -> Result<String, St
         ));
     }
     let (digest, _) = raw_hash(algo, data.as_bytes())?;
+    encode_output(&digest, encoding)
+}
+
+/// Computes a streaming file digest (`md5`, `sha1`, `sha256`, `sha512`) using fixed 64 KiB RAM.
+pub fn hash_file(algo: &str, raw_path: &str, encoding: Option<&str>) -> Result<String, String> {
+    use std::io::Read as _;
+
+    let path = crate::fs_ops::resolve_path(raw_path)?;
+    crate::fs_ops::guard_not_protected_secret_path(&path)?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("failed to stat file: {e}"))?;
+    if !meta.is_file() {
+        return Err("target path is not a regular file".into());
+    }
+    if meta.len() > MAX_HASH_FILE_BYTES {
+        return Err(format!(
+            "file exceeds {MAX_HASH_FILE_BYTES} bytes limit ({} bytes)",
+            meta.len()
+        ));
+    }
+
+    enum StreamHasher {
+        Md5(Md5Hasher),
+        Sha1(Sha1Hasher),
+        Sha256(Sha256),
+        Sha512(Sha512),
+    }
+
+    let mut hasher = match algo.trim().to_ascii_lowercase().as_str() {
+        "md5" => StreamHasher::Md5(Md5Hasher::new()),
+        "sha1" | "sha-1" => StreamHasher::Sha1(Sha1Hasher::new()),
+        "sha256" | "sha-256" => StreamHasher::Sha256(Sha256::new()),
+        "sha512" | "sha-512" => StreamHasher::Sha512(Sha512::new()),
+        other => {
+            return Err(format!(
+                "unsupported hash algorithm `{other}` (expected md5, sha1, sha256, or sha512)"
+            ));
+        }
+    };
+
+    let mut file =
+        std::fs::File::open(&path).map_err(|e| format!("failed to open file for hashing: {e}"))?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut since_cancel_check = 0usize;
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("failed to read file for hashing: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        match &mut hasher {
+            StreamHasher::Md5(h) => h.update(&buf[..n]),
+            StreamHasher::Sha1(h) => h.update(&buf[..n]),
+            StreamHasher::Sha256(h) => h.update(&buf[..n]),
+            StreamHasher::Sha512(h) => h.update(&buf[..n]),
+        }
+        since_cancel_check += n;
+        if since_cancel_check >= 4 * 1024 * 1024 {
+            if crate::is_cancelled() {
+                return Err("hashing cancelled".into());
+            }
+            since_cancel_check = 0;
+        }
+    }
+
+    let digest = match hasher {
+        StreamHasher::Md5(h) => h.finalize().to_vec(),
+        StreamHasher::Sha1(h) => h.finalize().to_vec(),
+        StreamHasher::Sha256(h) => h.finalize().to_vec(),
+        StreamHasher::Sha512(h) => h.finalize().to_vec(),
+    };
     encode_output(&digest, encoding)
 }
 
@@ -413,5 +572,72 @@ mod tests {
         assert_eq!(r_b64.len(), 24);
         assert!(random_bytes(0, None).is_err());
         assert!(random_bytes(MAX_RANDOM_BYTES + 1, None).is_err());
+    }
+
+    #[test]
+    fn hash_file_streams_rfc_and_multi_chunk_vectors() {
+        let root = std::env::temp_dir().join(format!("mioclip_hash_file_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let abc_path = root.join("abc.txt");
+        std::fs::write(&abc_path, b"abc").unwrap();
+        let abc_s = abc_path.to_string_lossy();
+        assert_eq!(
+            hash_file("md5", &abc_s, None).unwrap(),
+            "900150983cd24fb0d6963f7d28e17f72"
+        );
+        assert_eq!(
+            hash_file("sha1", &abc_s, None).unwrap(),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            hash_file("sha256", &abc_s, None).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            hash_file("sha256", &abc_s, Some("base64")).unwrap(),
+            "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+        );
+        assert_eq!(
+            hash_file("sha512", &abc_s, None).unwrap(),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        );
+
+        // Multi-chunk boundary verification (>128 KiB, non-multiple of 64 bytes)
+        let big_bytes = "MioClipStream123".repeat(9000) + "tail";
+        let big_path = root.join("big.bin");
+        std::fs::write(&big_path, big_bytes.as_bytes()).unwrap();
+        let big_s = big_path.to_string_lossy();
+        assert_eq!(
+            hash_file("md5", &big_s, None).unwrap(),
+            hash("md5", &big_bytes, None).unwrap()
+        );
+        assert_eq!(
+            hash_file("sha1", &big_s, None).unwrap(),
+            hash("sha1", &big_bytes, None).unwrap()
+        );
+        assert_eq!(
+            hash_file("sha256", &big_s, None).unwrap(),
+            hash("sha256", &big_bytes, None).unwrap()
+        );
+
+        // Protected secret path rejection
+        let secret_dir = root.join("local").join("secret_storage");
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        let secret_file = secret_dir.join("k.bin");
+        std::fs::write(&secret_file, b"secret").unwrap();
+        crate::with_extension_scope_full(
+            None,
+            None,
+            Some(secret_dir),
+            None,
+            "ext.demo".into(),
+            || {
+                assert!(hash_file("sha256", &secret_file.to_string_lossy(), None).is_err());
+            },
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

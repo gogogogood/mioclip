@@ -747,6 +747,17 @@ globalThis.mioclip = {{
             var res = JSON.parse(__mioclip_native_fs_copy_file(String(src), String(dst), overwrite));
             if (!res.ok) throw new Error(res.error || "fs.copyFile failed");
             return res.bytes;
+        }},
+        mkdir: function(path) {{
+            var res = JSON.parse(__mioclip_native_fs_mkdir(String(path == null ? "" : path)));
+            if (!res.ok) throw new Error(res.error || "fs.mkdir failed");
+            return !!res.value;
+        }},
+        rename: function(src, dst, opts) {{
+            var overwrite = !!(opts && typeof opts === "object" && opts.overwrite === true);
+            var res = JSON.parse(__mioclip_native_fs_rename(String(src == null ? "" : src), String(dst == null ? "" : dst), overwrite));
+            if (!res.ok) throw new Error(res.error || "fs.rename failed");
+            return !!res.value;
         }}
     }},
     archive: {{
@@ -793,6 +804,15 @@ globalThis.mioclip = {{
             if (!res.ok) throw new Error(res.error || "crypto.hash failed");
             return res.value;
         }},
+        hashFile: function(algo, path, encoding) {{
+            var res = JSON.parse(__mioclip_native_crypto_hash_file(
+                String(algo == null ? "" : algo),
+                String(path == null ? "" : path),
+                String(encoding == null ? "" : encoding)
+            ));
+            if (!res.ok) throw new Error(res.error || "crypto.hashFile failed");
+            return res.value;
+        }},
         hmac: function(algo, key, data, encodingOrOpts, keyEncoding) {{
             var enc = "";
             var keyEnc = "";
@@ -824,6 +844,22 @@ globalThis.mioclip = {{
                 String(encoding == null ? "" : encoding)
             ));
             if (!res.ok) throw new Error(res.error || "crypto.randomBytes failed");
+            return res.value;
+        }}
+    }},
+    image: {{
+        info: function(path) {{
+            var res = JSON.parse(__mioclip_native_image_info(String(path == null ? "" : path)));
+            if (!res.ok) throw new Error(res.error || "image.info failed");
+            return res.value;
+        }},
+        process: function(src, dst, opts) {{
+            var res = JSON.parse(__mioclip_native_image_process(
+                String(src == null ? "" : src),
+                String(dst == null ? "" : dst),
+                JSON.stringify(opts && typeof opts === "object" ? opts : {{}})
+            ));
+            if (!res.ok) throw new Error(res.error || "image.process failed");
             return res.value;
         }}
     }},

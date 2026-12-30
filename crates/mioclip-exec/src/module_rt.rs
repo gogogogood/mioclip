@@ -3147,4 +3147,164 @@ module.exports = {
         .unwrap();
         assert!(r3.is_none());
     }
+
+    #[test]
+    fn module_extension_file_drop_image_hash_and_rename_e2e() {
+        let root = std::env::temp_dir().join(format!("mioclip_mod_e2e_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let png_path = root.join("photo.png");
+        let mut rgba = image::RgbaImage::new(64, 32);
+        for (x, y, p) in rgba.enumerate_pixels_mut() {
+            *p = image::Rgba([(x * 4) as u8, (y * 8) as u8, 160, 255]);
+        }
+        rgba.save(&png_path).unwrap();
+
+        let txt_path = root.join("notes.txt");
+        std::fs::write(&txt_path, b"abc").unwrap();
+
+        let out_dir = root.join("processed");
+        let out_jpg = out_dir.join("photo.jpg");
+        let out_webp = out_dir.join("photo.webp");
+        let renamed_txt = out_dir.join("notes_renamed.txt");
+
+        let root_json = serde_json::to_string(&root.to_string_lossy().into_owned()).unwrap();
+        let png_json = serde_json::to_string(&png_path.to_string_lossy().into_owned()).unwrap();
+        let txt_json = serde_json::to_string(&txt_path.to_string_lossy().into_owned()).unwrap();
+
+        let src = ScriptSource::Inline(format!(
+            r#"
+            const OUT_DIR = {root_json} + "/processed";
+            module.exports = {{
+                commands: {{
+                    open() {{
+                        return {{
+                            title: "File & Image Lab",
+                            window: {{ closeOnBlur: false, alwaysOnTop: true }},
+                            on: {{ fileDrop: {{ action: "onDrop" }} }},
+                            blocks: [{{ type: "text", id: "result", text: "ready" }}]
+                        }};
+                    }}
+                }},
+                onUIAction(ev) {{
+                    if (ev.action !== "onDrop") return;
+                    const items = ev.value.items;
+                    const pngItem = items.find((i) => i.name === "photo.png");
+                    const txtItem = items.find((i) => i.name === "notes.txt");
+                    const info = mioclip.image.info(pngItem.path);
+                    mioclip.fs.mkdir(OUT_DIR);
+                    const jpg = mioclip.image.process(pngItem.path, OUT_DIR + "/photo.jpg", {{
+                        maxWidth: 32,
+                        format: "jpeg",
+                        quality: 80
+                    }});
+                    const webp = mioclip.image.process(pngItem.path, OUT_DIR + "/photo.webp", {{
+                        maxWidth: 32,
+                        format: "webp",
+                        grayscale: true
+                    }});
+                    const sha256 = mioclip.crypto.hashFile("sha256", txtItem.path);
+                    const md5 = mioclip.crypto.hashFile("md5", txtItem.path);
+                    mioclip.fs.rename(txtItem.path, OUT_DIR + "/notes_renamed.txt");
+                    mioclip.patchUI("result", {{
+                        text: JSON.stringify({{
+                            info,
+                            jpg,
+                            webp,
+                            sha256,
+                            md5,
+                            origExists: mioclip.fs.exists(txtItem.path),
+                            renamedExists: mioclip.fs.exists(OUT_DIR + "/notes_renamed.txt")
+                        }})
+                    }});
+                }}
+            }};
+            "#
+        ));
+
+        let opts = HashMap::new();
+        let inv = test_inv("", &opts);
+        let open_eff = super::execute_module_command(&src, None, "open", None, None, &inv).unwrap();
+        let Effect::ShowUi(doc) = open_eff else {
+            panic!("expected ShowUi from command, got {open_eff:?}");
+        };
+        assert_eq!(doc.window.close_on_blur, Some(false));
+        assert_eq!(doc.window.always_on_top, Some(true));
+        assert!(doc.on.contains_key("fileDrop"));
+
+        let drop_ev = crate::ui::UiEventPayload {
+            event: "fileDrop".into(),
+            component: "document".into(),
+            id: String::new(),
+            action: Some("onDrop".into()),
+            payload: None,
+            value: Some(serde_json::json!({
+                "paths": [serde_json::from_str::<String>(&png_json).unwrap(), serde_json::from_str::<String>(&txt_json).unwrap()],
+                "items": [
+                    { "path": serde_json::from_str::<String>(&png_json).unwrap(), "name": "photo.png", "isDir": false, "isFile": true, "size": 0, "mimeType": "image/png" },
+                    { "path": serde_json::from_str::<String>(&txt_json).unwrap(), "name": "notes.txt", "isDir": false, "isFile": true, "size": 3, "mimeType": "text/plain" }
+                ],
+                "links": []
+            })),
+            values: HashMap::new(),
+            state: serde_json::Value::Null,
+            text: String::new(),
+            window_pinned: true,
+        };
+
+        let updates = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let u_cb = std::sync::Arc::clone(&updates);
+        let _ = crate::with_live_ui(
+            std::sync::Arc::new(move |u, _ign| u_cb.lock().unwrap().push(u)),
+            || execute_module_card_event(&src, None, &drop_ev, None, &inv).unwrap(),
+        );
+
+        let list = updates.lock().unwrap();
+        assert_eq!(list.len(), 1);
+        let crate::ui::UiUpdate::Batch { ops, .. } = &list[0] else {
+            panic!("expected Batch patch, got {:?}", list[0]);
+        };
+        let crate::ui::UiOp::PatchNode { id, patch } = &ops[0] else {
+            panic!("expected PatchNode, got {:?}", ops[0]);
+        };
+        assert_eq!(id, "result");
+        let summary_text = patch.text.as_deref().expect("patched text");
+        let v: serde_json::Value = serde_json::from_str(summary_text).unwrap();
+
+        assert_eq!(v["info"]["width"], 64);
+        assert_eq!(v["info"]["height"], 32);
+        assert_eq!(v["info"]["format"], "png");
+        assert_eq!(v["jpg"]["width"], 32);
+        assert_eq!(v["jpg"]["height"], 16);
+        assert_eq!(v["jpg"]["format"], "jpeg");
+        assert_eq!(v["webp"]["width"], 32);
+        assert_eq!(v["webp"]["height"], 16);
+        assert_eq!(v["webp"]["format"], "webp");
+        assert_eq!(
+            v["sha256"],
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(v["md5"], "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(v["origExists"], false);
+        assert_eq!(v["renamedExists"], true);
+
+        // Verify real files on disk
+        assert!(!txt_path.exists());
+        assert_eq!(std::fs::read_to_string(&renamed_txt).unwrap(), "abc");
+        let jpg_reader = image::ImageReader::open(&out_jpg)
+            .unwrap()
+            .with_guessed_format()
+            .unwrap();
+        assert_eq!(jpg_reader.format(), Some(image::ImageFormat::Jpeg));
+        assert_eq!(jpg_reader.into_dimensions().unwrap(), (32, 16));
+        let webp_reader = image::ImageReader::open(&out_webp)
+            .unwrap()
+            .with_guessed_format()
+            .unwrap();
+        assert_eq!(webp_reader.format(), Some(image::ImageFormat::WebP));
+        assert_eq!(webp_reader.into_dimensions().unwrap(), (32, 16));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -26,7 +26,7 @@ nsh-updater = "=0.11.1"
 anyhow.workspace = true
 async-channel = "2"
 base64 = "0.22"
-image = { version = "0.25.10", default-features = false, features = ["png", "gif", "jpeg", "webp"] }
+image.workspace = true
 resvg = "0.51.0"
 semver.workspace = true
 serde.workspace = true

@@ -85,6 +85,23 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         },
     )
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let fs_mkdir_fn = Function::new(ctx.clone(), |path: String| -> String {
+        match crate::fs_ops::mkdir(&path) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let fs_rename_fn = Function::new(
+        ctx.clone(),
+        |src: String, dst: String, overwrite: bool| -> String {
+            match crate::fs_ops::rename(&src, &dst, overwrite) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     let archive_zip_fn = Function::new(
         ctx.clone(),
         |sources_json: String, dest_path: String, opts_json: String| -> String {
@@ -182,6 +199,12 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .set("__mioclip_native_fs_copy_file", fs_copy_file_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
+        .set("__mioclip_native_fs_mkdir", fs_mkdir_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_fs_rename", fs_rename_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
         .set("__mioclip_native_archive_zip", archive_zip_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
@@ -196,6 +219,17 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         |algo: String, data: String, encoding: String| -> String {
             let enc = (!encoding.trim().is_empty()).then_some(encoding.as_str());
             match crate::crypto_ops::hash(&algo, &data, enc) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let crypto_hash_file_fn = Function::new(
+        ctx.clone(),
+        |algo: String, path: String, encoding: String| -> String {
+            let enc = (!encoding.trim().is_empty()).then_some(encoding.as_str());
+            match crate::crypto_ops::hash_file(&algo, &path, enc) {
                 Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
                 Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
             }
@@ -242,6 +276,9 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .set("__mioclip_native_crypto_hash", crypto_hash_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
+        .set("__mioclip_native_crypto_hash_file", crypto_hash_file_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
         .set("__mioclip_native_crypto_hmac", crypto_hmac_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
@@ -249,6 +286,44 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_crypto_random_bytes", crypto_rand_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
+    let image_info_fn = Function::new(ctx.clone(), |path: String| -> String {
+        match crate::image_ops::info(&path) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let image_process_fn = Function::new(
+        ctx.clone(),
+        |src: String, dst: String, opts_json: String| -> String {
+            let opts: crate::image_ops::ImageProcessOptions = if opts_json.trim().is_empty() {
+                crate::image_ops::ImageProcessOptions::default()
+            } else {
+                match serde_json::from_str(&opts_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid image.process options: {e}")
+                        })
+                        .to_string();
+                    }
+                }
+            };
+            match crate::image_ops::process(&src, &dst, &opts) {
+                Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        },
+    )
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_image_info", image_info_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_image_process", image_process_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
     let text_segment_fn = Function::new(

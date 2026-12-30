@@ -185,7 +185,7 @@ pub(crate) fn unique_tmp_path(path: &Path) -> PathBuf {
     path.with_file_name(tmp_name)
 }
 
-fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp_path = unique_tmp_path(path);
     if std::fs::write(&tmp_path, bytes).is_ok() {
         if std::fs::rename(&tmp_path, path).is_ok() {
@@ -296,6 +296,66 @@ pub fn copy_file(src_raw: &str, dst_raw: &str, overwrite: bool) -> Result<u64, S
         return Err(format!("failed to finalize copied file: {e}"));
     }
     Ok(copied)
+}
+
+/// Creates a directory (and any missing parent directories).
+pub fn mkdir(raw_path: &str) -> Result<bool, String> {
+    let path = resolve_path(raw_path)?;
+    guard_not_protected_secret_path(&path)?;
+    if path.is_file() {
+        return Err("target path already exists as a file".into());
+    }
+    std::fs::create_dir_all(&path).map_err(|e| format!("failed to create directory: {e}"))?;
+    Ok(true)
+}
+
+/// Renames or moves a file or directory, creating destination parent directories.
+/// Falls back to copy+remove for cross-device regular file moves up to [`MAX_COPY_FILE_BYTES`].
+pub fn rename(src_raw: &str, dst_raw: &str, overwrite: bool) -> Result<bool, String> {
+    let src = resolve_path(src_raw)?;
+    let dst = resolve_path(dst_raw)?;
+    guard_not_protected_secret_path(&src)?;
+    guard_not_protected_secret_path(&dst)?;
+    let src_meta =
+        std::fs::symlink_metadata(&src).map_err(|e| format!("failed to stat source path: {e}"))?;
+    if src == dst {
+        return Ok(true);
+    }
+    if dst.exists() {
+        if !overwrite {
+            return Err("destination path already exists".into());
+        }
+        let dst_meta = std::fs::symlink_metadata(&dst)
+            .map_err(|e| format!("failed to stat destination path: {e}"))?;
+        if dst_meta.is_dir() {
+            return Err("cannot overwrite an existing directory".into());
+        }
+        if src_meta.is_dir() {
+            return Err("cannot overwrite a file with a directory".into());
+        }
+        std::fs::remove_file(&dst)
+            .map_err(|e| format!("failed to remove existing destination file: {e}"))?;
+    }
+    if src_meta.is_file() {
+        enforce_local_dir_quota(&dst, src_meta.len())?;
+    }
+    ensure_parent_dir(&dst)?;
+    match std::fs::rename(&src, &dst) {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            #[cfg(windows)]
+            let cross_device = e.raw_os_error() == Some(17);
+            #[cfg(not(windows))]
+            let cross_device = e.kind() == std::io::ErrorKind::CrossesDevices;
+            if cross_device && src_meta.is_file() && src_meta.len() <= MAX_COPY_FILE_BYTES {
+                copy_file(src_raw, dst_raw, overwrite)?;
+                std::fs::remove_file(&src)
+                    .map_err(|rm_err| format!("failed to remove source after move: {rm_err}"))?;
+                return Ok(true);
+            }
+            Err(format!("failed to rename path: {e}"))
+        }
+    }
 }
 
 /// Atomically writes UTF-8 text up to [`MAX_TEXT_FILE_BYTES`], creating parent directories.
@@ -623,6 +683,73 @@ mod tests {
                     copy_file(
                         &visible_file.to_string_lossy(),
                         &secret_dir.join("inject.txt").to_string_lossy(),
+                        true
+                    )
+                    .is_err()
+                );
+            },
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mkdir_and_rename_files_and_dirs_with_guards() {
+        let root = std::env::temp_dir().join(format!("mioclip_fs_mv_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let nested_dir = root.join("a").join("b");
+        assert!(mkdir(&nested_dir.to_string_lossy()).unwrap());
+        assert!(nested_dir.is_dir());
+
+        let f1 = nested_dir.join("one.txt");
+        let f2 = root.join("moved").join("two.txt");
+        std::fs::write(&f1, b"alpha").unwrap();
+        // Cannot mkdir over an existing file
+        assert!(mkdir(&f1.to_string_lossy()).is_err());
+
+        assert!(rename(&f1.to_string_lossy(), &f2.to_string_lossy(), false).unwrap());
+        assert!(!f1.exists());
+        assert_eq!(std::fs::read(&f2).unwrap(), b"alpha");
+
+        // overwrite=false rejects existing file; overwrite=true replaces it
+        let f3 = root.join("other.txt");
+        std::fs::write(&f3, b"beta").unwrap();
+        assert!(rename(&f3.to_string_lossy(), &f2.to_string_lossy(), false).is_err());
+        assert!(rename(&f3.to_string_lossy(), &f2.to_string_lossy(), true).unwrap());
+        assert_eq!(std::fs::read(&f2).unwrap(), b"beta");
+
+        // Rename directory
+        let d_dst = root.join("renamed_dir");
+        assert!(
+            rename(
+                &nested_dir.to_string_lossy(),
+                &d_dst.to_string_lossy(),
+                false
+            )
+            .unwrap()
+        );
+        assert!(d_dst.is_dir());
+        assert!(!nested_dir.exists());
+
+        // Cannot overwrite existing directory or overwrite file with directory
+        assert!(rename(&f2.to_string_lossy(), &d_dst.to_string_lossy(), true).is_err());
+        assert!(rename(&d_dst.to_string_lossy(), &f2.to_string_lossy(), true).is_err());
+
+        // Secret storage guard
+        let secret_dir = root.join("local").join("secret_storage");
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        crate::with_extension_scope_full(
+            None,
+            None,
+            Some(secret_dir.clone()),
+            None,
+            "ext.demo".into(),
+            || {
+                assert!(mkdir(&secret_dir.join("sub").to_string_lossy()).is_err());
+                assert!(
+                    rename(
+                        &f2.to_string_lossy(),
+                        &secret_dir.join("steal.txt").to_string_lossy(),
                         true
                     )
                     .is_err()

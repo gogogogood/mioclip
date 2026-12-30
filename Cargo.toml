@@ -25,6 +25,7 @@ sha2 = "0.11"
 regex = "1"
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "gif", "jpeg", "webp"] }
 ib-matcher = { version = "0.4", default-features = false, features = ["pinyin"] }
 
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }

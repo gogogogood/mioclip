@@ -3111,3 +3111,293 @@ fn ui_engine_file_drop_dispatches_files_and_folders() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn ui_engine_module_extension_file_drop_image_hash_rename_full_flow() -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session_fill};
+    use mioclip_exec::Invocation;
+    use mioclip_exec::module_rt::{execute_module_card_event, execute_module_command};
+    use mioclip_exec::ui::{ExecutionId, UiDoc, UiEnvelope, WindowId};
+    use mioclip_ext::ScriptSource;
+    use nsh_core::prelude::*;
+
+    let js_source = match std::env::var("MIOCLIP_TEST_EXT_MAIN") {
+        Ok(p) if !p.trim().is_empty() && std::path::Path::new(&p).is_file() => {
+            std::fs::read_to_string(&p).map_err(|e| format!("read MIOCLIP_TEST_EXT_MAIN: {e}"))?
+        }
+        _ => r#"
+const IMG_RE = /\.(png|jpe?g|webp|gif)$/i;
+function splitDN(p) {
+  const s = String(p || "").replace(/[\\/]+$/, "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  return i < 0 ? { dir: ".", name: s } : { dir: s.slice(0, i), name: s.slice(i + 1) };
+}
+function joinP(d, n) { return d.replace(/[\\/]+$/, "") + (d.includes("\\") ? "\\" : "/") + n; }
+function stripE(n) { const d = n.lastIndexOf("."); return d > 0 ? n.slice(0, d) : n; }
+function pairs(items, prefix) {
+  return items.map((it) => {
+    const { dir, name } = splitDN(it.path);
+    const next = (prefix || "") + name;
+    return { src: it.path, dst: joinP(dir, next), oldName: name, newName: next, changed: next !== name };
+  });
+}
+function runHash(dropped, values) {
+  const files = dropped.filter((f) => !f.isDir);
+  if (!files.length) return;
+  const algo = (values && values.hashAlgo) || "sha256";
+  const lines = files.map((f) => `${f.name}\n${mioclip.crypto.hashFile(algo, f.path)}`);
+  mioclip.patchUI("hashOutput", { text: lines.join("\n\n") });
+}
+module.exports = {
+  commands: {
+    open() {
+      return {
+        title: "File & Image Lab",
+        width: 520,
+        maxHeight: 540,
+        window: { closeOnBlur: false, alwaysOnTop: true },
+        on: { fileDrop: { action: "onDrop" } },
+        state: { tab: "image", dropped: [], lastRenameLog: [] },
+        blocks: [
+          { type: "col", id: "dropzone", style: { padding: 14 }, on: { fileDrop: { action: "onDrop" } },
+            children: [{ type: "text", text: "拖入文件、文件夹或图片" }] },
+          {
+            type: "tabs", id: "tab", variant: "segmented", value: "image",
+            on: { change: { action: "switchTab" } },
+            tabs: [
+              { id: "image", label: "图片处理", children: [
+                { type: "button", id: "btnRunImg", label: "开始处理", on: { press: { action: "runImage" } } },
+                { type: "text", id: "imgOutput", text: "empty" }
+              ]},
+              { id: "hash", label: "哈希校验", children: [
+                { type: "text", id: "hashOutput", text: "empty" }
+              ]},
+              { id: "rename", label: "批量重命名", children: [
+                { type: "input", id: "rnPrefix", placeholder: "前缀", on: { change: { action: "previewRename" } } },
+                { type: "button", id: "btnRunRename", label: "执行重命名", on: { press: { action: "runRename" } } },
+                { type: "button", id: "btnUndoRename", label: "撤销上次", on: { press: { action: "undoRename" } } },
+                { type: "text", id: "rnOutput", text: "empty" }
+              ]}
+            ]
+          }
+        ]
+      };
+    }
+  },
+  onUIAction(ev) {
+    const state = ev.state || {};
+    const values = ev.values || {};
+    const dropped = Array.isArray(state.dropped) ? state.dropped : [];
+    if (ev.action === "onDrop") {
+      const items = (ev.value && ev.value.items) || [];
+      const imgs = items.filter((i) => !i.isDir && IMG_RE.test(i.name));
+      const lines = imgs.map((f, i) => {
+        const info = mioclip.image.info(f.path);
+        return `${i + 1}. ${f.name} · ${info.width}×${info.height} ${info.format.toUpperCase()}`;
+      });
+      mioclip.patchUI([
+        { op: "setState", value: { dropped: items }, merge: true },
+        { op: "patchNode", id: "imgOutput", patch: { text: lines.join("\n") } },
+        { op: "patchNode", id: "rnOutput", patch: { text: pairs(items, values.rnPrefix).map((p) => `${p.oldName} -> ${p.newName}`).join("\n") } }
+      ]);
+      runHash(items, values);
+    } else if (ev.action === "switchTab") {
+      if (ev.value === "hash") runHash(dropped, values);
+    } else if (ev.action === "runImage") {
+      const imgs = dropped.filter((i) => !i.isDir && IMG_RE.test(i.name));
+      const outDir = joinP(splitDN(imgs[0].path).dir, "mioclip_out");
+      mioclip.fs.mkdir(outDir);
+      imgs.forEach((f) => mioclip.image.process(f.path, joinP(outDir, stripE(f.name) + ".webp"), { format: "webp" }));
+      mioclip.patchUI("imgOutput", { text: `输出目录：${outDir}` });
+    } else if (ev.action === "previewRename") {
+      mioclip.patchUI("rnOutput", { text: pairs(dropped, values.rnPrefix).map((p) => `${p.oldName} -> ${p.newName}`).join("\n") });
+    } else if (ev.action === "runRename") {
+      const ps = pairs(dropped, values.rnPrefix);
+      const log = [];
+      const next = ps.map((p, i) => {
+        if (!p.changed) return dropped[i];
+        mioclip.fs.rename(p.src, p.dst, { overwrite: false });
+        log.push({ src: p.dst, dst: p.src });
+        return Object.assign({}, dropped[i], { path: p.dst, name: p.newName });
+      });
+      mioclip.patchUI([
+        { op: "setState", value: { dropped: next, lastRenameLog: log }, merge: true },
+        { op: "patchNode", id: "rnOutput", patch: { text: ps.map((p) => p.newName).join("\n") } }
+      ]);
+    } else if (ev.action === "undoRename") {
+      (state.lastRenameLog || []).slice().reverse().forEach((s) => mioclip.fs.rename(s.src, s.dst, { overwrite: false }));
+      mioclip.patchUI([{ op: "setState", value: { lastRenameLog: [] }, merge: true }, { op: "patchNode", id: "rnOutput", patch: { text: "undone" } }]);
+    }
+  }
+};
+"#
+        .to_owned(),
+    };
+
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let png_path = tmp.path().join("photo.png");
+    let txt_path = tmp.path().join("doc.txt");
+    let mut img = image::RgbaImage::new(80, 40);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        *p = image::Rgba([(x * 3) as u8, (y * 6) as u8, 180, 255]);
+    }
+    img.save(&png_path).map_err(|e| e.to_string())?;
+    std::fs::write(&txt_path, b"abc").map_err(|e| e.to_string())?;
+
+    let png_uri = url::Url::from_file_path(&png_path)
+        .map_err(|()| "png uri".to_owned())?
+        .to_string();
+    let txt_uri = url::Url::from_file_path(&txt_path)
+        .map_err(|()| "txt uri".to_owned())?
+        .to_string();
+
+    let src = ScriptSource::Inline(js_source);
+    let options = std::collections::HashMap::new();
+    let make_inv = || Invocation {
+        full_text: "",
+        matched: "",
+        html: None,
+        markdown: None,
+        options: &options,
+        boolean_options: None,
+        number_options: None,
+        item: None,
+        modifiers: mioclip_ext::keycombo::Modifiers::default(),
+        can_paste: false,
+        can_cut: false,
+        app_name: "test",
+        process: "test.exe",
+        copy_shortcut: mioclip_core::manifest::CopyShortcut::default(),
+        paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
+        paste_settle_ms: None,
+    };
+
+    let open_eff = execute_module_command(&src, None, "open", None, None, &make_inv())
+        .map_err(|e| format!("open failed: {e}"))?;
+    let mioclip_exec::Effect::ShowUi(raw_doc) = open_eff else {
+        return Err(format!("expected ShowUi, got {open_eff:?}"));
+    };
+    let doc: UiDoc = raw_doc.sanitize()?;
+    assert_eq!(doc.window.close_on_blur, Some(false));
+    assert_eq!(doc.window.always_on_top, Some(true));
+
+    let src_arc = Arc::new(src);
+    let exec_seq = Arc::new(AtomicU64::new(1));
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(88), doc.clone());
+        let sess_cb = sess.clone();
+        let src_cb = Arc::clone(&src_arc);
+        let seq_cb = Arc::clone(&exec_seq);
+        let cbs = UiCallbacks {
+            on_event_for_view: Rc::new(move |vid, view_gen, _sk, ev| {
+                let updates = Arc::new(Mutex::new(Vec::new()));
+                let u_in = Arc::clone(&updates);
+                let opts_ev = std::collections::HashMap::new();
+                let inv_ev = Invocation {
+                    full_text: "",
+                    matched: "",
+                    html: None,
+                    markdown: None,
+                    options: &opts_ev,
+                    boolean_options: None,
+                    number_options: None,
+                    item: None,
+                    modifiers: mioclip_ext::keycombo::Modifiers::default(),
+                    can_paste: false,
+                    can_cut: false,
+                    app_name: "test",
+                    process: "test.exe",
+                    copy_shortcut: mioclip_core::manifest::CopyShortcut::default(),
+                    paste_shortcut: mioclip_core::manifest::PasteShortcut::default(),
+                    paste_settle_ms: None,
+                };
+                let _ = mioclip_exec::with_live_ui(
+                    Arc::new(move |u, ign| u_in.lock().unwrap().push((u, ign))),
+                    || {
+                        execute_module_card_event(&src_cb, None, &ev, None, &inv_ev)
+                            .expect("onUIAction failed")
+                    },
+                );
+                let eid = ExecutionId(seq_cb.fetch_add(1, Ordering::AcqRel));
+                for (s, (update, ign)) in (1u64..).zip(updates.lock().unwrap().drain(..)) {
+                    sess_cb.apply_envelope(UiEnvelope {
+                        window_id: WindowId(88),
+                        view_id: vid,
+                        generation: view_gen,
+                        execution_id: eid,
+                        sequence: s,
+                        update,
+                        single_entry_ignore_missing: ign,
+                    });
+                }
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(560.0))
+            .h(px(580.0))
+            .child(render_ui_session_fill(sess, String::new(), true, cbs))
+            .into_element()
+    });
+
+    let mut cfg = EngineConfig {
+        viewport: Size::new(Points(560.0), Points(580.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    };
+    cfg.environment.os = Os::Windows;
+    let mut app = Headless::start(cfg).expect("start full flow test");
+
+    // 1. Wait for initial UI and drop real PNG + TXT files
+    app.wait_for("text:/拖入文件/")?;
+    app.drop_files("id:card-node-dropzone", vec![png_uri, txt_uri])?;
+    app.wait_for("text:/80×40 PNG/")?;
+
+    // 2. Click "开始处理" -> verify real WebP output on disk
+    app.press("id:card-btn-btnRunImg")?;
+    app.wait_for("text:/输出目录：/")?;
+    let out_webp = tmp.path().join("mioclip_out").join("photo.webp");
+    assert!(out_webp.is_file(), "expected output WebP at {out_webp:?}");
+    let reader = image::ImageReader::open(&out_webp)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    assert_eq!(reader.format(), Some(image::ImageFormat::WebP));
+    assert_eq!(
+        reader.into_dimensions().map_err(|e| e.to_string())?,
+        (80, 40)
+    );
+
+    // 3. Switch to Hash tab -> verify real SHA-256 of "abc"
+    app.press("id:card-tab-tab-hash")?;
+    app.wait_for("text:/ba7816bf8f01cfea414140de5dae2223/")?;
+
+    // 4. Switch to Rename tab -> type prefix -> preview -> execute -> verify disk -> undo -> verify restored
+    app.press("id:card-tab-tab-rename")?;
+    app.wait_for("id:card-input-rnPrefix")?;
+    app.type_text("id:card-input-rnPrefix", "pre_")?;
+    app.wait_for("text:/pre_doc.txt/")?;
+    app.press("id:card-btn-btnRunRename")?;
+    app.settle();
+    let pre_txt = tmp.path().join("pre_doc.txt");
+    let pre_png = tmp.path().join("pre_photo.png");
+    assert!(pre_txt.is_file(), "expected renamed {pre_txt:?}");
+    assert!(pre_png.is_file(), "expected renamed {pre_png:?}");
+    assert!(!txt_path.exists(), "original doc.txt should be moved");
+    assert!(!png_path.exists(), "original photo.png should be moved");
+
+    app.press("id:card-btn-btnUndoRename")?;
+    app.settle();
+    assert!(txt_path.is_file(), "doc.txt should be restored after undo");
+    assert!(
+        png_path.is_file(),
+        "photo.png should be restored after undo"
+    );
+    assert!(!pre_txt.exists(), "pre_doc.txt should be gone after undo");
+    assert!(!pre_png.exists(), "pre_photo.png should be gone after undo");
+
+    Ok(())
+}

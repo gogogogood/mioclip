@@ -20,6 +20,7 @@ pub mod dialog;
 pub mod fs_ops;
 pub mod host_bridge;
 pub mod http;
+pub mod image_ops;
 pub mod javascript;
 pub mod ui;
 pub use javascript::event_host::{

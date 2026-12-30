@@ -2368,3 +2368,62 @@ fn ui_event_file_drop_payload_reaches_js() {
     assert_eq!(v["second"]["size"], 0);
     assert_eq!(v["pinned"], true);
 }
+
+#[test]
+fn fs_mkdir_rename_crypto_hash_file_and_image_js_apis() {
+    let root = std::env::temp_dir().join(format!("mioclip_js_new_caps_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let src_png = root.join("sample.png");
+    let mut img = image::RgbaImage::new(24, 12);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        *p = image::Rgba([(x * 10) as u8, (y * 20) as u8, 200, 255]);
+    }
+    img.save(&src_png).unwrap();
+
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let root_json = serde_json::to_string(&root.to_string_lossy().into_owned()).unwrap();
+    let png_json = serde_json::to_string(&src_png.to_string_lossy().into_owned()).unwrap();
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const root = {root_json};
+        const png = {png_json};
+        const sub = root + "/nested/dir";
+        const okMkdir = mioclip.fs.mkdir(sub);
+        const f1 = sub + "/abc.txt";
+        mioclip.fs.writeText(f1, "abc");
+        const sha = mioclip.crypto.hashFile("sha256", f1);
+        const md5 = mioclip.crypto.hashFile("md5", f1);
+        const f2 = root + "/moved/abc2.txt";
+        const okMove = mioclip.fs.rename(f1, f2);
+        const info = mioclip.image.info(png);
+        const outWebp = root + "/moved/out.webp";
+        const proc = mioclip.image.process(png, outWebp, {{ maxWidth: 12, format: "webp", grayscale: true }});
+        return JSON.stringify({{
+            okMkdir, okMove, f1Exists: mioclip.fs.exists(f1), f2Text: mioclip.fs.readText(f2),
+            sha, md5, info, proc
+        }});
+        "#
+    ));
+    let out = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["okMkdir"], true);
+    assert_eq!(v["okMove"], true);
+    assert_eq!(v["f1Exists"], false);
+    assert_eq!(v["f2Text"], "abc");
+    assert_eq!(
+        v["sha"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(v["md5"], "900150983cd24fb0d6963f7d28e17f72");
+    assert_eq!(v["info"]["width"], 24);
+    assert_eq!(v["info"]["height"], 12);
+    assert_eq!(v["info"]["format"], "png");
+    assert_eq!(v["proc"]["format"], "webp");
+    assert_eq!(v["proc"]["width"], 12);
+    assert_eq!(v["proc"]["height"], 6);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
