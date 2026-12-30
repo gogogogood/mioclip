@@ -933,7 +933,300 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
+
+    use x11rb::connection::Connection;
+    use x11rb::protocol::record::{self, ConnectionExt as _};
+    use x11rb::protocol::xproto::{
+        BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ButtonPressEvent, ButtonReleaseEvent,
+        MOTION_NOTIFY_EVENT, MotionNotifyEvent,
+    };
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::x11_utils::TryParse;
+
+    use super::{MIDDLE_HOLD_MS, MiddleHoldTracker, middle_hold_drift_dip, scaled_drift_radius_px};
+
+    pub fn is_gaming_or_fullscreen() -> bool {
+        crate::win::is_foreground_fullscreen()
+    }
+
+    struct TimerState {
+        tracker: MiddleHoldTracker,
+        generation: u64,
+        deadline: Option<Instant>,
+        stopped: bool,
+    }
+
+    struct StopContext {
+        ctx: record::Context,
+        ctrl_conn: Mutex<RustConnection>,
+    }
+
+    pub struct ToolsTriggerMonitor {
+        timer_state: Arc<(Mutex<TimerState>, Condvar)>,
+        stop: Option<StopContext>,
+        hook_handle: Option<JoinHandle<()>>,
+        timer_handle: Option<JoinHandle<()>>,
+    }
+
+    impl ToolsTriggerMonitor {
+        pub fn start<F: Fn() + Send + 'static>(on_trigger: F) -> anyhow::Result<Self> {
+            let timer_state = Arc::new((
+                Mutex::new(TimerState {
+                    tracker: MiddleHoldTracker::new(),
+                    generation: 0,
+                    deadline: None,
+                    stopped: false,
+                }),
+                Condvar::new(),
+            ));
+
+            let ts_timer = Arc::clone(&timer_state);
+            let timer_handle = std::thread::Builder::new()
+                .name("mioclip-tools-timer".into())
+                .stack_size(128 * 1024)
+                .spawn(move || {
+                    let (lock, cv) = &*ts_timer;
+                    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if st.stopped {
+                            break;
+                        }
+                        let Some(deadline) = st.deadline else {
+                            st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                            continue;
+                        };
+                        let now = Instant::now();
+                        if now < deadline {
+                            let (next, _) = cv
+                                .wait_timeout(st, deadline - now)
+                                .unwrap_or_else(|e| e.into_inner());
+                            st = next;
+                            continue;
+                        }
+                        let _gen = st.generation;
+                        st.deadline = None;
+                        let cur = crate::win::cursor_pos();
+                        let should_fire = st.tracker.on_timer(cur.x, cur.y);
+                        drop(st);
+                        if should_fire && !is_gaming_or_fullscreen() {
+                            on_trigger();
+                        }
+                        st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    }
+                })?;
+
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+            let ts_hook = Arc::clone(&timer_state);
+            let hook_handle = std::thread::Builder::new()
+                .name("mioclip-tools-xrecord".into())
+                .stack_size(256 * 1024)
+                .spawn(move || xrecord_thread(ts_hook, ready_tx))?;
+
+            let stop = match ready_rx.recv() {
+                Ok(Some(stop)) => Some(stop),
+                _ => {
+                    let _ = hook_handle.join();
+                    let (lock, cv) = &*timer_state;
+                    if let Ok(mut st) = lock.lock() {
+                        st.stopped = true;
+                        cv.notify_all();
+                    }
+                    let _ = timer_handle.join();
+                    return Ok(Self {
+                        timer_state,
+                        stop: None,
+                        hook_handle: None,
+                        timer_handle: None,
+                    });
+                }
+            };
+
+            Ok(Self {
+                timer_state,
+                stop,
+                hook_handle: Some(hook_handle),
+                timer_handle: Some(timer_handle),
+            })
+        }
+    }
+
+    impl Drop for ToolsTriggerMonitor {
+        fn drop(&mut self) {
+            let (lock, cv) = &*self.timer_state;
+            if let Ok(mut st) = lock.lock() {
+                st.stopped = true;
+                st.deadline = None;
+                cv.notify_all();
+            }
+            if let Some(stop) = self.stop.take()
+                && let Ok(conn) = stop.ctrl_conn.lock()
+            {
+                let _ = conn.record_disable_context(stop.ctx);
+                let _ = conn.record_free_context(stop.ctx);
+                let _ = conn.flush();
+            }
+            if let Some(h) = self.hook_handle.take() {
+                let _ = h.join();
+            }
+            if let Some(h) = self.timer_handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    fn xrecord_thread(
+        timer_state: Arc<(Mutex<TimerState>, Condvar)>,
+        ready: std::sync::mpsc::Sender<Option<StopContext>>,
+    ) {
+        if crate::linux::is_wayland_session() && std::env::var_os("DISPLAY").is_none() {
+            let _ = ready.send(None);
+            return;
+        }
+        let Ok((ctrl_conn, _)) = RustConnection::connect(None) else {
+            let _ = ready.send(None);
+            return;
+        };
+        let Ok((data_conn, _)) = RustConnection::connect(None) else {
+            let _ = ready.send(None);
+            return;
+        };
+        if ctrl_conn
+            .record_query_version(1, 13)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_none()
+        {
+            let _ = ready.send(None);
+            return;
+        }
+        let Ok(ctx) = ctrl_conn.generate_id() else {
+            let _ = ready.send(None);
+            return;
+        };
+        let range = record::Range {
+            device_events: record::Range8 {
+                first: BUTTON_PRESS_EVENT,
+                last: MOTION_NOTIFY_EVENT,
+            },
+            ..record::Range::default()
+        };
+        let client_spec: record::ClientSpec = record::CS::ALL_CLIENTS.into();
+        if ctrl_conn
+            .record_create_context(ctx, 0, &[client_spec], &[range])
+            .is_err()
+            || ctrl_conn.flush().is_err()
+        {
+            let _ = ready.send(None);
+            return;
+        }
+        let mut stop = Some(StopContext {
+            ctx,
+            ctrl_conn: Mutex::new(ctrl_conn),
+        });
+        let Ok(iter) = data_conn.record_enable_context(ctx) else {
+            let _ = ready.send(None);
+            return;
+        };
+
+        let (lock, cv) = &*timer_state;
+        for reply_res in iter {
+            let Ok(reply) = reply_res else {
+                break;
+            };
+            if (reply.category == 4 || reply.category == 0)
+                && let Some(s) = stop.take()
+                && ready.send(Some(s)).is_err()
+            {
+                return;
+            }
+            if reply.category != 0 {
+                continue;
+            }
+            let now = Instant::now();
+            for chunk in reply.data.as_chunks::<32>().0 {
+                match chunk[0] & 0x7F {
+                    BUTTON_PRESS_EVENT => {
+                        let Ok((bp, _)) = ButtonPressEvent::try_parse(chunk) else {
+                            continue;
+                        };
+                        match bp.detail {
+                            2 => {
+                                let x = i32::from(bp.root_x);
+                                let y = i32::from(bp.root_y);
+                                let scale = crate::win::monitor_scale((x, y), 0);
+                                let drift_px =
+                                    scaled_drift_radius_px(middle_hold_drift_dip(), scale);
+                                if let Ok(mut st) = lock.lock() {
+                                    st.tracker.on_down_at(x, y, drift_px, now);
+                                    st.generation = st.generation.wrapping_add(1);
+                                    st.deadline = Some(
+                                        now + Duration::from_millis(u64::from(MIDDLE_HOLD_MS)),
+                                    );
+                                    cv.notify_all();
+                                }
+                            }
+                            4..=7 => {
+                                if let Ok(mut st) = lock.lock()
+                                    && st.tracker.on_wheel_at(now)
+                                {
+                                    st.deadline = None;
+                                    cv.notify_all();
+                                }
+                            }
+                            _ => {
+                                if let Ok(mut st) = lock.lock()
+                                    && st.tracker.is_active()
+                                {
+                                    st.tracker.on_cancel();
+                                    st.deadline = None;
+                                    cv.notify_all();
+                                }
+                            }
+                        }
+                    }
+                    BUTTON_RELEASE_EVENT => {
+                        let Ok((br, _)) = ButtonReleaseEvent::try_parse(chunk) else {
+                            continue;
+                        };
+                        if br.detail == 2
+                            && let Ok(mut st) = lock.lock()
+                            && st.tracker.is_active()
+                        {
+                            st.tracker.on_cancel();
+                            st.deadline = None;
+                            cv.notify_all();
+                        }
+                    }
+                    MOTION_NOTIFY_EVENT => {
+                        let Ok((mn, _)) = MotionNotifyEvent::try_parse(chunk) else {
+                            continue;
+                        };
+                        let x = i32::from(mn.root_x);
+                        let y = i32::from(mn.root_y);
+                        if let Ok(mut st) = lock.lock()
+                            && st.tracker.is_active()
+                            && st.tracker.on_move(x, y)
+                        {
+                            st.deadline = None;
+                            cv.notify_all();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if stop.is_some() {
+            let _ = ready.send(None);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     pub fn is_gaming_or_fullscreen() -> bool {
         false

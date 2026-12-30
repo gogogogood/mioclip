@@ -114,12 +114,12 @@ fn work_area_for_logical_pt(pt: (f32, f32), fallback: Option<[f32; 4]>) -> Optio
             .work_area_for_logical_point(pt)
             .or(fallback)
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         mioclip_core::win::monitor_work_area((pt.0.round() as i32, pt.1.round() as i32), 1.0)
             .or(fallback)
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = pt;
         fallback

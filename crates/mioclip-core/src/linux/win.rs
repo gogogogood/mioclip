@@ -630,6 +630,47 @@ pub fn position_overlay_window(
     })
 }
 
+/// Requests activation of an X11 window via EWMH `_NET_ACTIVE_WINDOW`.
+pub fn activate_window(hwnd: NativeWindow) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let win = hwnd.0 as u32;
+    x11::with_client(|c| {
+        let ev = ClientMessageEvent::new(
+            32,
+            win,
+            c.atoms._NET_ACTIVE_WINDOW,
+            [1u32, x11rb::CURRENT_TIME, 0, 0, 0],
+        );
+        c.conn
+            .send_event(
+                false,
+                c.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                ev,
+            )
+            .ok()?;
+        c.conn.flush().ok()?;
+        Some(true)
+    })
+    .unwrap_or(false)
+}
+
+/// Returns `true` when the active X11 window carries `_NET_WM_STATE_FULLSCREEN`.
+pub fn is_foreground_fullscreen() -> bool {
+    x11::with_client(|c| {
+        let active = c
+            .get_property_u32(c.root, c.atoms._NET_ACTIVE_WINDOW)?
+            .into_iter()
+            .next()
+            .filter(|&w| w != 0)?;
+        let states = c.get_property_u32(active, c.atoms._NET_WM_STATE)?;
+        Some(states.contains(&c.atoms._NET_WM_STATE_FULLSCREEN))
+    })
+    .unwrap_or(false)
+}
+
 pub(crate) fn system_is_dark() -> bool {
     if let Ok(theme) = std::env::var("GTK_THEME")
         && theme.to_ascii_lowercase().contains(":dark")

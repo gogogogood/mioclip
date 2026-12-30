@@ -625,6 +625,10 @@ pub(crate) fn bump_primary_seq() -> u32 {
     PRIMARY_SEQ.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
 }
 
+pub(crate) fn bump_clipboard_seq() -> u32 {
+    CLIPBOARD_SEQ.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+}
+
 pub fn read_text() -> Option<String> {
     read_selection_text("CLIPBOARD", false)
 }
@@ -677,7 +681,63 @@ pub fn write_image(_rgba: &[u8], _width: u32, _height: u32, png_bytes: Option<&[
     wl_copy(Some("image/png"), png)
 }
 
+pub fn read_image_png() -> Option<Vec<u8>> {
+    let bytes = if is_wayland_session() {
+        wl_paste(false, Some("image/png"))
+            .or_else(|| x11_convert_selection("CLIPBOARD", "image/png"))
+    } else {
+        x11_convert_selection("CLIPBOARD", "image/png")
+            .or_else(|| wl_paste(false, Some("image/png")))
+    }?;
+    if bytes.len() < 8
+        || bytes.len() > crate::clipboard_monitor::MAX_HISTORY_PNG_BYTES
+        || &bytes[..8] != b"\x89PNG\r\n\x1a\n"
+    {
+        return None;
+    }
+    Some(bytes)
+}
+
 pub fn read_file_drop() -> Option<Vec<String>> {
+    let bytes = if is_wayland_session() {
+        wl_paste(false, Some("text/uri-list"))
+            .or_else(|| x11_convert_selection("CLIPBOARD", "text/uri-list"))
+    } else {
+        x11_convert_selection("CLIPBOARD", "text/uri-list")
+            .or_else(|| wl_paste(false, Some("text/uri-list")))
+    }?;
+    let paths = x11::parse_uri_list(&bytes);
+    (!paths.is_empty()).then_some(paths)
+}
+
+pub fn read_for_history(save_images: bool) -> Option<crate::clipboard_monitor::ClipboardCaptured> {
+    use crate::clipboard_monitor::ClipboardCaptured;
+
+    // Respect KDE/Qt password manager secret hint on X11 clipboards.
+    if !is_wayland_session()
+        && let Some(hint) = x11_convert_selection("CLIPBOARD", "x-kde-passwordManagerHint")
+        && hint.trim_ascii().eq_ignore_ascii_case(b"secret")
+    {
+        return None;
+    }
+
+    let source_app = crate::win::foreground_window()
+        .and_then(crate::win::process_name)
+        .unwrap_or_default();
+
+    if let Some(paths) = read_file_drop() {
+        return Some(ClipboardCaptured::Files { paths, source_app });
+    }
+    if let Some(text) = read_text().filter(|t| !t.is_empty()) {
+        return Some(ClipboardCaptured::Text { text, source_app });
+    }
+    if save_images && let Some(png) = read_image_png() {
+        return Some(ClipboardCaptured::Image {
+            png_bytes: Some(png),
+            rgba: None,
+            source_app,
+        });
+    }
     None
 }
 

@@ -23,6 +23,7 @@ atom_manager! {
         _NET_WM_WINDOW_TYPE_POPUP_MENU,
         _NET_WM_STATE,
         _NET_WM_STATE_ABOVE,
+        _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_SKIP_TASKBAR,
         _NET_WM_STATE_SKIP_PAGER,
         _NET_WM_STATE_STICKY,
@@ -190,6 +191,56 @@ pub(crate) fn format_gnome_copied_files(paths: &[&Path]) -> String {
     out
 }
 
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parses `text/uri-list` or `x-special/gnome-copied-files` payloads into local file paths.
+pub(crate) fn parse_uri_list(raw: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(raw);
+    let mut paths = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed.eq_ignore_ascii_case("copy")
+            || trimmed.eq_ignore_ascii_case("cut")
+        {
+            continue;
+        }
+        let Some(rest) = trimmed
+            .strip_prefix("file://localhost/")
+            .map(|r| format!("/{r}"))
+            .or_else(|| trimmed.strip_prefix("file://").map(str::to_owned))
+        else {
+            continue;
+        };
+        let decoded = percent_decode_utf8(&rest);
+        if !decoded.is_empty() {
+            paths.push(decoded);
+        }
+    }
+    paths
+}
+
 /// Parses Hyprland IPC `j/cursorpos` JSON (`{"x": 123, "y": 456}`).
 pub(crate) fn parse_hyprland_cursor_pos(raw: &str) -> Option<crate::types::Point> {
     let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
@@ -345,6 +396,17 @@ mod tests {
             format_gnome_copied_files(&paths),
             "copy\nfile:///tmp/a%20b/%E6%B5%8B%E8%AF%95.gif\nfile:///tmp/two.gif"
         );
+    }
+
+    #[test]
+    fn parses_uri_list_and_gnome_copied_files() {
+        let uri_list = b"# comment\r\nfile:///tmp/a%20b/%E6%B5%8B%E8%AF%95.gif\r\nfile://localhost/home/user/doc.txt\r\nhttps://example.com/skip\r\n";
+        assert_eq!(
+            parse_uri_list(uri_list),
+            vec!["/tmp/a b/测试.gif", "/home/user/doc.txt"]
+        );
+        let gnome = b"copy\nfile:///tmp/one.png\nfile:///tmp/two.png\n";
+        assert_eq!(parse_uri_list(gnome), vec!["/tmp/one.png", "/tmp/two.png"]);
     }
 
     #[test]

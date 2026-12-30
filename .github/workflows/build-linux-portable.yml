@@ -1,0 +1,71 @@
+name: Build Linux Portable (Test)
+
+# STRICTLY TEST-ONLY: manual dispatch, read-only permissions, uploads Actions artifact only.
+# NEVER triggers on tags and NEVER publishes a GitHub Release.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Linux target architecture
+        type: choice
+        default: x86_64-unknown-linux-gnu
+        options:
+          - x86_64-unknown-linux-gnu
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_MIN_STACK: "268435456"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: "symbols"
+
+jobs:
+  build-linux-portable:
+    name: Linux Portable (${{ inputs.target || 'x86_64-unknown-linux-gnu' }})
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Linux GTK 4 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev file binutils
+
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: ${{ inputs.target || 'x86_64-unknown-linux-gnu' }}
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: "mioclip-release-linux-${{ inputs.target || 'x86_64-unknown-linux-gnu' }}"
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Build and package Linux portable tarball
+        shell: bash
+        env:
+          BUILD_TARGET: ${{ inputs.target || 'x86_64-unknown-linux-gnu' }}
+        run: |
+          set -euo pipefail
+          VERSION="$(jq -r .version nsh.json)"
+          bash scripts/package-linux.sh --version "$VERSION" --target "$BUILD_TARGET"
+
+      - name: Upload Linux portable artifact (Test only)
+        uses: actions/upload-artifact@v7
+        with:
+          name: mioclip-linux-${{ inputs.target || 'x86_64-unknown-linux-gnu' }}-portable-test
+          path: |
+            release/MioClip-*-linux-*.tar.gz
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

@@ -3,7 +3,8 @@
 //! - **Windows**: borderless Win32 virtual-screen overlay (double-buffered, dimmed backdrop,
 //!   crisp selection border + dimensions badge) and WinRT `Windows.Media.Ocr`.
 //! - **macOS**: `/usr/sbin/screencapture -i -x` and Apple `Vision` (`VNRecognizeTextRequest`).
-//! - **Linux**: graceful unsupported errors so all targets compile cleanly.
+//! - **Linux**: system region screenshot CLI (`grim`+`slurp`, `maim`, `scrot`, `spectacle`,
+//!   `gnome-screenshot`, `xfce4-screenshooter`, `flameshot`, `import`) and optional `tesseract` OCR.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +28,7 @@ fn acquire_capture_guard() -> Result<CaptureGuard, String> {
         .map_err(|_| "another screen capture is already active".to_owned())
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2252,7 +2253,270 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(any(target_os = "linux", test))]
+fn map_tesseract_lang(hint: Option<&str>, available_langs: &[String]) -> String {
+    let raw = hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let requested: Vec<&str> = match raw.as_deref() {
+        None | Some("auto") => {
+            if available_langs.iter().any(|l| l == "chi_sim") {
+                vec!["chi_sim", "eng"]
+            } else {
+                vec!["eng"]
+            }
+        }
+        Some(tag)
+            if tag.starts_with("zh-tw") || tag.starts_with("zh-hk") || tag.contains("hant") =>
+        {
+            vec!["chi_tra", "eng"]
+        }
+        Some(tag) if tag.starts_with("zh") || tag.contains("hans") => vec!["chi_sim", "eng"],
+        Some(tag) if tag.starts_with("ja") => vec!["jpn", "eng"],
+        Some(tag) if tag.starts_with("ko") => vec!["kor", "eng"],
+        Some(tag) if tag.starts_with("de") => vec!["deu", "eng"],
+        Some(tag) if tag.starts_with("fr") => vec!["fra", "eng"],
+        Some(tag) if tag.starts_with("es") => vec!["spa", "eng"],
+        Some(tag) if tag.starts_with("en") => vec!["eng"],
+        Some(other) => return other.to_owned(),
+    };
+    if available_langs.is_empty() {
+        return requested.join("+");
+    }
+    let matched: Vec<&str> = requested
+        .into_iter()
+        .filter(|code| available_langs.iter().any(|avail| avail == code))
+        .collect();
+    if !matched.is_empty() {
+        return matched.join("+");
+    }
+    if available_langs.iter().any(|avail| avail == "eng") {
+        "eng".to_owned()
+    } else {
+        available_langs[0].clone()
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
+    use std::process::Command;
+
+    use mioclip_exec::{ClipboardImageInfo, OcrLine, OcrResult};
+
+    fn find_in_path(bin: &str) -> bool {
+        let Some(path_var) = std::env::var_os("PATH") else {
+            return false;
+        };
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(bin);
+            if let Ok(meta) = fs::metadata(&candidate)
+                && meta.is_file()
+                && (meta.permissions().mode() & 0o111 != 0)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn finish_png_file(path: &Path) -> Result<Option<ClipboardImageInfo>, String> {
+        let Ok(meta) = fs::metadata(path) else {
+            return Ok(None);
+        };
+        if !meta.is_file() || meta.len() == 0 {
+            let _ = fs::remove_file(path);
+            return Ok(None);
+        }
+        let (width, height) = image::image_dimensions(path).unwrap_or((0, 0));
+        if width == 0 || height == 0 {
+            let _ = fs::remove_file(path);
+            return Ok(None);
+        }
+        Ok(Some(ClipboardImageInfo {
+            path: path.to_string_lossy().into_owned(),
+            width,
+            height,
+            bytes: meta.len(),
+        }))
+    }
+
+    fn run_grim_slurp(out_path: &Path) -> Result<Option<ClipboardImageInfo>, String> {
+        let sel = Command::new("slurp")
+            .output()
+            .map_err(|e| format!("failed to start slurp: {e}"))?;
+        if !sel.status.success() {
+            return Ok(None);
+        }
+        let region = String::from_utf8_lossy(&sel.stdout).trim().to_owned();
+        if region.is_empty() {
+            return Ok(None);
+        }
+        let out = Command::new("grim")
+            .args(["-g", &region])
+            .arg(out_path)
+            .output()
+            .map_err(|e| format!("failed to start grim: {e}"))?;
+        if !out.status.success() {
+            let _ = fs::remove_file(out_path);
+            return Ok(None);
+        }
+        finish_png_file(out_path)
+    }
+
+    fn run_flameshot_raw(out_path: &Path) -> Result<Option<ClipboardImageInfo>, String> {
+        let out = Command::new("flameshot")
+            .args(["gui", "--raw"])
+            .output()
+            .map_err(|e| format!("failed to start flameshot: {e}"))?;
+        if !out.status.success() || out.stdout.len() < 8 || &out.stdout[..8] != b"\x89PNG\r\n\x1a\n"
+        {
+            return Ok(None);
+        }
+        fs::write(out_path, &out.stdout).map_err(|e| format!("failed to save screenshot: {e}"))?;
+        finish_png_file(out_path)
+    }
+
+    fn run_region_cmd(
+        program: &str,
+        args: &[&str],
+        out_path: &Path,
+    ) -> Result<Option<ClipboardImageInfo>, String> {
+        let status = Command::new(program)
+            .args(args)
+            .arg(out_path)
+            .status()
+            .map_err(|e| format!("failed to start {program}: {e}"))?;
+        if !status.success() {
+            let _ = fs::remove_file(out_path);
+            return Ok(None);
+        }
+        finish_png_file(out_path)
+    }
+
+    pub(super) fn capture_screen_region(
+        dest_dir: &Path,
+    ) -> Result<Option<ClipboardImageInfo>, String> {
+        fs::create_dir_all(dest_dir).map_err(|e| format!("failed to create capture dir: {e}"))?;
+        let out_path = dest_dir.join(format!("screen_{}.png", super::now_millis()));
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+
+        if is_wayland {
+            if find_in_path("grim") && find_in_path("slurp") {
+                return run_grim_slurp(&out_path);
+            }
+            if find_in_path("spectacle") {
+                return run_region_cmd("spectacle", &["-r", "-b", "-n", "-o"], &out_path);
+            }
+            if find_in_path("gnome-screenshot") {
+                return run_region_cmd("gnome-screenshot", &["-a", "-f"], &out_path);
+            }
+            if find_in_path("xfce4-screenshooter") {
+                return run_region_cmd("xfce4-screenshooter", &["-r", "-s"], &out_path);
+            }
+            if find_in_path("flameshot") {
+                return run_flameshot_raw(&out_path);
+            }
+        } else {
+            if find_in_path("maim") {
+                return run_region_cmd("maim", &["-s"], &out_path);
+            }
+            if find_in_path("scrot") {
+                return run_region_cmd("scrot", &["-s"], &out_path);
+            }
+            if find_in_path("spectacle") {
+                return run_region_cmd("spectacle", &["-r", "-b", "-n", "-o"], &out_path);
+            }
+            if find_in_path("gnome-screenshot") {
+                return run_region_cmd("gnome-screenshot", &["-a", "-f"], &out_path);
+            }
+            if find_in_path("xfce4-screenshooter") {
+                return run_region_cmd("xfce4-screenshooter", &["-r", "-s"], &out_path);
+            }
+            if find_in_path("flameshot") {
+                return run_flameshot_raw(&out_path);
+            }
+            if find_in_path("import") {
+                return run_region_cmd("import", &[], &out_path);
+            }
+        }
+
+        Err(
+            "No supported Linux region screenshot tool found. Install grim + slurp (Wayland), maim or scrot (X11), spectacle, gnome-screenshot, or flameshot."
+                .into(),
+        )
+    }
+
+    fn installed_tesseract_langs() -> Vec<String> {
+        let Ok(out) = Command::new("tesseract").arg("--list-langs").output() else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .skip(1)
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect()
+    }
+
+    pub(super) fn recognize_ocr(
+        image_path: &Path,
+        language: Option<&str>,
+    ) -> Result<OcrResult, String> {
+        let meta =
+            fs::metadata(image_path).map_err(|e| format!("cannot read OCR image file: {e}"))?;
+        if meta.len() > super::MAX_OCR_IMAGE_BYTES {
+            return Err("image is too large for OCR (max 16 MiB)".into());
+        }
+        if !find_in_path("tesseract") {
+            return Err(
+                "Tesseract OCR is not installed (install tesseract-ocr / tesseract-ocr-chi-sim to enable offline OCR on Linux)"
+                    .into(),
+            );
+        }
+        let installed = installed_tesseract_langs();
+        let lang = super::map_tesseract_lang(language, &installed);
+        let out = Command::new("tesseract")
+            .arg(image_path)
+            .arg("stdout")
+            .args(["-l", &lang, "--psm", "6"])
+            .output()
+            .map_err(|e| format!("failed to run tesseract: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if stderr.is_empty() {
+                format!("tesseract exited with {}", out.status)
+            } else {
+                format!("tesseract failed: {stderr}")
+            });
+        }
+        let raw_text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<OcrLine> = raw_text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| OcrLine { text: l.to_owned() })
+            .collect();
+        let text = lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(OcrResult {
+            text,
+            lines,
+            language: lang,
+        })
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     use std::path::Path;
 
@@ -2404,5 +2668,23 @@ mod tests {
             let off = ((2 * w + x) * 4) as usize;
             assert_eq!(&dst[off..off + 4], &[10, 10, 10, 10]);
         }
+    }
+
+    #[test]
+    fn maps_linux_tesseract_languages_with_installed_fallback() {
+        let with_zh = vec!["chi_sim".to_owned(), "eng".to_owned(), "osd".to_owned()];
+        assert_eq!(map_tesseract_lang(None, &with_zh), "chi_sim+eng");
+        assert_eq!(map_tesseract_lang(Some("auto"), &with_zh), "chi_sim+eng");
+        assert_eq!(map_tesseract_lang(Some("zh-CN"), &with_zh), "chi_sim+eng");
+        assert_eq!(map_tesseract_lang(Some("en"), &with_zh), "eng");
+        assert_eq!(map_tesseract_lang(Some("ja"), &with_zh), "eng");
+
+        let eng_only = vec!["eng".to_owned()];
+        assert_eq!(map_tesseract_lang(None, &eng_only), "eng");
+        assert_eq!(map_tesseract_lang(Some("zh-TW"), &eng_only), "eng");
+
+        assert_eq!(map_tesseract_lang(Some("zh-TW"), &[]), "chi_tra+eng");
+        assert_eq!(map_tesseract_lang(Some("deu"), &with_zh), "eng");
+        assert_eq!(map_tesseract_lang(Some("rus"), &with_zh), "rus");
     }
 }

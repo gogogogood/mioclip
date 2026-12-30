@@ -76,11 +76,11 @@ pub fn clipboard_sequence_now() -> u32 {
     {
         unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         crate::capture::clipboard::change_count()
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         0
     }
@@ -165,7 +165,7 @@ pub fn focus_window_for_paste(hwnd: isize) -> bool {
         ok || crate::win::foreground_window()
             .is_some_and(|now| crate::win::same_root_window(now, target))
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         if hwnd > 0 {
             crate::win::activate_window(crate::win::to_hwnd(hwnd))
@@ -173,7 +173,7 @@ pub fn focus_window_for_paste(hwnd: isize) -> bool {
             false
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = hwnd;
         false
@@ -714,7 +714,143 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread::JoinHandle;
+    use std::time::Instant;
+
+    use super::{ClipboardCaptured, is_internal_clipboard_change};
+
+    pub(super) fn read_clipboard_for_history(save_images: bool) -> Option<ClipboardCaptured> {
+        crate::capture::clipboard::read_for_history(save_images)
+    }
+
+    pub struct ClipboardMonitor {
+        stop: Arc<(Mutex<bool>, Condvar)>,
+        wl_child: Arc<Mutex<Option<Child>>>,
+        handle: Option<JoinHandle<()>>,
+        wl_handle: Option<JoinHandle<()>>,
+    }
+
+    impl ClipboardMonitor {
+        pub fn start<F: Fn() + Send + 'static>(on_change: F) -> anyhow::Result<Self> {
+            crate::capture::clipboard::ensure_selection_watcher();
+            let stop = Arc::new((Mutex::new(false), Condvar::new()));
+            let wl_child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+
+            let wl_handle = if crate::linux::is_wayland_session() {
+                match Command::new("wl-paste")
+                    .args(["--watch", "echo", "changed"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
+                    Ok(mut child) => {
+                        let stdout = child.stdout.take();
+                        if let Ok(mut guard) = wl_child.lock() {
+                            *guard = Some(child);
+                        }
+                        stdout.and_then(|out| {
+                            let stop_wl = Arc::clone(&stop);
+                            std::thread::Builder::new()
+                                .name("mioclip-wl-clip-mon".into())
+                                .stack_size(128 * 1024)
+                                .spawn(move || {
+                                    let reader = BufReader::new(out);
+                                    for line in reader.lines() {
+                                        if line.is_err() {
+                                            break;
+                                        }
+                                        let (lock, cv) = &*stop_wl;
+                                        if lock.lock().map(|g| *g).unwrap_or(true) {
+                                            break;
+                                        }
+                                        crate::capture::clipboard::bump_clipboard_seq();
+                                        cv.notify_all();
+                                    }
+                                })
+                                .ok()
+                        })
+                    }
+                    Err(_) => {
+                        tracing::debug!(
+                            "wl-paste unavailable for Linux clipboard history watcher; relying on XFixes"
+                        );
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+
+            let stop_bg = Arc::clone(&stop);
+            let handle = std::thread::Builder::new()
+                .name("mioclip-clip-mon".into())
+                .stack_size(256 * 1024)
+                .spawn(move || {
+                    let mut last_seq = crate::capture::clipboard::change_count();
+                    let mut last_change = Instant::now();
+                    let (lock, cv) = &*stop_bg;
+                    let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while !*stopped {
+                        let wait = super::macos_poll_interval_for_idle(last_change.elapsed());
+                        let (guard, _) = cv
+                            .wait_timeout(stopped, wait)
+                            .unwrap_or_else(|e| e.into_inner());
+                        stopped = guard;
+                        if *stopped {
+                            break;
+                        }
+                        let seq = crate::capture::clipboard::change_count();
+                        if seq != last_seq {
+                            last_seq = seq;
+                            last_change = Instant::now();
+                            if !is_internal_clipboard_change(seq) {
+                                drop(stopped);
+                                on_change();
+                                stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+                            }
+                        }
+                    }
+                })?;
+
+            Ok(Self {
+                stop,
+                wl_child,
+                handle: Some(handle),
+                wl_handle,
+            })
+        }
+    }
+
+    impl Drop for ClipboardMonitor {
+        fn drop(&mut self) {
+            let (lock, cv) = &*self.stop;
+            if let Ok(mut stopped) = lock.lock() {
+                *stopped = true;
+                cv.notify_all();
+            }
+            if let Ok(mut guard) = self.wl_child.lock()
+                && let Some(mut child) = guard.take()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if let Some(h) = self.wl_handle.take() {
+                let _ = h.join();
+            }
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::ClipboardCaptured;
 
