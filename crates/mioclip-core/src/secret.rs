@@ -483,6 +483,11 @@ mod win_dpapi {
         f()
     }
 
+    fn format_dpapi_error(op: &str, code: u32) -> String {
+        let os_err = std::io::Error::from_raw_os_error(code as i32);
+        format!("{op} failed (code=0x{code:08x}: {os_err})")
+    }
+
     pub fn protect(data: &[u8], entropy: Option<&[u8]>) -> Result<Vec<u8>, String> {
         #[cfg(test)]
         if let Some(err) = FORCE_PROTECT_ERR.with(|slot| slot.borrow().clone()) {
@@ -518,7 +523,7 @@ mod win_dpapi {
         if ok == 0 || out_blob.pb_data.is_null() {
             // SAFETY: GetLastError reads the calling thread's last-error code.
             let code = unsafe { GetLastError() };
-            return Err(format!("CryptProtectData failed (code=0x{code:08x})"));
+            return Err(format_dpapi_error("CryptProtectData", code));
         }
         // SAFETY: out_blob.pb_data points to cb_data valid bytes allocated by crypt32.
         let result = unsafe {
@@ -561,7 +566,7 @@ mod win_dpapi {
         if ok == 0 || out_blob.pb_data.is_null() {
             // SAFETY: GetLastError reads the calling thread's last-error code.
             let code = unsafe { GetLastError() };
-            return Err(format!("CryptUnprotectData failed (code=0x{code:08x})"));
+            return Err(format_dpapi_error("CryptUnprotectData", code));
         }
         // SAFETY: out_blob.pb_data points to cb_data valid bytes allocated by crypt32.
         let result = unsafe {
