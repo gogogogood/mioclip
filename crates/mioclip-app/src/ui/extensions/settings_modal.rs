@@ -343,6 +343,8 @@ fn render_extension_modal_card(
                 theme().muted_foreground
             }))
     });
+    let sess_more = active_custom_session.clone();
+    let sess_confirm_clear = active_custom_session.clone();
     let more_menu = render_more_menu_popover(
         ext.id.clone(),
         ext.name.clone(),
@@ -355,6 +357,8 @@ fn render_extension_modal_card(
         subview,
         settings_modal_id,
         confirm_clear_local,
+        sess_more,
+        option_error,
     );
 
     let id_toggle = ext.id.clone();
@@ -563,6 +567,7 @@ fn render_extension_modal_card(
             };
             let b_do = backend_confirm_clear.clone();
             let inst_do = inst_confirm_clear.clone();
+            let sess_do = sess_confirm_clear.clone();
             view()
                 .w(px(400.0))
                 .max_w(relative(0.92))
@@ -629,11 +634,19 @@ fn render_extension_modal_card(
                                     match b_do.clear_extension_local_data(&cid) {
                                         Ok(0) => inst_do
                                             .set_info(t_owned("No local data").to_string()),
-                                        Ok(freed) => inst_do.set_info(format!(
-                                            "{} ({})",
-                                            t_owned("Local data cleared"),
-                                            format_cache_bytes(freed)
-                                        )),
+                                        Ok(freed) => {
+                                            inst_do.set_info(format!(
+                                                "{} ({})",
+                                                t_owned("Local data cleared"),
+                                                format_cache_bytes(freed)
+                                            ));
+                                            reload_active_custom_settings_ui(
+                                                &sess_do,
+                                                &b_do,
+                                                &cid,
+                                                option_error,
+                                            );
+                                        }
                                         Err(err) => inst_do.set_error(err),
                                     }
                                 })
@@ -954,6 +967,8 @@ fn render_more_menu_popover(
     subview: LinkedSignal<ModalSubView>,
     settings_modal_id: Signal<Option<String>>,
     confirm_clear_local: LinkedSignal<Option<(String, String, u64)>>,
+    active_custom_session: ActiveCustomSession,
+    option_error: Signal<Option<String>>,
 ) -> impl IntoElement {
     let more_open = signal(false);
     let id_badge = ext_id.clone();
@@ -1218,6 +1233,12 @@ fn render_more_menu_popover(
                                         t_owned("Cache cleared"),
                                         format_cache_bytes(freed)
                                     ));
+                                    reload_active_custom_settings_ui(
+                                        &active_custom_session,
+                                        &backend_clear,
+                                        &id_clear,
+                                        option_error,
+                                    );
                                 }
                                 Err(err) => inst_clear.set_error(err),
                             }
@@ -1460,6 +1481,43 @@ fn render_app_filter_card(
 fn next_settings_session_id() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(900_000);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn reload_active_custom_settings_ui(
+    active_custom_session: &ActiveCustomSession,
+    backend: &Rc<dyn AppBackend>,
+    ext_id: &str,
+    option_error: Signal<Option<String>>,
+) {
+    let Some((session_id, session)) = active_custom_session.borrow().clone() else {
+        return;
+    };
+    let rx = backend.open_extension_settings_ui(ext_id, session_id);
+    let sess_chk = active_custom_session.clone();
+    session.owner().run(|| {
+        spawn(async move {
+            while let Ok(ev) = rx.recv().await {
+                let is_current = sess_chk
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(sid, _)| *sid == session_id);
+                if !is_current {
+                    break;
+                }
+                match ev {
+                    crate::backend::UiStreamEvent::Envelope(env) => {
+                        session.apply_envelope(*env);
+                    }
+                    crate::backend::UiStreamEvent::Error(msg) => {
+                        if !msg.is_empty() {
+                            let _ = option_error.try_set(Some(msg));
+                        }
+                    }
+                    crate::backend::UiStreamEvent::Done => break,
+                }
+            }
+        });
+    });
 }
 
 fn render_custom_settings_ui(
