@@ -5,6 +5,26 @@ All notable changes to MioClip will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-30
+
+### Added
+- **Vertical Submenu Layout & Independent Bar Sizes**: Added configurable vertical submenu layout for Action Bar and Tools Bar with screen-bounds clamping, height shrinking, left-cascade continuity, and live home preview; split Tools Bar size (`tools_bar_size`) from Action Bar size.
+- **Shared Rust Pinyin Search**: Added `ib-matcher`-backed Simplified/Traditional Chinese full-pinyin and initials search across built-in search boxes and exposed `mioclip.text.pinyinFilter(items, query)` to JS extensions.
+- **UI Engine `contextMenu`, `fileDrop`, `on.paste`, and `Slider`**: Added native row/node right-click `contextMenu`, file & folder drag-and-drop (`on.fileDrop`), document-level `on.paste` (`Ctrl/Cmd+V` for images, files, and text without interfering with focused inputs), and the native `slider` (`UiNode::Slider` / `mioclip.ui.slider`) control.
+- **Offline QR & 1D Barcode Scanning (`mioclip.image.scanCodes`)**: Added pure-Rust offline scanning for `QR_CODE`, `CODE_128`, `EAN_13`, `EAN_8`, `UPC_A`, and `CODE_39` with multi-pass Otsu/adaptive thresholding, quiet-zone padding, transparent RGBA-on-white compositing, inverted codes, and 90° rotation support.
+- **File, Trash, Streaming Hash & Local Image Processing APIs**: Added `mioclip.fs.{mkdir, rename, trash}` (cross-platform Recycle Bin / Trash with safety guards), recursive `mioclip.fs.readDir` (`recursive`, `maxDepth`, `maxEntries`, `extensions`, `includeDirs`, `relativePath`), streaming single-pass multi-algorithm `mioclip.crypto.hashFile` (256 KiB RAM, up to `8 GiB`, `60s` timeout, cancel-aware), and `mioclip.image.{info, process}` (crop, rotate, flip, resize, grayscale, PNG/JPEG/WebP/GIF).
+- **Runtime Context, Command Defaults & Legacy Option Migration**: Added reactive `mioclip.context.theme` (`"light"`/`"dark"`) and cached OS directories (`homeDir`, `desktopDir`, `downloadsDir`, `tempDir`), manifest command `defaultEnabled` flag with `enabled_commands` override, read-only `mioclip.storage` in `populate`, and scoped `mioclip.legacyOptions` migration helpers.
+- **Enhanced Diagnostic Logging**: Bridged `tracing` warnings/errors into the diagnostic log viewer, retained the previous session's log file across restarts, and instrumented key failure paths.
+
+### Changed
+- **Binary Slimming via OS Certificate Verification**: Switched `ureq` to `rustls-no-provider` + `platform-verifier` (keeping lightweight `ring` and eliminating both bundled `webpki-roots` root-CA tables) and unified `base64` on `0.23`.
+- **Scoped Secret Fallback & Diagnostics**: Simplified scoped secret fallback when OS-backed encryption is unavailable and included Windows OS error descriptions in DPAPI failure logs.
+
+### Fixed
+- **Crisp 128×128 High-DPI App Icons**: Fixed blurry app icons on Windows and macOS by extracting full `128×128` high-DPI icons.
+- **Proxy Mirror Segmented Downloads**: Disabled HTTP Range segmented requests on proxy mirror URLs in `mioclip.download` to prevent mirror compatibility failures.
+- **Archive Unix Permissions & Settings Reload**: Restored safe Unix file permissions on `mioclip.archive.unzip`, and reloaded open custom `settingsUI` views after clearing extension cache or local data.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

@@ -4,6 +4,26 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。
 
+## [0.8.0] - 2026-12-30
+
+### 新增
+- **竖向子菜单布局与动作条/工具条尺寸独立配置**：动作条与快捷工具条支持配置竖向子菜单布局，内置防出屏越界裁剪、超长自动缩高、向左级联连贯展开及主页实时预览；工具条尺寸（`tools_bar_size`）与动作条尺寸拆分为独立配置项。
+- **通用 Rust 拼音搜索**：基于 `ib-matcher` 为内置搜索框接入简繁中文全拼与首字母搜索，并向 JS 扩展暴露 `mioclip.text.pinyinFilter(items, query)`。
+- **UI 引擎新增 `contextMenu`、`fileDrop`、`on.paste` 与 `Slider`**：支持行/节点原生右键菜单 `contextMenu`、拖入文件与文件夹（`on.fileDrop`）、窗口级 `on.paste`（`Ctrl/Cmd+V` 粘贴图片/文件/文本，不干扰输入框编辑），以及原生滑块控件 `slider`（`UiNode::Slider` / `mioclip.ui.slider`）。
+- **离线二维码与一维条形码识别（`mioclip.image.scanCodes`）**：纯 Rust 离线支持 `QR_CODE`、`CODE_128`、`EAN_13`、`EAN_8`、`UPC_A`、`CODE_39`，含 Otsu/自适应多通道二值化、静区补白、透明底 RGBA 合成白底、反白码与 90° 旋转识别。
+- **文件、回收站、流式多算法哈希与本地图片处理 API**：新增 `mioclip.fs.{mkdir, rename, trash}`（跨平台回收站，含安全边界校验）、支持递归的 `mioclip.fs.readDir`（`recursive`、`maxDepth`、`maxEntries`、`extensions`、`includeDirs`、`relativePath`）、单遍读盘多算法流式 `mioclip.crypto.hashFile`（固定 `256 KiB` 内存、上限 `8 GiB`、`60s` 超时且支持取消），以及 `mioclip.image.{info, process}`（裁剪、旋转、翻转、缩放、灰度与 PNG/JPEG/WebP/GIF 转码）。
+- **运行上下文、命令默认开关与旧选项迁移**：新增响应式 `mioclip.context.theme`（`"light"`/`"dark"`）与缓存系统常用目录（`homeDir`、`desktopDir`、`downloadsDir`、`tempDir`）；清单命令支持 `defaultEnabled` 默认启用开关与 `enabled_commands` 覆盖；`populate` 暴露只读 `mioclip.storage`，并新增作用域隔离的 `mioclip.legacyOptions` 迁移辅助接口。
+- **诊断日志增强**：将 `tracing` 的警告与错误桥接至诊断日志查看器，重启时保留上一次会话日志，并补齐关键失败路径日志埋点。
+
+### 变更
+- **基于系统证书校验的依赖瘦身**：`ureq` 切换为 `rustls-no-provider` + `platform-verifier`（继续保留轻量 `ring`，移除两份内置 `webpki-roots` 根证书表），并将 `base64` 统一收敛至 `0.23`。
+- **作用域密钥回退与诊断优化**：简化系统加密不可用时的作用域密钥回退策略，并在 Windows DPAPI 失败日志中补充系统错误描述。
+
+### 修复
+- **128×128 高清应用图标提取**：修复 Windows 与 macOS 上应用图标发糊的问题，改为提取完整的 `128×128` 高清图标。
+- **代理镜像分片下载兼容修复**：在 `mioclip.download` 中对代理镜像 URL 禁用 HTTP Range 分片并发请求，避免镜像源兼容性失败。
+- **归档权限与设置页重载修复**：`mioclip.archive.unzip` 解压时恢复安全的 Unix 文件权限；清理扩展缓存或本地数据后自动重载当前打开的自定义 `settingsUI`。
+
 ## [0.7.0] - 2026-12-29
 
 ### 新增

@@ -1,8 +1,8 @@
 {
   "name": "MioClip",
   "id": "com.unifan.mioclip",
-  "version": "0.7.0",
-  "build": 14,
+  "version": "0.8.0",
+  "build": 15,
   "rust": "crates/mioclip-app",
   "root": "App",
   "theme": "theme.json",

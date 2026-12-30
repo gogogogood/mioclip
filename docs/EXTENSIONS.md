@@ -60,7 +60,7 @@ MioClip 在启动时会自动扫描并加载用户扩展目录：
 | `description` | `string \| i18n` | 否 | 扩展的功能描述，在设置页信息弹窗中展示 |
 | `icon` | `string` | 否 | 扩展图标。支持 `labeled:<icon>`、`appicon:<path>`（动作条/工具条/UI 卡片）、`iconify:<prefix>:<name>`、内联 `<svg>`（≤ 4 KiB、≤ 128 图元）、125 个内置 Lucide 图标或纯文字（`text` / `text:译`） |
 | `version` | `string \| number` | 否 | 扩展版本号（如 `1.0.2`） |
-| `mioclip version` | `string` | 否 | 最低 MioClip 主程序版本要求（如 `"0.7.0"`）；低于该版本时触发升级提示 |
+| `mioclip version` | `string` | 否 | 最低 MioClip 主程序版本要求（如 `"0.8.0"`）；低于该版本时触发升级提示 |
 | `author` | `string \| object` | 否 | 作者署名（如 `{ name, url }`），用于扩展商店展示 |
 | `platforms` | `list<string>` | 否 | 支持的操作系统平台限制（`windows` / `macos` / `linux`）。未声明则默认全平台激活 |
 | `entitlements` | `list<string>` | 否 | 声明所需权限（如 `[clipboard]`，配合 `events: [clipboard.change]`） |
@@ -157,10 +157,11 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | :--- | :--- | :--- |
 | `mioclip.input.text` | `string` | 当前选中文本（经过正则收窄后的文本） |
 | `mioclip.input.fullText` | `string` | 原始未收窄的完整选中文本 |
-| `mioclip.context` | `object` | `{ appName, appIdentifier, process, platform, language, appVersion, extensionDir, dataDir, cacheDir, canPaste, canCut, hasFormatting }`（首次读取按需创建：`dataDir` 位于 `local/data/<ext_id>/`，用于用户数据且不会被「清除缓存数据」删除；`cacheDir` 位于 `local/cache/<ext_id>/`，用于可重建缓存并可由「清除缓存数据」一键清理） |
+| `mioclip.context` | `object` | `{ appName, appIdentifier, process, platform, language, theme, appVersion, extensionDir, dataDir, cacheDir, homeDir, desktopDir, downloadsDir, tempDir, canPaste, canCut, hasFormatting }`（**v0.8.0+** 新增响应式 `theme` `"light" \| "dark"` 与缓存常用系统目录；首次读取按需创建：`dataDir` 位于 `local/data/<ext_id>/`，用于用户数据且不会被「清除缓存数据」删除；`cacheDir` 位于 `local/cache/<ext_id>/`，用于可重建缓存并可由「清除缓存数据」一键清理） |
 | `mioclip.options.<id>` | `string \| boolean \| number` | 获取用户在设置界面配置的对应选项值（`list` 为 JSON 数组字符串） |
+| `mioclip.legacyOptions` | `object` | **v0.8.0+** 当前扩展作用域内未在清单声明的旧版 YAML 选项迁移接口：`get(key?)`、`clear(keys?)` |
 | `mioclip.item` | `object \| null` | 通过 `from option` 展开的动态列表动作点击时注入当前条目对象（字段已按 schema 归一化为原生类型） |
-| `mioclip.fs` | `object` | 跨平台文件 API（文本上限 `4 MiB`、Base64 二进制上限 `8 MiB`，支持 `~` 与环境变量展开、原子写入、`dataDir`/`cacheDir` 均受 `200 MiB` 配额约束，屏蔽密钥存储目录）：`exists(path)`、`stat(path)`、`readDir(path)`、`copyFile(src, dst, opts?)`、`readText(path)`、`writeText(path, content)`、`appendText(path, content)`、`readBase64(path)`、`writeBase64(path, b64)`（自动剥离 `data:*;base64,` 前缀与空白，返回写入字节数）、`remove(path)`（**仅限删除当前扩展 `dataDir` 或 `cacheDir` 内文件**） |
+| `mioclip.fs` | `object` | 跨平台文件 API（文本上限 `4 MiB`、Base64 二进制上限 `8 MiB`，支持 `~` 与环境变量展开、原子写入、`dataDir`/`cacheDir` 均受 `200 MiB` 配额约束，屏蔽密钥存储目录）：`exists(path)`、`stat(path)`、`readDir(path, opts?)`（**v0.8.0+** 支持 `{ recursive?, maxDepth?, maxEntries?, extensions?, includeDirs? }` 并返回 `relativePath`）、`copyFile(src, dst, opts?)`、`mkdir(path)`、`rename(src, dst, opts?)`、`trash(path)`（**v0.8.0+** 跨平台移至回收站，含安全边界校验）、`readText(path)`、`writeText(path, content)`、`appendText(path, content)`、`readBase64(path)`、`writeBase64(path, b64)`（自动剥离 `data:*;base64,` 前缀与空白，返回写入字节数）、`remove(path)`（**仅限删除当前扩展 `dataDir` 或 `cacheDir` 内文件**） |
 | `mioclip.storage` | `object` | 按扩展隔离的本机 KV 缓存（存于 `local/storage/`，上限 256 键 / `256 KiB`，支持嵌套 JSON 对象/数组与可选 TTL）：`get(key?)`（不传返回全部对象）、`set(key, val, { ttl? })` / `set(obj, { ttl? })`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.sync` | `object` | 按扩展隔离的**可同步 JSON 存储**（存于 `sync_storage/`，上限 256 键 / `256 KiB`，不支持 TTL，随本地备份与 WebDAV/S3 云同步自动同步；敏感密钥请使用 `Config.yaml` `type: secret` 或 `mioclip.storage.secret`）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
 | `mioclip.storage.secret` | `object` | 按扩展严格隔离的**系统加密密钥存储**（存于 `local/secret_storage/`，Windows 使用绑定扩展 ID entropy 的 DPAPI `dpapi-scoped:`、macOS/Linux 使用带扩展命名空间的 Keychain/Secret Service；上限 256 键 / `256 KiB`，不支持 TTL、**默认不进云同步**，仅在备份/云同步勾选「包含/同步扩展密钥」时与 `type: secret` 一并解密打包并在目标设备重新加密恢复，**不会被「清除缓存数据」删除**，`populate` 与 `mioclip.fs.*` / `mioclip.download` 禁止访问）：`get(key?)`、`set(key, val)` / `set(obj)`、`remove(key)`、`clear()`、`keys()` |
@@ -174,7 +175,8 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.clipboard.readImage()` | `function(): { path, width, height, bytes } \| null` | 按需读取剪贴板图片并以 SHA-256 去重 PNG 落盘到 `<cacheDir>/clipboard/`，无图片时返回 `null` |
 | `mioclip.clipboard.readFiles()` / `writeFiles(paths)` | `function` | 读写剪贴板文件列表（Windows `CF_HDROP` / macOS `public.file-url`）；`clipboard.change` 同步推送 `files` 事件 |
 | `mioclip.archive` | `object` | ZIP 归档 API：`zip(sources, destPath, opts?)`（支持路径字符串或 `{ path, name? }` 数组）、`unzip(zipPath, destDir, opts?)`、`list(zipPath)` |
-| `mioclip.crypto` | `object` | 原生加密与哈希 API：`hash(algo, data, encoding?)`、`hmac(algo, key, data, encodingOrOpts?, keyEncoding?)`（算法支持 `md5`/`sha1`/`sha256`/`sha512`，`keyEncoding` 支持 `"utf8"`/`"hex"`/`"base64"` 二进制密钥）、`uuid()`、`randomBytes(len, encoding?)` |
+| `mioclip.crypto` | `object` | 原生加密与哈希 API：`hash(algo, data, encoding?)`、`hashFile(algoOrAlgos, path, encoding?)`（**v0.8.0+** 固定 `256 KiB` 内存流式计算，单文件上限 `8 GiB`、`60s` 超时且支持取消；传数组如 `["sha256", "md5"]` 可单遍读盘同时返回 `{ sha256, md5 }`）、`hmac(algo, key, data, encodingOrOpts?, keyEncoding?)`（算法支持 `md5`/`sha1`/`sha256`/`sha512`，`keyEncoding` 支持 `"utf8"`/`"hex"`/`"base64"` 二进制密钥）、`uuid()`、`randomBytes(len, encoding?)` |
+| `mioclip.image` | `object` | **v0.8.0+** 本地图像处理与离线扫码 API：`info(path)`（尺寸/格式/字节数）、`process(src, dst, { format?, quality?, width?, height?, maxWidth?, maxHeight?, upscale?, crop?, rotate?, flip?, grayscale?, overwrite? })`（PNG/JPEG/WebP/GIF）、`scanCodes(path, { formats?, tryHarder?, multiple? })`（纯 Rust 离线识别 `QR_CODE`/`CODE_128`/`EAN_13`/`EAN_8`/`UPC_A`/`CODE_39`，含 Otsu/自适应多通道、静区补白、透明底白合成、反白与 90° 旋转，返回 `{ text, format, points }[]`） |
 | `mioclip.screen.captureRegion(opts?)` | `function(): Promise<{ path, width, height, bytes } \| null>` | **异步 Promise** 跨平台交互式区域截图（Windows / macOS）；取消返回 `null`，自动处理窗口层级防误弹主界面 |
 | `mioclip.ocr.recognize(imagePath, opts?)` | `function(path, opts?): Promise<{ text, lines, language }>` | **异步 Promise** 系统原生离线 OCR（Windows WinRT 含暗色背景反色预处理 / macOS 13+ Apple Vision） |
 | `mioclip.audio` | `object` | 跨平台音频播放与系统 TTS API：`play(pathOrUrl)`（本地音频文件或 `http(s)` URL，不删调用方文件）、`playBase64(b64, format?)`（支持 `data:...;base64,`）、`speak(text, { lang? } \| lang?)`、`stop()`、`isPlaying()`（上限 `16 MiB`） |
@@ -184,12 +186,13 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.notify(titleOrOpts, body?)` | `function(title \| { title, body }, body?): boolean` | 非阻塞发送跨平台系统通知（别名 `popclip.notify`；`title ≤ 128`、`body ≤ 512`，5 秒最多 5 条防刷屏限流；Windows WinRT Toast / macOS `osascript` / Linux `notify-send`） |
 | `mioclip.triggerActions(text)` | `function(text: string): boolean` | 将非空文本交给划词动作条弹出处理 |
 | `mioclip.text.segment(text, opts?)` | `function(text, { lang?, granularity?, detailed?, keepPunctuation? } \| lang?)` | 跨平台系统原生分词（Windows `WordsSegmenter` / macOS `CFStringTokenizer`）；`granularity`: `"word"`（默认）/ `"sentence"` / `"grapheme"`（字素簇，安全处理 Emoji 与组合字符）；`keepPunctuation` 默认 `false`（统一过滤标点）；`detailed: true` 返回 `{ text, start, end, isWordLike }[]`（UTF-16 偏移） |
+| `mioclip.text.pinyinFilter(items, query)` | `function(string[], string): number[]` | **v0.8.0+** 基于共享 Rust `ib-matcher` 的简繁中文全拼/首字母匹配过滤，返回命中下标数组 |
 | `mioclip.dialog` | `object` | **异步 Promise** 原生文件/文件夹对话框（单飞锁、暂停脚本超时至 30 分钟、`populate`/`populateCommand` 中禁用）：`openFile(opts?)`、`openFolder(opts?)`、`saveFile(opts?)` |
 | `mioclip.pressKey(combo)` | `function(combo: string)` | 模拟硬件按键（如 `mioclip.pressKey("ctrl c")`） |
 | `mioclip.showText(text, opts?)` | `function(text: string, opts?)` | 弹出结果气泡（自动支持 Markdown、滚动；`opts` 支持 `style: "large"`, `preview`, `window: { movable?, resizable?, closeOnBlur?, alwaysOnTop?, rememberPosition?, showCopy?, showPin?, showSettings? }`） |
 | `mioclip.showImage(src, opts?)` | `function(src: string, opts?)` | 展示安全校验后的 SVG、data URI、本地路径或远程 `https://` 图片（同样支持 `opts.window`） |
 | `mioclip.showSettings()` | `function()` | 打开当前扩展的设置弹窗 |
-| `mioclip.showUI(doc)` | `function(doc: UiDoc)` | 弹出声明式原生 UI 弹窗（**19 个原语**含 `progress` 与 `menu`、`UiDoc.help`、`shortcuts`、`hidden` 三态、`window.resizable`/`positionMode`/`lockPositionMode`），详见 [UI 扩展专题 RESULT_CARDS.md](./RESULT_CARDS.md) |
+| `mioclip.showUI(doc)` | `function(doc: UiDoc)` | 弹出声明式原生 UI 弹窗（**20 个原语**含 `slider`、`progress` 与 `menu`、`contextMenu`、`on.fileDrop`、文档级 `on.paste`、`UiDoc.help`、`shortcuts`、`hidden` 三态、`window.resizable`/`positionMode`/`lockPositionMode`），详见 [UI 扩展专题 RESULT_CARDS.md](./RESULT_CARDS.md) |
 | `mioclip.patchUI(idOrOps, patchOrOpts?)` | `function(id, patch) \| function(ops[], opts?)` | 按 `id` 原地局部刷新或提交原子批量事务（16 种 `UiOp`，默认 `mode: "atomic"`，可选 `"bestEffort"`） |
 | `mioclip.setUIState(value, opts?)` | `function(value, { merge?: boolean })` | 更新当前视图根 `state`（默认浅合并，`null` 视为空对象 `{}`，上限 `256 KiB`） |
 | `mioclip.toast(msg, tone?, durationMs?)` | `function(msg, tone?, ms?)` | 弹出原生非阻塞轻提示（`success`/`warning`/`error`/默认深色胶囊，`800..=10000ms`） |
@@ -199,7 +202,7 @@ MioClip 内置极速轻量 QuickJS 引擎，亚毫秒级冷启动，支持现代
 | `mioclip.fetchAll(reqs, onEach?)` | `function(reqs[], onEach?)` | 并发发起最多 **16** 路 HTTP 请求（每路 `2 MiB` 上限），先到先回调 |
 | `mioclip.download(url, destPath, opts?)` | `function(url, path, opts?)` | 流式下载二进制文件到指定路径（仅 `http://`/`https://`，硬上限 `64 MiB`，原子落盘，支持 `overwrite: false` 缓存复用、`useMirror` 镜像回退、`threads` `1..=8`（默认 `4`，`>= 4 MiB` 自动 HTTP Range 多线程分片下载）与节流 `onProgress(loaded, total)`（`150ms`）） |
 | `mioclip.downloadAll(tasks, onEach?, opts?)` | `function(tasks[], onEach?, opts?)` | 并发批量下载多个文件（最多 32 个任务，`concurrency` 默认 `4`、范围 `1..=8`，完成即回调） |
-| `mioclip.ui` | `object` | 19 个声明式 UI 节点构造器：`row`、`col`、`canvas`、`scroll`、`group`、`tabs`、`listItem`、`text`、`markdown`、`icon`、`image`、`progress`、`divider`、`spacer`、`button`、`menu`、`select`、`combobox`（`select` 快捷构造器，默认 `searchable: true`，支持 `clearable`/`emptyText`/分组与关键词匹配）、`toggle`、`input` |
+| `mioclip.ui` | `object` | 20 个声明式 UI 节点构造器：`row`、`col`、`canvas`、`scroll`、`group`、`tabs`、`listItem`、`text`、`markdown`、`icon`、`image`、`progress`、`divider`、`spacer`、`button`、`menu`、`select`、`combobox`（`select` 快捷构造器，默认 `searchable: true`，支持 `clearable`/`emptyText`/分组与关键词匹配）、`toggle`、`slider`（**v0.8.0+** 原生滑块）、`input` |
 | `mioclip.showSuccess(text?)` | `function(text?: string)` | 标记成功并展示可选提示文本 |
 | `mioclip.showFailure(text?)` | `function(text?: string)` | 中止动作并将失败原因返回/记录到日志 |
 | `mioclip.run(cmd, args?, opts?)` | `function` | 同步执行本地命令，返回 `{ stdout, stderr, code }` |
@@ -382,7 +385,7 @@ const results = mioclip.downloadAll(
 
 | 导出钩子 | 说明 |
 | :--- | :--- |
-| `actions` / `action` | 静态数组或动态 `(input, options, context) => ActionItem[]`（`populate` 沙盒 50ms / 16 MiB / 最多 24 项 / 深度 4，支持 LRU 缓存） |
+| `actions` / `action` | 静态数组或动态 `(input, options, context) => ActionItem[]`（`populate` 沙盒 50ms / 16 MiB / 最多 24 项 / 深度 4，支持 LRU 缓存；**v0.8.0+** 暴露只读 `mioclip.storage` / `storage.sync`） |
 | `onUIAction(ev, options, context)` | 响应 `showUI` 弹窗内的控件交互事件 |
 | `commands` / `onCommand(cmdId, options, context, itemId?)` | 处理清单 `commands` 触发（若返回 `UiDoc` 自动调用 `showUI`） |
 | `populateCommand(cmdId, options, context)` | 为 Tools Bar 命令提供动态子菜单 `{ id, title, icon?, showTitle?, separator?, children? }`（只读沙盒 200ms / 16 MiB / 最多 24 项 / 深度 4，仅可读 `storage`/`storage.sync`） |

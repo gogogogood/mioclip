@@ -9,7 +9,7 @@
 1. [概览与架构定位](#1-概览与架构定位)
 2. [结果气泡与正交窗口选项 (`window`)](#2-结果气泡与正交窗口选项-window)
 3. [根文档协议 (`UiDoc`) 与资源预算](#3-根文档协议-uidoc-与资源预算)
-4. [19 个基础原语与 `mioclip.ui` 构造器](#4-19-个基础原语与-mioclipui-构造器)
+4. [20 个基础原语与 `mioclip.ui` 构造器](#4-20-个基础原语与-mioclipui-构造器)
 5. [样式系统 (`NodeStyle`、`UiColor`、`UiRect`)](#5-样式系统-nodestyleuicoloruirect)
 6. [零 JS 交互、动作规格 (`UiActionSpec`) 与事件回调](#6-零-js-交互动作规格-uiactionspec-与事件回调)
 7. [原子事务刷新 (`patchUI`)、`ViewStack` 与并发请求](#7-原子事务刷新-patchui-viewstack-与并发请求)
@@ -127,7 +127,7 @@ mioclip.showText("result", { preview: true, window: { movable: true } });
 
 ---
 
-## 4. 19 个基础原语与 `mioclip.ui` 构造器
+## 4. 20 个基础原语与 `mioclip.ui` 构造器
 
 所有节点（除 `Unknown` 外）均共享 `NodeCommon`：
 - `id?: string`：用于局部更新、表单收集、`focus` / `scrollTo` 与测试标识。
@@ -139,8 +139,8 @@ mioclip.showText("result", { preview: true, window: { movable: true } });
 
 | `type` | `mioclip.ui` 构造器 | 关键字段 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `row` | `ui.row(children, opts?)` | `gap`, `align`, `wrap`, `drag`, `on: { press?, rightClick? }`, `children` | 水平流式布局；支持整行点击与 `style.hoverBg` |
-| `col` | `ui.col(children, opts?)` | `gap`, `align`, `drag`, `filterBy`, `keyboardNav`, `reorderable`, `on: { reorder? }`, `children` | 垂直流式布局；支持零 JS 筛选、上下键导航与拖拽排序 |
+| `row` | `ui.row(children, opts?)` | `gap`, `align`, `wrap`, `drag`, `contextMenu`, `on: { press?, rightClick?, fileDrop? }`, `children` | 水平流式布局；支持整行点击、`style.hoverBg`、原生右键菜单 `contextMenu` 与拖入文件/文件夹 `fileDrop`（**v0.8.0+**） |
+| `col` | `ui.col(children, opts?)` | `gap`, `align`, `drag`, `filterBy`, `keyboardNav`, `reorderable`, `contextMenu`, `on: { reorder?, fileDrop? }`, `children` | 垂直流式布局；支持零 JS 筛选、上下键导航、拖拽排序、右键菜单与拖入文件/文件夹 |
 | `canvas` | `ui.canvas(children, opts?)` | `width` (`40..=1200`), `height` (`24..=1200`), `drag`, `children` | 相对定位画布，配合子节点 `rect` 自由叠层 |
 | `scroll` | `ui.scroll(children, opts?)` | `direction` (`vertical`\|`horizontal`), `height`/`maxHeight` (`24..=640`), `gap`, `align`, `scrollbar` (`auto`\|`hidden`), `filterBy`, `keyboardNav`, `reorderable`, `virtualized`, `estimatedItemHeight` (`16..=600`), `autoScrollBottom`, `on: { reorder? }`, `children` | 独立滚动容器；支持大数据虚拟化列表、零 JS 筛选、拖拽排序与流式自动滚底 |
 | `group` | `ui.group(id, title, children \| opts, children?)` | `title`, `icon`, `collapsible`, `collapsed`, `status` (`ok`\|`loading`\|`error`), `on: { toggle? }`, `children` | 可折叠懒渲染分组区块 |
@@ -159,7 +159,7 @@ mioclip.showText("result", { preview: true, window: { movable: true } });
 | `divider` | `ui.divider(opts?)` | `vertical` | `1px` 横向或纵向分割线 |
 | `spacer` | `ui.spacer(size?, opts?)` | `size` (`0..=240`) | 固定间距或弹性占位弹簧 |
 
-### 4.3 交互控件（5 个）
+### 4.3 交互控件（6 个）
 
 | `type` | `mioclip.ui` 构造器 | 关键字段 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -167,6 +167,7 @@ mioclip.showText("result", { preview: true, window: { movable: true } });
 | `menu` | `ui.menu(opts)` | `label`, `icon`, `tooltip`, `variant`, `placement` (`auto`\|`top`\|`bottom`), `align` (`start`\|`center`\|`end`), `width` (`120..=360`), `disabled`, `items` (≤ `32`) | 下拉/上弹菜单按钮；`UiMenuItem` 支持 `id`、`divider`、`label`、`shortcut` (≤ `32` 字符快捷键提示)、`icon`、`tone`、`disabled`、简写动作、`confirm`、`on.press` |
 | `select` | `ui.select(id, value, options, opts?)` / `ui.combobox(...)` | `value`, `placeholder`, `variant` (`"ghost"` 或默认), `options` (≤ `256`，支持分组与关键词), `searchable`, `clearable`, `emptyText`, `disabled`, `on: { change?, rightClick? }` | 首次渲染将 `value` 注入 `values[id]`；支持 `patchUI(id, { options, value })`。**v0.7.0+** 新增 `searchable`/`clearable`/`emptyText` 及快捷构造器 `ui.combobox`（底层 `apple_combobox`） |
 | `toggle` | `ui.toggle(id, checked, opts?)` | `label`, `checked`, `variant` (`"pill"` 或默认开关), `disabled`, `on: { toggle?, change?, rightClick? }` | 首次渲染将 `checked` 注入 `values[id]` |
+| `slider` | `ui.slider(id, value, opts?)` | `min`, `max`, `step`, `value`, `label`, `unit`, `showValue`, `disabled`, `on: { change? }` | **v0.8.0+** 原生连续/步进滑块控件，首次渲染将 `value` 注入 `values[id]`，支持 `patchNode` 实时更新 |
 | `input` | `ui.input(id, value, opts?)` | `value`, `placeholder`, `variant` (`"ghost"` 或默认), `inputType` (`text`\|`password`\|`integer`\|`int`\|`number`\|`decimal`), `maxLength` (`1..=4000`), `multiline`, `rows` (`2..=12`), `disabled`, `readOnly`, `autoFocus`, `on: { change?, submit?, blur?, rightClick? }` | 默认单行过滤换行；`multiline: true` 为多行文本域；支持 `debounceMs` 防抖与 IME 保护 |
 
 ---
@@ -233,7 +234,8 @@ interface UiActionSpec {
 ### 6.3 回调对象 (`UiEventPayload`)
 - JS 模块导出 `exports.onUIAction = (ev, options, context) => { ... }`（非模块脚本通过 `mioclip.input.uiEvent` 读取）。
 - 字段：`{ event, component, id, action?, payload?, value?, values, state, text, windowPinned? }`。
-- `event` 取值：`"press"` | `"rightClick"` | `"change"` | `"toggle"` | `"submit"` | `"blur"` | `"reorder"` | `"shortcut"` | `"timer"` | `"hostNotify"`。
+- `event` 取值：`"press"` | `"rightClick"` | `"change"` | `"toggle"` | `"submit"` | `"blur"` | `"reorder"` | `"shortcut"` | `"fileDrop"` | `"paste"` | `"timer"` | `"hostNotify"`。
+- **v0.8.0+ 文档级 `on.fileDrop` 与 `on.paste`**：在 `UiDoc.on`（或节点 `on`）声明 `fileDrop` 可接收拖入的文件与文件夹（`ev.value.items`: `{ path, name, isDir, isFile, size, mimeType }[]`；常用于接收拖入的工具窗口建议同时设置 `window.closeOnBlur: false`）；在 `UiDoc.on` 声明 `paste` 可响应窗口级 `Ctrl/Cmd+V`（`ev.value.kind`: `"image" | "files" | "text"`，聚焦输入框编辑时不会抢占粘贴）。
 - 当 `event === "timer"` 时，`component` 为 `"timer"`，`payload` 为 `{ tick, timestamp, data }`，并按 `timer:<id>` 执行 `latest-wins` 去重防止慢回调堆积。
 - 后台按 `bubbleId` 隔离执行，同一窗口新事件自动取消该窗口未完成的旧请求。
 
