@@ -102,6 +102,13 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         },
     )
     .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let fs_trash_fn = Function::new(ctx.clone(), |path: String| -> String {
+        match crate::fs_ops::trash(&path) {
+            Ok(v) => serde_json::json!({ "ok": true, "value": v }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     let archive_zip_fn = Function::new(
         ctx.clone(),
         |sources_json: String, dest_path: String, opts_json: String| -> String {
@@ -203,6 +210,9 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_fs_rename", fs_rename_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_fs_trash", fs_trash_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
     globals
         .set("__mioclip_native_archive_zip", archive_zip_fn)

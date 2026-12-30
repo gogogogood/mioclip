@@ -508,6 +508,351 @@ pub fn append_text(raw_path: &str, content: &str) -> Result<(), String> {
         .map_err(|e| format!("failed to append to file: {e}"))
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = path.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\")
+            && !rest.starts_with(r"UNC\")
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn is_unc_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let s = path.to_string_lossy();
+        if s.starts_with(r"\\?\UNC\") || (s.starts_with(r"\\") && !s.starts_with(r"\\?\")) {
+            return true;
+        }
+    }
+    let _ = path;
+    false
+}
+
+fn normalize_for_guard(path: &Path) -> String {
+    let stripped = strip_windows_verbatim_prefix(path);
+    let raw = stripped.to_string_lossy().replace('\\', "/");
+    let trimmed = raw.trim_end_matches('/');
+    #[cfg(windows)]
+    {
+        trimmed.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        trimmed.to_owned()
+    }
+}
+
+fn is_home_dir(abs_path: &Path) -> bool {
+    let target = normalize_for_guard(abs_path);
+    for key in ["USERPROFILE", "HOME"] {
+        if let Ok(home) = std::env::var(key)
+            && !home.trim().is_empty()
+        {
+            let home_path = PathBuf::from(home.trim());
+            let canon = std::fs::canonicalize(&home_path).unwrap_or(home_path);
+            if target == normalize_for_guard(&canon) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Moves a file or directory to the OS Recycle Bin / Trash.
+/// Returns `Ok(false)` if the target does not exist.
+/// Refuses to trash protected secret storage, UNC paths, filesystem roots, or the user's home directory.
+pub fn trash(raw_path: &str) -> Result<bool, String> {
+    let path = resolve_path(raw_path)?;
+    guard_not_protected_secret_path(&path)?;
+
+    if is_unc_path(&path) {
+        return Err("refusing to trash UNC network path".into());
+    }
+
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("failed to stat path: {e}")),
+    };
+
+    let abs_raw = if meta.file_type().is_symlink() {
+        if path.is_absolute() {
+            path.clone()
+        } else {
+            std::env::current_dir()
+                .map_err(|e| format!("failed to resolve current dir: {e}"))?
+                .join(&path)
+        }
+    } else {
+        std::fs::canonicalize(&path).map_err(|e| format!("failed to resolve path: {e}"))?
+    };
+
+    if is_unc_path(&abs_raw) {
+        return Err("refusing to trash UNC network path".into());
+    }
+    let abs = strip_windows_verbatim_prefix(&abs_raw);
+    if abs.parent().is_none() || is_home_dir(&abs) {
+        return Err("refusing to trash root or home directory".into());
+    }
+
+    platform_trash(&abs)?;
+    Ok(true)
+}
+
+#[cfg(windows)]
+fn platform_trash(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{
+        FOF_ALLOWUNDO, FOF_NO_UI, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem,
+        SHCreateItemFromParsingName,
+    };
+    use windows::core::PCWSTR;
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: matches successful CoInitializeEx on this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    // SAFETY: STA COM initialization scoped to this call via ComGuard.
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let _com_guard = ComGuard(hr.is_ok());
+    const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
+    if hr.is_err() && hr.0 != RPC_E_CHANGED_MODE {
+        return Err(format!("failed to initialize COM: {hr}"));
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` is NUL-terminated and outlives the Shell call.
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }
+        .map_err(|e| format!("failed to resolve shell item: {e}"))?;
+    // SAFETY: COM is initialized on this thread; standard Shell FileOperation CLSID.
+    let op: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }
+        .map_err(|e| format!("failed to create IFileOperation: {e}"))?;
+    // SAFETY: flags request silent Recycle Bin deletion with no UI dialogs.
+    unsafe {
+        op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE)
+            .map_err(|e| format!("failed to set trash flags: {e}"))?;
+        op.DeleteItem(&item, None)
+            .map_err(|e| format!("failed to queue trash item: {e}"))?;
+        op.PerformOperations()
+            .map_err(|e| format!("failed to move item to Recycle Bin: {e}"))?;
+        let aborted = op
+            .GetAnyOperationsAborted()
+            .map_err(|e| format!("failed to check trash status: {e}"))?;
+        if aborted.as_bool() {
+            return Err("move to Recycle Bin was aborted".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn platform_trash(path: &Path) -> Result<(), String> {
+    use std::ffi::{CString, c_char, c_void};
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::ptr;
+
+    struct CfRef(*const c_void);
+    impl Drop for CfRef {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    struct AutoreleasePool(*mut c_void);
+    impl Drop for AutoreleasePool {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { objc_autoreleasePoolPop(self.0) };
+            }
+        }
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+        fn CFURLCreateFromFileSystemRepresentation(
+            allocator: *const c_void,
+            buffer: *const u8,
+            buf_len: isize,
+            is_directory: u8,
+        ) -> *const c_void;
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    let bytes = path.as_os_str().as_bytes();
+    let is_dir = u8::from(path.is_dir());
+    let _pool = AutoreleasePool(unsafe { objc_autoreleasePoolPush() });
+    let url = CfRef(unsafe {
+        CFURLCreateFromFileSystemRepresentation(
+            ptr::null(),
+            bytes.as_ptr(),
+            bytes.len() as isize,
+            is_dir,
+        )
+    });
+    if url.0.is_null() {
+        return Err("failed to create CFURL for path".into());
+    }
+
+    let cls_name = CString::new("NSFileManager").map_err(|e| e.to_string())?;
+    let sel_default = CString::new("defaultManager").map_err(|e| e.to_string())?;
+    let sel_trash =
+        CString::new("trashItemAtURL:resultingItemURL:error:").map_err(|e| e.to_string())?;
+
+    // SAFETY: typed non-variadic casts matching Objective-C ABI on macOS.
+    let ok = unsafe {
+        let cls = objc_getClass(cls_name.as_ptr());
+        if cls.is_null() {
+            return Err("NSFileManager class not found".into());
+        }
+        let msg_default: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let fm = msg_default(cls, sel_registerName(sel_default.as_ptr()));
+        if fm.is_null() {
+            return Err("NSFileManager.defaultManager returned nil".into());
+        }
+        let msg_trash: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+        ) -> i8 = std::mem::transmute(objc_msgSend as *const ());
+        let mut resulting: *mut c_void = ptr::null_mut();
+        let mut err: *mut c_void = ptr::null_mut();
+        msg_trash(
+            fm,
+            sel_registerName(sel_trash.as_ptr()),
+            url.0,
+            &mut resulting,
+            &mut err,
+        )
+    };
+    if ok == 0 {
+        return Err("macOS NSFileManager failed to move item to Trash".into());
+    }
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn platform_trash(path: &Path) -> Result<(), String> {
+    use std::fmt::Write as _;
+
+    fn freedesktop_trash_dir() -> Result<PathBuf, String> {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return Ok(PathBuf::from(xdg.trim()).join("Trash"));
+        }
+        let home = std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.trim().is_empty())
+            .ok_or_else(|| "cannot locate Trash directory (HOME not set)".to_owned())?;
+        Ok(PathBuf::from(home.trim()).join(".local/share/Trash"))
+    }
+
+    fn percent_encode_path(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for &b in s.as_bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+                out.push(b as char);
+            } else {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+        out
+    }
+
+    fn iso_deletion_date() -> String {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let days = secs.div_euclid(86_400);
+        let sod = secs.rem_euclid(86_400);
+        let hh = sod / 3600;
+        let mm = (sod % 3600) / 60;
+        let ss = sod % 60;
+        // Howard Hinnant's civil-from-days algorithm
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = (z - era * 146_097) as u64;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe as i64 + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = if m <= 2 { y + 1 } else { y };
+        format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}")
+    }
+
+    let trash_root = freedesktop_trash_dir()?;
+    let files_dir = trash_root.join("files");
+    let info_dir = trash_root.join("info");
+    std::fs::create_dir_all(&files_dir)
+        .map_err(|e| format!("failed to create Trash files dir: {e}"))?;
+    std::fs::create_dir_all(&info_dir)
+        .map_err(|e| format!("failed to create Trash info dir: {e}"))?;
+
+    let base_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "item".to_owned());
+
+    let mut chosen = base_name.clone();
+    let mut seq = 1u32;
+    while files_dir.join(&chosen).exists() || info_dir.join(format!("{chosen}.trashinfo")).exists()
+    {
+        chosen = format!("{base_name}.{seq}");
+        seq += 1;
+    }
+
+    let info_path = info_dir.join(format!("{chosen}.trashinfo"));
+    let info_body = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+        percent_encode_path(&path.to_string_lossy()),
+        iso_deletion_date()
+    );
+    std::fs::write(&info_path, info_body)
+        .map_err(|e| format!("failed to write .trashinfo: {e}"))?;
+
+    let dst = files_dir.join(&chosen);
+    if let Err(e) = std::fs::rename(path, &dst) {
+        let _ = std::fs::remove_file(&info_path);
+        return Err(format!("failed to move item to Trash: {e}"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,6 +1101,67 @@ mod tests {
                 );
             },
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trash_guards_reject_missing_roots_and_secrets() {
+        let root = std::env::temp_dir().join(format!("mioclip_fs_trash_g_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        assert!(!trash(&root.join("missing.txt").to_string_lossy()).unwrap());
+
+        #[cfg(windows)]
+        assert!(trash(r"C:\").is_err());
+        #[cfg(not(windows))]
+        assert!(trash("/").is_err());
+
+        let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        if let Ok(home) = std::env::var(home_key)
+            && !home.trim().is_empty()
+        {
+            assert!(trash(&home).is_err());
+        }
+
+        let secret_dir = root.join("local").join("secret_storage");
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        let secret_file = secret_dir.join("k.json");
+        std::fs::write(&secret_file, b"{}").unwrap();
+        crate::with_extension_scope_full(
+            None,
+            None,
+            Some(secret_dir),
+            None,
+            "ext.demo".into(),
+            || {
+                assert!(trash(&secret_file.to_string_lossy()).is_err());
+            },
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trash_moves_real_file_and_dir_to_recycle_bin() {
+        let root = std::env::temp_dir().join(format!("mioclip_fs_trash_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let f = root.join("to_trash.txt");
+        std::fs::write(&f, b"bye recycle bin").unwrap();
+        let d = root.join("folder_to_trash");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("inside.txt"), b"inside").unwrap();
+
+        assert!(trash(&f.to_string_lossy()).unwrap());
+        assert!(!f.exists());
+        assert!(!trash(&f.to_string_lossy()).unwrap());
+
+        assert!(trash(&d.to_string_lossy()).unwrap());
+        assert!(!d.exists());
+        assert!(!trash(&d.to_string_lossy()).unwrap());
 
         let _ = std::fs::remove_dir_all(&root);
     }

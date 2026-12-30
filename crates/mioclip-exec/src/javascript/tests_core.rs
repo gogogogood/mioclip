@@ -2427,3 +2427,41 @@ fn fs_mkdir_rename_crypto_hash_file_and_image_js_apis() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn fs_trash_moves_file_to_recycle_bin_and_enforces_guards() {
+    let root = std::env::temp_dir().join(format!("mioclip_js_trash_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let target = root.join("sample.txt");
+    std::fs::write(&target, b"trash me").unwrap();
+    let target_json = serde_json::to_string(&target.to_string_lossy().into_owned()).unwrap();
+    let root_path_json = serde_json::to_string(if cfg!(windows) { r"C:\" } else { "/" }).unwrap();
+
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(format!(
+        r#"
+        const f = {target_json};
+        const first = mioclip.fs.trash(f);
+        const existsAfter = mioclip.fs.exists(f);
+        const second = mioclip.fs.trash(f);
+        let rootRejected = false;
+        try {{
+            mioclip.fs.trash({root_path_json});
+        }} catch (_) {{
+            rootRejected = true;
+        }}
+        return JSON.stringify({{ first, existsAfter, second, rootRejected }});
+        "#
+    ));
+    let out = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["first"], true);
+    assert_eq!(v["existsAfter"], false);
+    assert_eq!(v["second"], false);
+    assert_eq!(v["rootRejected"], true);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

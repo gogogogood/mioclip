@@ -758,6 +758,11 @@ globalThis.mioclip = {{
             var res = JSON.parse(__mioclip_native_fs_rename(String(src == null ? "" : src), String(dst == null ? "" : dst), overwrite));
             if (!res.ok) throw new Error(res.error || "fs.rename failed");
             return !!res.value;
+        }},
+        trash: function(path) {{
+            var res = JSON.parse(__mioclip_native_fs_trash(String(path == null ? "" : path)));
+            if (!res.ok) throw new Error(res.error || "fs.trash failed");
+            return !!res.value;
         }}
     }},
     archive: {{
