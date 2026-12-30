@@ -230,10 +230,7 @@ impl Engine {
                     EditablePolicy::Always => true,
                     _ => atspi_sel.is_editable,
                 };
-                let scale = crate::linux::win::monitor_scale(
-                    (trigger.mouse_end.x, trigger.mouse_end.y),
-                    hwnd.0,
-                );
+                let scale = win::monitor_scale((trigger.mouse_end.x, trigger.mouse_end.y), hwnd.0);
                 let (pos_level, start_top, start_bottom, end_top, end_bottom) =
                     if let Some((st, sb, et, eb)) = crate::linux::atspi::resolve_selection_corners(
                         atspi_sel.start_rect,
@@ -241,7 +238,7 @@ impl Engine {
                         trigger.mouse_start,
                         trigger.mouse_end,
                         scale,
-                        trigger.kind != TriggerKind::Hotkey,
+                        !triggered_by_user,
                     ) {
                         (PosLevel::SelFull, st, sb, et, eb)
                     } else {
