@@ -523,6 +523,21 @@ pub fn hit_test_window(point: Point) -> (isize, bool) {
     let self_pid = std::process::id();
     let registered_overlay = OVERLAY_XID.load(Ordering::Acquire);
     x11::with_client(|c| {
+        // Fast-path check for the registered overlay window because Mutter may omit
+        // `_NET_WM_WINDOW_TYPE_TOOLTIP` windows from `_NET_CLIENT_LIST_STACKING`.
+        if registered_overlay != 0
+            && let Ok(attr_cookie) = c.conn.get_window_attributes(registered_overlay)
+            && let Ok(attr) = attr_cookie.reply()
+            && attr.map_state == x11rb::protocol::xproto::MapState::VIEWABLE
+            && let Some(r) = window_rect_x11(c, registered_overlay)
+            && point.x >= r.left
+            && point.x < r.right
+            && point.y >= r.top
+            && point.y < r.bottom
+        {
+            return Some((OVERLAY_WINDOW_TOKEN, true));
+        }
+
         let stacking = c.get_property_u32(c.root, c.atoms._NET_CLIENT_LIST_STACKING)?;
         for &win in stacking.iter().rev() {
             let Ok(attr_cookie) = c.conn.get_window_attributes(win) else {
@@ -569,6 +584,116 @@ fn find_own_window_by_title(c: &X11Client, title: &str) -> Option<Window> {
         .find(|&win| window_pid_x11(c, win) == Some(self_pid) && window_title_x11(c, win) == title)
 }
 
+fn find_overlay_window(c: &X11Client, title: &str) -> Option<Window> {
+    let self_pid = std::process::id();
+    let cached = OVERLAY_XID.load(Ordering::Acquire);
+    if cached != 0
+        && c.conn
+            .get_window_attributes(cached)
+            .ok()
+            .and_then(|ck| ck.reply().ok())
+            .is_some()
+        && window_pid_x11(c, cached) == Some(self_pid)
+        && window_title_x11(c, cached) == title
+    {
+        return Some(cached);
+    }
+    find_own_window_by_title(c, title)
+}
+
+fn apply_overlay_x11_hints(c: &X11Client, win: Window, x_px: i32, y_px: i32) {
+    // ICCCM WM_HINTS: set InputHint (bit 0) with input = 0 so WM never steals focus.
+    let wm_hints: [u32; 9] = [1, 0, 0, 0, 0, 0, 0, 0, 0];
+    let _ = c.conn.change_property32(
+        PropMode::REPLACE,
+        win,
+        c.atoms.WM_HINTS,
+        c.atoms.WM_HINTS,
+        &wm_hints,
+    );
+
+    // EWMH _NET_WM_USER_TIME = 0 tells Mutter/KWin not to focus this window on map.
+    let _ = c.conn.change_property32(
+        PropMode::REPLACE,
+        win,
+        c.atoms._NET_WM_USER_TIME,
+        AtomEnum::CARDINAL,
+        &[0u32],
+    );
+
+    // Hint tooltip window type so Mutter disables open animations and server-side drop shadows.
+    let _ = c.conn.change_property32(
+        PropMode::REPLACE,
+        win,
+        c.atoms._NET_WM_WINDOW_TYPE,
+        AtomEnum::ATOM,
+        &[c.atoms._NET_WM_WINDOW_TYPE_TOOLTIP],
+    );
+
+    // Set EWMH state hints directly on the window property.
+    let states = [
+        c.atoms._NET_WM_STATE_ABOVE,
+        c.atoms._NET_WM_STATE_SKIP_TASKBAR,
+        c.atoms._NET_WM_STATE_SKIP_PAGER,
+        c.atoms._NET_WM_STATE_STICKY,
+    ];
+    let _ = c.conn.change_property32(
+        PropMode::REPLACE,
+        win,
+        c.atoms._NET_WM_STATE,
+        AtomEnum::ATOM,
+        &states,
+    );
+
+    // Preserve GTK 4's existing WM_NORMAL_HINTS (e.g. PMinSize/PMaxSize) and add
+    // USPosition | PPosition | PWinGravity (0x0205) with NorthWestGravity (1).
+    let mut size_hints = c
+        .get_property_u32(win, c.atoms.WM_NORMAL_HINTS)
+        .filter(|v| v.len() >= 18)
+        .unwrap_or_else(|| vec![0u32; 18]);
+    size_hints[0] |= 0x0205;
+    size_hints[1] = x_px as u32;
+    size_hints[2] = y_px as u32;
+    size_hints[17] = 1;
+    let _ = c.conn.change_property32(
+        PropMode::REPLACE,
+        win,
+        c.atoms.WM_NORMAL_HINTS,
+        c.atoms.WM_SIZE_HINTS,
+        &size_hints,
+    );
+}
+
+/// Configures X11 hints and target position on the hidden (unmapped) overlay window
+/// and round-trips with the X server before GTK maps it, preventing Mutter's initial
+/// placement jump, open animation, and black shadow flash.
+pub fn prepare_overlay_window_before_show(
+    title: &str,
+    x_dip: f32,
+    y_dip: f32,
+    _w_dip: f32,
+    _h_dip: f32,
+    scale: f64,
+) -> Option<isize> {
+    let scale = scale.max(1.0);
+    let x_px = (f64::from(x_dip) * scale).round() as i32;
+    let y_px = (f64::from(y_dip) * scale).round() as i32;
+
+    x11::with_client(|c| {
+        let win = find_overlay_window(c, title)?;
+        OVERLAY_XID.store(win, Ordering::Release);
+        apply_overlay_x11_hints(c, win, x_px, y_px);
+        let aux = ConfigureWindowAux::new()
+            .x(x_px)
+            .y(y_px)
+            .stack_mode(StackMode::ABOVE);
+        let _ = c.conn.configure_window(win, &aux);
+        let _ = c.conn.flush();
+        let _ = c.conn.get_input_focus().ok().and_then(|ck| ck.reply().ok());
+        Some(win as isize)
+    })
+}
+
 /// Result of attempting to locate, configure, and position the X11 overlay window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverlayPositionResult {
@@ -593,51 +718,17 @@ pub fn position_overlay_window(
     let y_px = (f64::from(y_dip) * scale).round() as i32;
 
     x11::with_client(|c| {
-        let win = find_own_window_by_title(c, title)?;
+        let win = find_overlay_window(c, title)?;
         OVERLAY_XID.store(win, Ordering::Release);
+        apply_overlay_x11_hints(c, win, x_px, y_px);
 
-        // ICCCM WM_HINTS: set InputHint (bit 0) with input = 0 so WM never steals focus.
-        let wm_hints: [u32; 9] = [1, 0, 0, 0, 0, 0, 0, 0, 0];
-        let _ = c.conn.change_property32(
-            PropMode::REPLACE,
-            win,
-            c.atoms.WM_HINTS,
-            c.atoms.WM_HINTS,
-            &wm_hints,
-        );
-
-        // EWMH _NET_WM_USER_TIME = 0 tells Mutter/KWin not to focus this window on map.
-        let _ = c.conn.change_property32(
-            PropMode::REPLACE,
-            win,
-            c.atoms._NET_WM_USER_TIME,
-            AtomEnum::CARDINAL,
-            &[0u32],
-        );
-
-        // Hint utility window type so WMs avoid treating the overlay as a primary app window.
-        let _ = c.conn.change_property32(
-            PropMode::REPLACE,
-            win,
-            c.atoms._NET_WM_WINDOW_TYPE,
-            AtomEnum::ATOM,
-            &[c.atoms._NET_WM_WINDOW_TYPE_UTILITY],
-        );
-
-        // Set EWMH state hints directly and notify root WM via ClientMessage.
+        // Notify root WM of EWMH state hints via ClientMessage.
         let states = [
             c.atoms._NET_WM_STATE_ABOVE,
             c.atoms._NET_WM_STATE_SKIP_TASKBAR,
             c.atoms._NET_WM_STATE_SKIP_PAGER,
             c.atoms._NET_WM_STATE_STICKY,
         ];
-        let _ = c.conn.change_property32(
-            PropMode::REPLACE,
-            win,
-            c.atoms._NET_WM_STATE,
-            AtomEnum::ATOM,
-            &states,
-        );
         for chunk in states.chunks(2) {
             let s1 = chunk[0];
             let s2 = chunk.get(1).copied().unwrap_or(0);
@@ -650,37 +741,54 @@ pub fn position_overlay_window(
             );
         }
 
-        // Move via both EWMH _NET_MOVERESIZE_WINDOW (flags: NorthWestGravity | X | Y | source=pager)
-        // and raw ConfigureWindow so reparenting WMs like Mutter honor the target coordinates.
-        let move_ev = ClientMessageEvent::new(
-            32,
-            win,
-            c.atoms._NET_MOVERESIZE_WINDOW,
-            [0x2301, x_px as u32, y_px as u32, 0, 0],
-        );
-        let _ = c.conn.send_event(
-            false,
-            c.root,
-            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            move_ev,
-        );
-
-        let aux = ConfigureWindowAux::new()
-            .x(x_px)
-            .y(y_px)
-            .stack_mode(StackMode::ABOVE);
-        let _ = c.conn.configure_window(win, &aux);
-        let _ = c.conn.flush();
-
         let viewable = c
             .conn
             .get_window_attributes(win)
             .ok()
             .and_then(|ck| ck.reply().ok())
             .is_some_and(|attr| attr.map_state == x11rb::protocol::xproto::MapState::VIEWABLE);
-        let rect = window_rect_x11(c, win);
+        let mut rect = window_rect_x11(c, win);
+        let needs_move = !viewable
+            || !rect.is_some_and(|r| (r.left - x_px).abs() <= 1 && (r.top - y_px).abs() <= 1);
+        if needs_move {
+            // Move via both EWMH _NET_MOVERESIZE_WINDOW (flags: NorthWestGravity | X | Y | source=pager)
+            // and raw ConfigureWindow so reparenting WMs like Mutter honor the target coordinates.
+            let move_ev = ClientMessageEvent::new(
+                32,
+                win,
+                c.atoms._NET_MOVERESIZE_WINDOW,
+                [0x2301, x_px as u32, y_px as u32, 0, 0],
+            );
+            let _ = c.conn.send_event(
+                false,
+                c.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                move_ev,
+            );
+            let aux = ConfigureWindowAux::new()
+                .x(x_px)
+                .y(y_px)
+                .stack_mode(StackMode::ABOVE);
+            let _ = c.conn.configure_window(win, &aux);
+            let _ = c.conn.flush();
+            rect = window_rect_x11(c, win);
+        }
+
         let settled = viewable
             && rect.is_some_and(|r| (r.left - x_px).abs() <= 4 && (r.top - y_px).abs() <= 4);
+
+        tracing::debug!(
+            xid = win,
+            viewable,
+            x_dip,
+            y_dip,
+            scale,
+            x_px,
+            y_px,
+            ?rect,
+            settled,
+            "positioned Linux X11 overlay"
+        );
 
         // If the WM transiently activated our overlay on map, hand focus back to the source app.
         if viewable

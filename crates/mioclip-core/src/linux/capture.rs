@@ -230,13 +230,33 @@ impl Engine {
                     EditablePolicy::Always => true,
                     _ => atspi_sel.is_editable,
                 };
+                let scale = crate::linux::win::monitor_scale(
+                    (trigger.mouse_end.x, trigger.mouse_end.y),
+                    hwnd.0,
+                );
                 let (pos_level, start_top, start_bottom, end_top, end_bottom) =
-                    if let Some((st, sb, et, eb)) = crate::linux::atspi::selection_corners(
+                    if let Some((st, sb, et, eb)) = crate::linux::atspi::resolve_selection_corners(
                         atspi_sel.start_rect,
                         atspi_sel.end_rect,
+                        trigger.mouse_start,
+                        trigger.mouse_end,
+                        scale,
+                        trigger.kind != TriggerKind::Hotkey,
                     ) {
                         (PosLevel::SelFull, st, sb, et, eb)
                     } else {
+                        if atspi_sel.start_rect.is_some() || atspi_sel.end_rect.is_some() {
+                            tracing::debug!(
+                                process = %process,
+                                scale,
+                                start_rect = ?atspi_sel.start_rect,
+                                end_rect = ?atspi_sel.end_rect,
+                                mouse_start = ?trigger.mouse_start,
+                                mouse_end = ?trigger.mouse_end,
+                                fallback = ?trigger.fallback_pos_level,
+                                "rejected AT-SPI2 selection geometry; falling back to mouse coords"
+                            );
+                        }
                         (
                             trigger.fallback_pos_level,
                             Point::default(),

@@ -87,6 +87,8 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
         let detach_fn = Rc::clone(&open_detached_bubble);
 
         Rc::new(move |ev: ToolbarEvent| {
+            #[cfg(target_os = "linux")]
+            let was_open = untracked(|| bar_open.try_get()).unwrap_or(false);
             let (win_x, win_y, total_w, total_h, next_place, err_rev, replay_enter, visual_aabb) =
                 match ev {
                     ToolbarEvent::Empty => return,
@@ -298,6 +300,11 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                     height: Some(px(total_h)),
                     animated: Some(false),
                 });
+                #[cfg(target_os = "linux")]
+                if !was_open {
+                    b_show.prepare_overlay_show(win_x, win_y, total_w, total_h);
+                    wr.show();
+                }
                 b_show.position_overlay(win_x, win_y, total_w, total_h);
                 if replay_enter {
                     ctrl_bar.play_enter(next_place);
@@ -316,6 +323,14 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                 bar_attrs.frame = Some(WindowFrameStyle::None);
                 bar_attrs.backdrop = Some(Backdrop::None);
                 bar_attrs.level = Some(WindowLevel::Floating);
+                // `nsh-platform-linux::window::update_header` attaches a `gtk::HeaderBar`
+                // (enabling GTK CSD) whenever `!minimizable || !maximizable` and `title_bar`
+                // is `None`, even when `frame = WindowFrameStyle::None`.
+                #[cfg(target_os = "linux")]
+                {
+                    bar_attrs.minimizable = Some(true);
+                    bar_attrs.maximizable = Some(true);
+                }
                 // On macOS (`nsh-platform-macos 0.11.0`), `WindowPointerEvents::BoxNone` on a
                 // non-activating `WindowKind::Overlay` (`NshPanel`) registers global/local
                 // `NSEventMask::MouseMoved` monitors (`box_none.rs`) that dynamically toggle

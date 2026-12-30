@@ -52,6 +52,8 @@ pub trait AppBackend: Send + Sync + 'static {
     fn cursor_work_area_dip(&self) -> Option<[f32; 4]> {
         None
     }
+    /// Configure X11 hints and target position on the hidden overlay window before re-showing.
+    fn prepare_overlay_show(&self, _x: f32, _y: f32, _w: f32, _h: f32) {}
     /// Position the native floating action bar window (used on Linux X11 where GTK 4 lacks window positioning).
     fn position_overlay(&self, _x: f32, _y: f32, _w: f32, _h: f32) {}
     /// Publish the visible bounding box `[left, top, right, bottom]` (in DIP) of the floating

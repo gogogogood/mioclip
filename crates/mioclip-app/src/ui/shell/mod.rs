@@ -456,10 +456,27 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
             let _ = running_action_rev.try_with(|r| *r = None);
             let _ = loading_pill_active.try_set(false);
             ctrl.cancel_exit();
-            let existing = bar_win.try_with(|slot| slot.take()).flatten();
-            let had_open = existing.is_some() || untracked(|| bar_open.try_get()).unwrap_or(false);
+            #[cfg(target_os = "linux")]
+            let (had_open, existing) = (
+                untracked(|| bar_open.try_get()).unwrap_or(false),
+                bar_win.try_with(|slot| slot.clone()).flatten(),
+            );
+            #[cfg(not(target_os = "linux"))]
+            let (had_open, existing) = {
+                let existing = bar_win.try_with(|slot| slot.take()).flatten();
+                (
+                    existing.is_some() || untracked(|| bar_open.try_get()).unwrap_or(false),
+                    existing,
+                )
+            };
             let had_result = untracked(|| result_state.try_get()).flatten().is_some();
             if let Some(wr) = existing {
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = open_path.try_set(Vec::new());
+                    wr.hide();
+                }
+                #[cfg(not(target_os = "linux"))]
                 wr.close();
             }
             b_clear.set_overlay_visual_rect(None);

@@ -276,6 +276,16 @@ impl AppBackend for LiveBackend {
         }
     }
 
+    fn prepare_overlay_show(&self, x: f32, y: f32, w: f32, h: f32) {
+        #[cfg(target_os = "linux")]
+        {
+            let scale = MODEL.lock().unwrap().last_scale.max(1.0);
+            let _ = win::prepare_overlay_window_before_show("MioClip Actions", x, y, w, h, scale);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (x, y, w, h);
+    }
+
     fn position_overlay(&self, x: f32, y: f32, w: f32, h: f32) {
         #[cfg(target_os = "linux")]
         {
@@ -294,7 +304,7 @@ impl AppBackend for LiveBackend {
             // Retry briefly while GTK 4 maps the window and Mutter settles its coordinates.
             std::thread::spawn(move || {
                 let mut seen_window = false;
-                for delay_ms in [16u64, 24, 32, 40, 50, 60, 80, 100] {
+                for delay_ms in [8u64, 16, 24, 32, 48, 64, 90] {
                     std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                     if POSITION_GEN.load(Ordering::Acquire) != pos_gen {
                         return;
@@ -345,7 +355,15 @@ impl AppBackend for LiveBackend {
             });
             win::set_overlay_visual_rect(r);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        if rect.is_none() {
+            MODEL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .shared
+                .set_bar_hwnd(0);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = rect;
     }
 

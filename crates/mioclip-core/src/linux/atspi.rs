@@ -233,6 +233,117 @@ pub(crate) fn selection_corners(
     ))
 }
 
+fn interval_gap(a_lo: i32, a_hi: i32, b_lo: i32, b_hi: i32) -> i32 {
+    if a_hi < b_lo {
+        b_lo.saturating_sub(a_hi)
+    } else if b_hi < a_lo {
+        a_lo.saturating_sub(b_hi)
+    } else {
+        0
+    }
+}
+
+fn point_interval_gap(p: i32, lo: i32, hi: i32) -> i32 {
+    if p < lo {
+        lo.saturating_sub(p)
+    } else if p > hi {
+        p.saturating_sub(hi)
+    } else {
+        0
+    }
+}
+
+fn corners_bounds(corners: (Point, Point, Point, Point)) -> (i32, i32, i32, i32) {
+    let (st, sb, et, eb) = corners;
+    (
+        st.x.min(sb.x).min(et.x).min(eb.x),
+        st.x.max(sb.x).max(et.x).max(eb.x),
+        st.y.min(sb.y).min(et.y).min(eb.y),
+        st.y.max(sb.y).max(et.y).max(eb.y),
+    )
+}
+
+fn scale_corners(
+    corners: (Point, Point, Point, Point),
+    scale: f64,
+) -> (Point, Point, Point, Point) {
+    let scale_pt = |p: Point| {
+        Point::new(
+            (f64::from(p.x) * scale).round() as i32,
+            (f64::from(p.y) * scale).round() as i32,
+        )
+    };
+    (
+        scale_pt(corners.0),
+        scale_pt(corners.1),
+        scale_pt(corners.2),
+        scale_pt(corners.3),
+    )
+}
+
+/// Validates AT-SPI2 character extents against X11 mouse coordinates and corrects
+/// logical-DIP vs physical-pixel HiDPI mismatches when `scale > 1.05`.
+pub(crate) fn resolve_selection_corners(
+    start_rect: Option<Rect>,
+    end_rect: Option<Rect>,
+    mouse_start: Point,
+    mouse_end: Point,
+    scale: f64,
+    validate_against_mouse: bool,
+) -> Option<(Point, Point, Point, Point)> {
+    let raw = selection_corners(start_rect, end_rect)?;
+    if !validate_against_mouse || (mouse_start == Point::default() && mouse_end == Point::default())
+    {
+        return Some(raw);
+    }
+
+    let scale = scale.clamp(1.0, 4.0);
+    let m_left = mouse_start.x.min(mouse_end.x);
+    let m_right = mouse_start.x.max(mouse_end.x);
+    let m_top = mouse_start.y.min(mouse_end.y);
+    let m_bottom = mouse_start.y.max(mouse_end.y);
+
+    let score_candidate = |corners: (Point, Point, Point, Point)| {
+        let (sel_left, sel_right, sel_top, sel_bottom) = corners_bounds(corners);
+        let dx_span = interval_gap(sel_left, sel_right, m_left, m_right);
+        let dy_span = interval_gap(sel_top, sel_bottom, m_top, m_bottom);
+        let dy_end = point_interval_gap(mouse_end.y, sel_top, sel_bottom);
+        let score = i64::from(dy_span) * 4 + i64::from(dy_end) * 4 + i64::from(dx_span);
+        (
+            score,
+            dx_span,
+            dy_span,
+            dy_end,
+            (sel_bottom - sel_top).max(0),
+        )
+    };
+
+    let raw_eval = score_candidate(raw);
+    let (chosen, (_score, dx_span, dy_span, dy_end, sel_h)) = if scale > 1.05 {
+        let scaled = scale_corners(raw, scale);
+        let scaled_eval = score_candidate(scaled);
+        if scaled_eval.0 < raw_eval.0 {
+            (scaled, scaled_eval)
+        } else {
+            (raw, raw_eval)
+        }
+    } else {
+        (raw, raw_eval)
+    };
+
+    let max_dy = (64.0 * scale).round() as i32;
+    let max_dx = (180.0 * scale).round() as i32;
+    let mouse_h = (m_bottom - m_top).max(0);
+    if dy_span > max_dy
+        || dy_end > max_dy
+        || dx_span > max_dx
+        || (mouse_h < (32.0 * scale).round() as i32 && sel_h > (160.0 * scale).round() as i32)
+    {
+        return None;
+    }
+    Some(chosen)
+}
+
 type A11yNode = (String, OwnedObjectPath);
 type CacheAddEntry = (
     A11yNode,
@@ -741,5 +852,110 @@ mod tests {
         slot.push(":1.10".into(), "/a/2".into(), 2);
         assert_eq!(slot.take(), Some((":1.10".into(), "/a/2".into(), 2)));
         assert_eq!(slot.take(), None);
+    }
+
+    #[test]
+    fn resolve_selection_corners_validates_and_scales_hidpi() {
+        // Physical-pixel match accepted unchanged.
+        let s = sanitize_char_rect(200, 520, 10, 22).unwrap();
+        let e = sanitize_char_rect(340, 520, 10, 22).unwrap();
+        assert_eq!(
+            resolve_selection_corners(
+                Some(s),
+                Some(e),
+                Point::new(205, 530),
+                Point::new(345, 532),
+                1.0,
+                true,
+            ),
+            Some((
+                Point::new(200, 520),
+                Point::new(200, 542),
+                Point::new(350, 520),
+                Point::new(350, 542),
+            ))
+        );
+
+        // HiDPI (scale = 2.0) logical AT-SPI2 rect automatically scaled to physical pixels.
+        let s_dip = sanitize_char_rect(100, 260, 5, 11).unwrap();
+        let e_dip = sanitize_char_rect(170, 260, 5, 11).unwrap();
+        assert_eq!(
+            resolve_selection_corners(
+                Some(s_dip),
+                Some(e_dip),
+                Point::new(205, 530),
+                Point::new(345, 532),
+                2.0,
+                true,
+            ),
+            Some((
+                Point::new(200, 520),
+                Point::new(200, 542),
+                Point::new(350, 520),
+                Point::new(350, 542),
+            ))
+        );
+
+        // Window-relative / stale AT-SPI2 rect far above mouse drag rejected.
+        let stale = sanitize_char_rect(200, 40, 120, 20).unwrap();
+        assert_eq!(
+            resolve_selection_corners(
+                Some(stale),
+                Some(stale),
+                Point::new(205, 540),
+                Point::new(320, 542),
+                1.0,
+                true,
+            ),
+            None
+        );
+
+        // Oversized container rect on single-line drag rejected.
+        let tall_s = sanitize_char_rect(200, 400, 10, 20).unwrap();
+        let tall_e = sanitize_char_rect(340, 620, 10, 20).unwrap();
+        assert_eq!(
+            resolve_selection_corners(
+                Some(tall_s),
+                Some(tall_e),
+                Point::new(205, 540),
+                Point::new(345, 542),
+                1.0,
+                true,
+            ),
+            None
+        );
+
+        // Multi-line drag matching start and end rects accepted.
+        let ml_s = sanitize_char_rect(180, 420, 10, 20).unwrap();
+        let ml_e = sanitize_char_rect(360, 560, 10, 20).unwrap();
+        assert_eq!(
+            resolve_selection_corners(
+                Some(ml_s),
+                Some(ml_e),
+                Point::new(185, 430),
+                Point::new(365, 570),
+                1.0,
+                true,
+            ),
+            Some((
+                Point::new(180, 420),
+                Point::new(180, 440),
+                Point::new(370, 560),
+                Point::new(370, 580),
+            ))
+        );
+
+        // Non-mouse (hotkey) trigger accepts AT-SPI2 corners regardless of mouse position.
+        assert_eq!(
+            resolve_selection_corners(
+                Some(stale),
+                Some(stale),
+                Point::new(205, 540),
+                Point::new(320, 542),
+                1.0,
+                false,
+            ),
+            selection_corners(Some(stale), Some(stale))
+        );
     }
 }
