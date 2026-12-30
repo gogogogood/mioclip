@@ -123,7 +123,7 @@ fn collect_live_commands(
                 custom_icon,
                 default_icon,
                 hotkey,
-                enabled: !prefs.is_command_disabled(&ext_id, &cmd.id),
+                enabled: prefs.is_command_enabled(&ext_id, &cmd.id, cmd.default_enabled),
                 folder: false,
                 separator: false,
                 folder_items: Vec::new(),
@@ -658,7 +658,7 @@ pub fn has_enabled_tools_commands(entries: &[ExtensionEntry], prefs: &Settings) 
         let ext_id = entry_id(entry);
         ext.commands
             .iter()
-            .any(|cmd| !prefs.is_command_disabled(&ext_id, &cmd.id))
+            .any(|cmd| prefs.is_command_enabled(&ext_id, &cmd.id, cmd.default_enabled))
     })
 }
 
@@ -1272,6 +1272,7 @@ mod tests {
                     title: "Open Clip".into(),
                     mode: CommandMode::Panel,
                     icon: None,
+                    default_enabled: true,
                 }],
             ),
             mk_entry(
@@ -1284,12 +1285,14 @@ mod tests {
                         title: "Cmd A".into(),
                         mode: CommandMode::Panel,
                         icon: Some("star".into()),
+                        default_enabled: true,
                     },
                     ExtensionCommand {
                         id: "b".into(),
                         title: "Cmd B".into(),
                         mode: CommandMode::Silent,
                         icon: None,
+                        default_enabled: true,
                     },
                 ],
             ),
@@ -1335,6 +1338,7 @@ mod tests {
                     title: "Open A".into(),
                     mode: CommandMode::Panel,
                     icon: None,
+                    default_enabled: true,
                 }],
             ),
             mk_entry(
@@ -1346,6 +1350,7 @@ mod tests {
                     title: "Open B".into(),
                     mode: CommandMode::Panel,
                     icon: None,
+                    default_enabled: true,
                 }],
             ),
         ];
@@ -1416,6 +1421,7 @@ mod tests {
                     title: "Open A".into(),
                     mode: CommandMode::Panel,
                     icon: None,
+                    default_enabled: true,
                 }],
             ),
             mk_entry(
@@ -1427,6 +1433,7 @@ mod tests {
                     title: "Open B".into(),
                     mode: CommandMode::Panel,
                     icon: None,
+                    default_enabled: true,
                 }],
             ),
         ];
@@ -1470,6 +1477,7 @@ mod tests {
                 title: "Open A".into(),
                 mode: CommandMode::Panel,
                 icon: None,
+                default_enabled: true,
             }],
         )];
         assert!(has_enabled_tools_commands(&entries, &prefs));
@@ -1646,6 +1654,7 @@ module.exports = {
                 title: "Clip".into(),
                 mode: CommandMode::Panel,
                 icon: None,
+                default_enabled: true,
             }],
         );
         let other = mk_entry(
@@ -1657,6 +1666,7 @@ module.exports = {
                 title: "Other".into(),
                 mode: CommandMode::Panel,
                 icon: None,
+                default_enabled: true,
             }],
         );
         let entries = vec![clip, ql, other];
@@ -1740,5 +1750,50 @@ module.exports = {
         assert_eq!(btns_f.len(), 6);
         assert_eq!(roots_f, vec![0, 1, 0, 0, 1, 1]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_disabled_command_is_hidden_until_explicitly_enabled() {
+        let entries = vec![mk_entry(
+            "ext.say",
+            "Say",
+            Some("volume2"),
+            vec![ExtensionCommand {
+                id: "speak-clipboard".into(),
+                title: "Read Aloud / Stop".into(),
+                mode: CommandMode::Silent,
+                icon: Some("volume2".into()),
+                default_enabled: false,
+            }],
+        )];
+        let mut prefs = Settings::default();
+        assert!(!has_enabled_tools_commands(&entries, &prefs));
+        let items = describe_tools_items(&entries, &prefs);
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].enabled);
+        assert!(
+            build_tools_bar_payload(
+                &entries,
+                &prefs,
+                100.0,
+                100.0,
+                Some([0.0, 0.0, 1920.0, 1080.0]),
+            )
+            .is_none()
+        );
+
+        prefs
+            .enabled_commands
+            .push("ext.say#speak-clipboard".into());
+        assert!(has_enabled_tools_commands(&entries, &prefs));
+        let (_, _, labels, _) = build_tools_bar_payload(
+            &entries,
+            &prefs,
+            100.0,
+            100.0,
+            Some([0.0, 0.0, 1920.0, 1080.0]),
+        )
+        .expect("payload once opted in");
+        assert_eq!(labels.len(), 1);
     }
 }

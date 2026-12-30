@@ -287,6 +287,7 @@ commands:
     title: { en: "Quick Launcher", zh-CN: "快捷启动" }
     mode: panel     # panel（默认，打开 UI 面板）| silent（静默执行）
     icon: rocket
+    # defaultEnabled: false  # 可选，默认 true；设为 false 时安装后默认关闭，需用户在设置中开启
 ```
 > 清单中不需要额外声明 `dynamic submenu` 字段——只要 JS 模块导出 `populateCommand`，宿主会自动启用动态子菜单。
 

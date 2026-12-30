@@ -280,7 +280,7 @@ pub fn describe_item(
                         .to_owned(),
                         icon: c.icon.clone().or_else(|| icon.clone()),
                         hotkey,
-                        enabled: !settings.is_command_disabled(&id, &c.id),
+                        enabled: settings.is_command_enabled(&id, &c.id, c.default_enabled),
                     }
                 })
                 .collect()

@@ -296,6 +296,7 @@ fn save_then_load_is_the_identity() {
         tools_order: Vec::new(),
         tools_folders: Vec::new(),
         disabled_commands: Vec::new(),
+        enabled_commands: Vec::new(),
         tools_hotkey: "Ctrl+Shift+Space".into(),
         tools_extra_trigger: ToolsExtraTrigger::MiddleButtonHold,
         tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity::Normal,
@@ -907,6 +908,38 @@ fn disabled_commands_and_tools_hotkey_persistence_and_cleanup() {
     assert!(parsed.command_hotkeys.contains_key("ext.b#cmd2"));
     assert!(!parsed.command_icons.contains_key("ext.a#cmd1"));
     assert!(parsed.command_icons.contains_key("ext.b#cmd2"));
+}
+
+#[test]
+fn enabled_commands_override_round_trip_cleanup_and_truth_table() {
+    let (mut parsed, warnings) = Settings::from_value(&json!({
+        "disabled commands": ["ext.a#off_by_user"],
+        "enabled commands": ["ext.a#opt_in", "ext.a#opt_in", "ext.b#opt_in"],
+    }));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        parsed.enabled_commands,
+        vec!["ext.a#opt_in".to_owned(), "ext.b#opt_in".to_owned()]
+    );
+    assert!(parsed.is_command_enabled("ext.a", "default_on", true));
+    assert!(!parsed.is_command_enabled("ext.a", "default_off", false));
+    assert!(parsed.is_command_enabled("ext.a", "opt_in", false));
+    assert!(!parsed.is_command_enabled("ext.a", "off_by_user", true));
+
+    let sync = parsed.sync_value();
+    assert_eq!(
+        sync["enabled commands"],
+        json!(["ext.a#opt_in", "ext.b#opt_in"])
+    );
+
+    parsed.remove_extension("ext.a");
+    assert_eq!(parsed.enabled_commands, vec!["ext.b#opt_in".to_owned()]);
+    assert!(
+        Settings::default()
+            .sync_value()
+            .get("enabled commands")
+            .is_none()
+    );
 }
 
 #[test]

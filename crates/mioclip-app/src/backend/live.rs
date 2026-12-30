@@ -2341,8 +2341,13 @@ impl LiveBackend {
             let Some(ext) = entry.extension.as_ref() else {
                 return false;
             };
-            if !ext.commands.iter().any(|c| c.id == command_id)
-                || (!allow_disabled_command && m.prefs.is_command_disabled(ext_id, command_id))
+            let Some(cmd) = ext.commands.iter().find(|c| c.id == command_id) else {
+                return false;
+            };
+            if !allow_disabled_command
+                && !m
+                    .prefs
+                    .is_command_enabled(ext_id, command_id, cmd.default_enabled)
             {
                 return false;
             }
@@ -2815,7 +2820,7 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
             let commands = ext
                 .commands
                 .iter()
-                .filter(|c| !m.prefs.is_command_disabled(&id, &c.id))
+                .filter(|c| m.prefs.is_command_enabled(&id, &c.id, c.default_enabled))
                 .map(|c| mioclip_exec::ExtensionCommandInfo {
                     id: c.id.clone(),
                     title: c.title.clone(),
@@ -2942,19 +2947,24 @@ impl mioclip_exec::host_bridge::HostActionBridge for LiveHostActionBridge {
             } else if classic_service_text.is_none()
                 && let Some(cmd_id) = explicit_cmd
             {
-                if ext.commands.iter().any(|c| c.id == cmd_id)
-                    && !m.prefs.is_command_disabled(&target_id, cmd_id)
+                if ext
+                    .commands
+                    .iter()
+                    .find(|c| c.id == cmd_id)
+                    .is_some_and(|c| {
+                        m.prefs
+                            .is_command_enabled(&target_id, cmd_id, c.default_enabled)
+                    })
                 {
                     DispatchPlan::Command(cmd_id.to_owned())
                 } else {
                     DispatchPlan::Fail("command_not_found")
                 }
             } else if classic_service_text.is_none() && req.text.is_none() {
-                if let Some(cmd) = ext
-                    .commands
-                    .iter()
-                    .find(|c| !m.prefs.is_command_disabled(&target_id, &c.id))
-                {
+                if let Some(cmd) = ext.commands.iter().find(|c| {
+                    m.prefs
+                        .is_command_enabled(&target_id, &c.id, c.default_enabled)
+                }) {
                     DispatchPlan::Command(cmd.id.clone())
                 } else {
                     DispatchPlan::Fail("command_not_found")

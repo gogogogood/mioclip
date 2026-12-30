@@ -65,7 +65,7 @@ MioClip 在启动时会自动扫描并加载用户扩展目录：
 | `platforms` | `list<string>` | 否 | 支持的操作系统平台限制（`windows` / `macos` / `linux`）。未声明则默认全平台激活 |
 | `entitlements` | `list<string>` | 否 | 声明所需权限（如 `[clipboard]`，配合 `events: [clipboard.change]`） |
 | `events` | `list<string>` | 否 | 声明常驻后台事件订阅（如 `[clipboard.change, timer.minute, extension.installed]`，需导出 `onStart`/`onEvent`/`onStop`；`timer.minute` 与 `extension.installed` 无需 `entitlements`） |
-| `commands` | `list<Command>` | 否 | 独立 **Tools Bar** 命令列表：`{ id, title?, mode?: "panel" \| "silent", icon? }`（模块导出 `populateCommand` 即自动启用动态子菜单，无需 YAML 开关） |
+| `commands` | `list<Command>` | 否 | 独立 **Tools Bar** 命令列表：`{ id, title?, mode?: "panel" \| "silent", icon?, defaultEnabled?: boolean }`（`defaultEnabled: false` 时安装后默认关闭，需用户在设置中开启；模块导出 `populateCommand` 即自动启用动态子菜单，无需 YAML 开关） |
 | `settings ui` | `boolean` | 否 | 设为 `true` 时使用 JS 模块导出的 `settingsUI` / `onSettingsAction` 渲染自定义设置页 |
 | `position mode` | `string` | 否 | 默认弹窗定位模式：`"cursor"` / `"remember"` / `"perScreen"` |
 | `lock position mode` | `boolean` | 否 | 是否锁定 `position mode`，禁止用户覆盖 |

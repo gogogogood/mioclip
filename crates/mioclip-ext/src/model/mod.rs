@@ -365,6 +365,8 @@ pub struct ExtensionCommand {
     pub title: String,
     pub mode: CommandMode,
     pub icon: Option<String>,
+    /// Whether this command is enabled by default before any user override (`defaultEnabled`, defaults to `true`).
+    pub default_enabled: bool,
 }
 
 /// Popup placement mode for panel/detached extension windows.
@@ -614,11 +616,16 @@ fn build_commands(root: &Value, warnings: &mut Vec<String>) -> Vec<ExtensionComm
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let default_enabled = obj
+            .get("default enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         out.push(ExtensionCommand {
             id: id.to_owned(),
             title,
             mode,
             icon,
+            default_enabled,
         });
     }
     out

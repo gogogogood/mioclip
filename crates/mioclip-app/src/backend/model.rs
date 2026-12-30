@@ -65,6 +65,7 @@ pub(crate) struct LayoutSnapshot {
     tools_order: Vec<String>,
     tools_folders: Vec<settings::ExtensionFolder>,
     disabled_commands: Vec<String>,
+    enabled_commands: Vec<String>,
 }
 
 impl LayoutSnapshot {
@@ -76,6 +77,7 @@ impl LayoutSnapshot {
             tools_order: prefs.tools_order.clone(),
             tools_folders: prefs.tools_folders.clone(),
             disabled_commands: prefs.disabled_commands.clone(),
+            enabled_commands: prefs.enabled_commands.clone(),
         }
     }
 
@@ -86,6 +88,7 @@ impl LayoutSnapshot {
         prefs.tools_order = self.tools_order.clone();
         prefs.tools_folders = self.tools_folders.clone();
         prefs.disabled_commands = self.disabled_commands.clone();
+        prefs.enabled_commands = self.enabled_commands.clone();
     }
 }
 
@@ -988,10 +991,29 @@ impl Model {
                     return Err("Invalid extension command toggle".into());
                 };
                 let cmd_key = settings::command_hotkey_key(&ext_id, &cmd_id);
+                let default_enabled = self
+                    .entries
+                    .iter()
+                    .find(|e| entry_id(e) == ext_id)
+                    .and_then(|e| e.extension.as_ref())
+                    .and_then(|ext| ext.commands.iter().find(|c| c.id == cmd_id))
+                    .is_none_or(|c| c.default_enabled);
                 if enabled {
                     next.disabled_commands.retain(|k| k != &cmd_key);
-                } else if !next.disabled_commands.iter().any(|k| k == &cmd_key) {
-                    next.disabled_commands.push(cmd_key);
+                    if default_enabled {
+                        next.enabled_commands.retain(|k| k != &cmd_key);
+                    } else if !next.enabled_commands.iter().any(|k| k == &cmd_key) {
+                        next.enabled_commands.push(cmd_key);
+                    }
+                } else {
+                    next.enabled_commands.retain(|k| k != &cmd_key);
+                    if default_enabled {
+                        if !next.disabled_commands.iter().any(|k| k == &cmd_key) {
+                            next.disabled_commands.push(cmd_key);
+                        }
+                    } else {
+                        next.disabled_commands.retain(|k| k != &cmd_key);
+                    }
                 }
             }
             "separator" => {

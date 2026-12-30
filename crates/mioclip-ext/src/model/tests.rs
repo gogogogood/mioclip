@@ -851,3 +851,47 @@ module: main.js
         vec!["ocr.image".to_string(), "translate.text".to_string()]
     );
 }
+
+#[test]
+fn parses_command_default_enabled_flag() {
+    let loaded = crate::config::parse_str(
+        r#"name: Tool
+commands:
+  - id: omitted
+    title: Omitted
+  - id: camel_off
+    title: Camel Off
+    defaultEnabled: false
+  - id: snake_on
+    title: Snake On
+    default_enabled: true
+  - id: spaced_off
+    title: Spaced Off
+    default enabled: false
+  - id: ignored_enabled_alias
+    title: Ignored Enabled Alias
+    enabled: false
+module: main.js
+"#,
+        crate::config::Format::Yaml,
+        "Config.yaml",
+    )
+    .unwrap();
+    let built = Extension::from_value(&loaded.value).unwrap();
+    let flags: Vec<(&str, bool)> = built
+        .extension
+        .commands
+        .iter()
+        .map(|c| (c.id.as_str(), c.default_enabled))
+        .collect();
+    assert_eq!(
+        flags,
+        vec![
+            ("omitted", true),
+            ("camel_off", false),
+            ("snake_on", true),
+            ("spaced_off", false),
+            ("ignored_enabled_alias", true),
+        ]
+    );
+}

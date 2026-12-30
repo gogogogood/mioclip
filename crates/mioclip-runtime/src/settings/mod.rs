@@ -453,6 +453,9 @@ pub struct Settings {
     pub extension_position_modes: std::collections::HashMap<String, String>,
     /// Synced list of disabled extension commands (`"ext_id#cmd_id"`).
     pub disabled_commands: Vec<String>,
+    /// Synced list of explicitly enabled extension commands (`"ext_id#cmd_id"`),
+    /// overriding manifests that declare `defaultEnabled: false`.
+    pub enabled_commands: Vec<String>,
     /// Machine-local global hotkey that summons the horizontal Tools Bar at the cursor.
     /// Non-empty means enabled; stored strictly in `local/locals.json`.
     pub tools_hotkey: String,
@@ -533,6 +536,7 @@ impl Default for Settings {
             command_hotkeys: std::collections::HashMap::new(),
             extension_position_modes: std::collections::HashMap::new(),
             disabled_commands: Vec::new(),
+            enabled_commands: Vec::new(),
             tools_hotkey: String::new(),
             tools_extra_trigger: ToolsExtraTrigger::default(),
             tools_middle_hold_sensitivity: ToolsMiddleHoldSensitivity::default(),
@@ -584,6 +588,7 @@ const KNOWN: &[&str] = &[
     "command hotkeys",
     "extension position modes",
     "disabled commands",
+    "enabled commands",
     "tools hotkey",
     "tools extra trigger",
     "tools middle hold sensitivity",
@@ -670,6 +675,8 @@ impl Settings {
             .retain(|k, _| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
         self.disabled_commands
             .retain(|k| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
+        self.enabled_commands
+            .retain(|k| parse_command_hotkey_key(k).is_none_or(|(ext, _)| ext != id));
         self.extension_app_filters.remove(id);
         for map in self.other_platform_extension_app_filters.values_mut() {
             map.remove(id);
@@ -690,6 +697,19 @@ impl Settings {
     pub fn is_command_disabled(&self, ext_id: &str, cmd_id: &str) -> bool {
         let key = command_hotkey_key(ext_id, cmd_id);
         self.disabled_commands.iter().any(|k| k == &key)
+    }
+
+    /// Resolves whether a command is enabled given its manifest `default_enabled`
+    /// and any explicit user override in `disabled_commands` / `enabled_commands`.
+    pub fn is_command_enabled(&self, ext_id: &str, cmd_id: &str, default_enabled: bool) -> bool {
+        let key = command_hotkey_key(ext_id, cmd_id);
+        if self.disabled_commands.iter().any(|k| k == &key) {
+            false
+        } else if self.enabled_commands.iter().any(|k| k == &key) {
+            true
+        } else {
+            default_enabled
+        }
     }
 
     /// Returns the effective UI language code (`"auto"`, `"zh-CN"`, `"en"`, or an explicit pack code).
@@ -895,10 +915,12 @@ impl Settings {
         string_list("disabled extensions", &mut settings.disabled_extensions);
         string_list("tools order", &mut settings.tools_order);
         string_list("disabled commands", &mut settings.disabled_commands);
+        string_list("enabled commands", &mut settings.enabled_commands);
         dedup_preserve_order(&mut settings.extension_order);
         dedup_preserve_order(&mut settings.disabled_extensions);
         dedup_preserve_order(&mut settings.tools_order);
         dedup_preserve_order(&mut settings.disabled_commands);
+        dedup_preserve_order(&mut settings.enabled_commands);
 
         match map.get("app rules") {
             Some(Value::Object(by_os)) => {
@@ -1512,6 +1534,10 @@ impl Settings {
             map.insert("language code".into(), Value::String(code.to_owned()));
         }
 
+        if !self.enabled_commands.is_empty() {
+            map.insert("enabled commands".into(), json!(self.enabled_commands));
+        }
+
         if !self.store_sources.is_empty() {
             map.insert(
                 "store sources".into(),
@@ -1541,6 +1567,7 @@ impl Settings {
                 | "extension order"
                 | "disabled extensions"
                 | "disabled commands"
+                | "enabled commands"
                 | "extension options"
                 | "extension sources"
                 | "extension icons"
