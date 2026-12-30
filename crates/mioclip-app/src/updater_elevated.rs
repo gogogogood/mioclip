@@ -720,7 +720,6 @@ pub(crate) use win::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
 
     #[test]
     fn elevated_args_roundtrip_handles_spaces_quotes_and_backslashes() {
@@ -764,6 +763,7 @@ mod tests {
     #[test]
     fn apply_elevated_update_core_validates_target_verifies_sha256_and_preserves_inno_uninstaller()
     {
+        use std::io::Write as _;
         let dir = tempfile::tempdir().unwrap();
         let install_dir = dir.path().join("MioClip");
         let assets_dir = install_dir.join("nsh/assets");
