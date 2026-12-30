@@ -13,10 +13,108 @@ mod style;
 
 use std::rc::Rc;
 
-use mioclip_exec::ui::{NodeKey, UiDoc, UiEventPayload, UiNode, ViewId, WindowId};
+use mioclip_exec::ui::{
+    NodeKey, NodeVisibility, UiDoc, UiEventPayload, UiMenuItem, UiNode, ViewId, WindowId,
+};
+use nsh_base::{context_menu, menu_item, menu_separator, theme};
 use nsh_core::prelude::*;
 
-use crate::ui::surface::text_primary;
+const MAX_DROPPED_FILES: usize = 256;
+const MAX_DROPPED_LINKS: usize = 64;
+
+fn decode_file_drop_path(uri: &str) -> Option<std::path::PathBuf> {
+    if let Ok(parsed) = url::Url::parse(uri) {
+        if parsed.scheme().eq_ignore_ascii_case("file") {
+            return parsed.to_file_path().ok();
+        }
+        return None;
+    }
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(trimmed))
+    }
+}
+
+fn build_file_drop_payload(ev: &FileDropEvent) -> serde_json::Value {
+    let mut paths = Vec::new();
+    let mut items = Vec::new();
+    for (idx, uri) in ev.uris.iter().enumerate().take(MAX_DROPPED_FILES) {
+        let Some(path) = decode_file_drop_path(uri) else {
+            continue;
+        };
+        let path_str = path.to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path_str.clone());
+        let meta = std::fs::metadata(&path).ok();
+        let is_dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        let is_file = meta.as_ref().is_some_and(std::fs::Metadata::is_file);
+        let size = meta
+            .as_ref()
+            .filter(|m| m.is_file())
+            .map_or(0, std::fs::Metadata::len);
+        let mime = ev.mime_types.get(idx).cloned().unwrap_or_default();
+        paths.push(path_str.clone());
+        items.push(serde_json::json!({
+            "path": path_str,
+            "name": name,
+            "isDir": is_dir,
+            "isFile": is_file,
+            "size": size,
+            "mimeType": mime,
+        }));
+    }
+    let links: Vec<String> = ev.links.iter().take(MAX_DROPPED_LINKS).cloned().collect();
+    serde_json::json!({
+        "paths": paths,
+        "items": items,
+        "links": links,
+    })
+}
+
+fn attach_file_drop(
+    target: View,
+    spec: mioclip_exec::ui::UiActionSpec,
+    component: &'static str,
+    node_id: String,
+    ctx: interaction::ViewCtx,
+) -> View {
+    let drag_over = signal(false);
+    target
+        .on_file_drag_enter(move |_: &FileDragEvent| {
+            drag_over.set(true);
+        })
+        .on_file_drag_leave(move || {
+            drag_over.set(false);
+        })
+        .on_file_drop(move |ev: &FileDropEvent| {
+            drag_over.set(false);
+            let payload_val = build_file_drop_payload(ev);
+            ctx.dispatch_spec(
+                &spec,
+                "fileDrop",
+                component,
+                &node_id,
+                Some(payload_val),
+                false,
+            );
+        })
+        .style_when(
+            move || drag_over.get(),
+            |s| {
+                s.border_color(move || theme().primary)
+                    .bg(AdaptiveColor::new(
+                        rgb(0x007AFF).opacity(0.08),
+                        rgb(0x0A84FF).opacity(0.14),
+                    ))
+            },
+        )
+}
+
+use crate::ui::surface::{text_muted, text_primary};
 
 pub use store::UiSessionHandle;
 pub(crate) use style::render_icon_or_svg;
@@ -69,7 +167,7 @@ pub(crate) fn render_node_by_key(
     else {
         return view();
     };
-    match &node {
+    let mut el = match &node {
         UiNode::Row { .. }
         | UiNode::Col { .. }
         | UiNode::Canvas { .. }
@@ -92,7 +190,177 @@ pub(crate) fn render_node_by_key(
         | UiNode::Toggle { .. }
         | UiNode::Input { .. } => controls::render_control_node(key, &node, ctx, in_row),
         UiNode::Unknown => view(),
+    };
+    if let Some(drop_spec) = node.on().and_then(|on| {
+        ctx.session
+            .resolve_action_ref(ctx.view_id, on.get("fileDrop"))
+    }) {
+        el = attach_file_drop(
+            el,
+            drop_spec,
+            node.component_name(),
+            node.id().unwrap_or_default().to_owned(),
+            ctx.clone(),
+        );
     }
+    if node
+        .common()
+        .and_then(|c| c.context_menu.as_ref())
+        .is_some_and(|m| !m.is_empty())
+    {
+        wrap_with_context_menu(key, &node, el, ctx, in_row)
+    } else {
+        el
+    }
+}
+
+fn wrap_with_context_menu(
+    key: NodeKey,
+    node: &UiNode,
+    trigger: View,
+    ctx: &interaction::ViewCtx,
+    in_row: bool,
+) -> View {
+    let Some(common) = node.common() else {
+        return trigger;
+    };
+    let items_fallback: Vec<UiMenuItem> = common.context_menu.clone().unwrap_or_default();
+    let node_id = common.id.clone().unwrap_or_default();
+    let node_sig_opt = ctx.session.node_sig(ctx.view_id, key);
+    let meta = ctx.session.view_meta_snapshot(ctx.view_id);
+    let st = style::resolve_node_style(&meta, &common.style);
+    let init_vis = node.visibility();
+    let has_rect = common.rect.is_some();
+
+    let items_for_disabled = items_fallback.clone();
+    let ns_dis = node_sig_opt;
+    let ns_body = node_sig_opt;
+    let ctx_items = ctx.clone();
+    let nid_items = node_id.clone();
+
+    let menu_content = dynamic(move || {
+        let cur_items = ns_body
+            .and_then(|s| s.try_get())
+            .and_then(|n| n.common().and_then(|c| c.context_menu.clone()))
+            .unwrap_or_else(|| items_fallback.clone());
+        let mut col = view().gap(px(1.0));
+        for (idx, item) in cur_items.into_iter().enumerate() {
+            if item.divider {
+                col = col.child(menu_separator().h(px(1.0)).mx(px(6.0)).my(px(3.0)).bg(
+                    AdaptiveColor::new(rgb(0x000000).opacity(0.08), rgb(0xFFFFFF).opacity(0.10)),
+                ));
+                continue;
+            }
+            let press_spec = ctx_items
+                .session
+                .resolve_action_ref(ctx_items.view_id, item.on.get("press"));
+            let is_danger = item.tone.as_deref().is_some_and(|t| {
+                t.eq_ignore_ascii_case("danger") || t.eq_ignore_ascii_case("destructive")
+            });
+            let item_color = if is_danger {
+                AdaptiveColor::rgb(0xD93025, 0xFF453A)
+            } else {
+                text_primary()
+            };
+            let ctx_it = ctx_items.clone();
+            let nid = nid_items.clone();
+            let mut row_item = menu_item()
+                .w_full()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .disabled(item.disabled)
+                .disabled_style(|s| s.opacity(0.4))
+                .destructive(is_danger)
+                .hover(|s| s.bg(move || theme().muted))
+                .focus(|s| s.bg(move || theme().muted))
+                .active(|s| s.opacity(0.8))
+                .on_select(move || {
+                    if let Some(spec) = &press_spec {
+                        ctx_it.dispatch_spec(spec, "press", "contextMenu", &nid, None, false);
+                    }
+                });
+            let suffix = item.id.clone().unwrap_or_else(|| idx.to_string());
+            if !nid_items.is_empty() {
+                row_item = row_item.test_id(&format!("card-ctx-menu-item-{nid_items}-{suffix}"));
+            } else {
+                row_item = row_item.test_id(&format!("card-ctx-menu-item-{suffix}"));
+            }
+            if let Some(icn) = item.icon.as_deref() {
+                row_item = row_item.child(render_icon_or_svg(icn, 14.0, item_color));
+            }
+            row_item = row_item.child(
+                text(item.label)
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(item_color)
+                    .number_of_lines(1)
+                    .truncate(),
+            );
+            if let Some(sc) = item.shortcut.as_deref().filter(|s| !s.trim().is_empty()) {
+                row_item = row_item.child(
+                    text(SharedString::from(sc.to_owned()))
+                        .flex_shrink_0()
+                        .text_size(px(11.0))
+                        .text_color(text_muted())
+                        .number_of_lines(1),
+                );
+            }
+            col = col.child(row_item);
+        }
+        col
+    });
+
+    let ctx_menu = context_menu()
+        .disabled(move || {
+            ns_dis
+                .and_then(|s| s.try_get())
+                .and_then(|n| {
+                    n.common()
+                        .and_then(|c| c.context_menu.as_deref().map(<[_]>::is_empty))
+                })
+                .unwrap_or(items_for_disabled.is_empty())
+        })
+        .offset(px(2.0))
+        .margin(px(8.0))
+        .close_on_press_outside(true)
+        .popup_style(move |s| {
+            s.min_w(px(196.0))
+                .max_w(px(260.0))
+                .p(px(5.0))
+                .rounded(px(10.0))
+                .bg(move || theme().popover)
+                .border_1()
+                .border_color(move || theme().border)
+                .shadow_lg()
+                .overflow_hidden()
+        })
+        .trigger(trigger)
+        .child(menu_content);
+
+    let mut outer = view().child(ctx_menu);
+    if !in_row && !has_rect {
+        outer = outer.w_full().min_w(px(0.0));
+    }
+    if st.as_ref().and_then(|s| s.flex).is_some_and(|f| f >= 1.0) {
+        outer = outer.flex_1().min_w(px(0.0)).min_h(px(0.0));
+    }
+    outer.style_with(move |s| {
+        let vis = node_sig_opt
+            .and_then(|ns| ns.try_get())
+            .map(|n| n.visibility())
+            .unwrap_or(init_vis);
+        match vis {
+            NodeVisibility::Collapse => s.hidden(),
+            NodeVisibility::KeepSpace => s.invisible(),
+            NodeVisibility::Visible => s,
+        }
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -256,6 +524,7 @@ fn render_single_view(
     };
 
     let mut page = view()
+        .test_id("card-view-page")
         .w_full()
         .min_w(px(0.0))
         .gap(px(8.0))
@@ -329,6 +598,14 @@ fn render_single_view(
             page = page.flex_1().min_h(px(0.0));
         }
         UiHeightMode::Unbounded => {}
+    }
+    if let Some(doc_drop_spec) = meta_sig
+        .get_untracked()
+        .on
+        .get("fileDrop")
+        .and_then(|r| session.resolve_action_ref(view_id, Some(r)))
+    {
+        page = attach_file_drop(page, doc_drop_spec, "document", String::new(), ctx.clone());
     }
     page
 }

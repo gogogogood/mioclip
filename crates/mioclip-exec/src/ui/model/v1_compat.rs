@@ -104,6 +104,11 @@ fn v1_patch_node_recursive(node: &mut UiNode, target_id: &str, patch: &UiNodePat
             if let Some(st) = &patch.style {
                 common.style = Some(st.clone());
             }
+            if let Some(items) = &patch.context_menu {
+                let mut clean = items.clone();
+                sanitize_menu_items(&mut clean);
+                common.context_menu = (!clean.is_empty()).then_some(clean);
+            }
         }
         match node {
             UiNode::Group {
@@ -129,7 +134,8 @@ fn v1_patch_node_recursive(node: &mut UiNode, target_id: &str, patch: &UiNodePat
                 return true;
             }
             UiNode::Tabs { value, .. } => {
-                let mut hit = patch.hidden.is_some() || patch.style.is_some();
+                let mut hit =
+                    patch.hidden.is_some() || patch.style.is_some() || patch.context_menu.is_some();
                 if let Some(v) = &patch.value {
                     *value = v.clone();
                     hit = true;
@@ -144,7 +150,8 @@ fn v1_patch_node_recursive(node: &mut UiNode, target_id: &str, patch: &UiNodePat
                 disabled,
                 ..
             } => {
-                let mut hit = patch.hidden.is_some() || patch.style.is_some();
+                let mut hit =
+                    patch.hidden.is_some() || patch.style.is_some() || patch.context_menu.is_some();
                 if let Some(t) = &patch.title {
                     *title = t.clone();
                     clamp_text(title);
@@ -176,7 +183,8 @@ fn v1_patch_node_recursive(node: &mut UiNode, target_id: &str, patch: &UiNodePat
             | UiNode::Col { children, .. }
             | UiNode::Canvas { children, .. }
             | UiNode::Scroll { children, .. } => {
-                let mut hit = patch.hidden.is_some() || patch.style.is_some();
+                let mut hit =
+                    patch.hidden.is_some() || patch.style.is_some() || patch.context_menu.is_some();
                 if let Some(ch) = &patch.children {
                     *children = ch.clone();
                     hit = true;

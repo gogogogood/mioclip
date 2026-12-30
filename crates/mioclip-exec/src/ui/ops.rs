@@ -235,6 +235,8 @@ pub struct NodePropsPatch {
     pub tone: PatchField<String>,
     #[serde(default, skip_serializing_if = "PatchField::is_absent")]
     pub search_text: PatchField<String>,
+    #[serde(default, skip_serializing_if = "PatchField::is_absent")]
+    pub context_menu: PatchField<Vec<UiMenuItem>>,
 }
 
 impl NodePropsPatch {
@@ -259,6 +261,7 @@ impl NodePropsPatch {
             && self.selected.is_none()
             && self.tone.is_absent()
             && self.search_text.is_absent()
+            && self.context_menu.is_absent()
     }
 
     pub fn from_v1_patch(p: &UiNodePatch) -> Self {
@@ -293,6 +296,10 @@ impl NodePropsPatch {
             selected: p.selected,
             tone: PatchField::Absent,
             search_text: PatchField::Absent,
+            context_menu: match &p.context_menu {
+                Some(items) => PatchField::Set(items.clone()),
+                None => PatchField::Absent,
+            },
         }
     }
 }
@@ -338,6 +345,8 @@ pub struct UiNodePatch {
     pub trailing: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_menu: Option<Vec<UiMenuItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<UiNode>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

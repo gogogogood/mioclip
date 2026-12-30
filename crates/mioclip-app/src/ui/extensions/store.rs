@@ -325,9 +325,8 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
     let filtered_items: Memo<Rc<Vec<Rc<StoreExtensionItem>>>> = computed(move || {
         let cat = state.category.get();
         let src_filter = state.source_filter.get();
-        let q = state
-            .debounced_search
-            .with(|s| s.trim().to_ascii_lowercase());
+        let q = state.debounced_search.with(|s| s.trim().to_owned());
+        let pq = mioclip_exec::pinyin_ops::PinyinQuery::new(&q);
         let is_en = english();
         let all = state.items.get();
         let mut matched: Vec<&IndexedStoreItem> = all
@@ -346,7 +345,7 @@ pub fn store_view(params: StoreViewParams) -> impl IntoElement {
                     "tools" => entry.item.has_commands,
                     other => entry.item.category == other,
                 };
-                src_ok && cat_ok && (q.is_empty() || entry.haystack.contains(&q))
+                src_ok && cat_ok && pq.is_match(&entry.haystack)
             })
             .collect();
 

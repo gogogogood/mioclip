@@ -50,6 +50,7 @@ pub struct ViewMeta {
     pub styles: HashMap<String, NodeStyle>,
     pub actions: HashMap<String, UiActionSpec>,
     pub shortcuts: HashMap<String, UiActionRef>,
+    pub on: HashMap<String, UiActionRef>,
     pub timers: Vec<UiTimerSpec>,
 }
 
@@ -68,6 +69,7 @@ impl ViewMeta {
             styles: doc.styles.clone(),
             actions: doc.actions.clone(),
             shortcuts: doc.shortcuts.clone(),
+            on: doc.on.clone(),
             timers: doc.timers.clone(),
         }
     }

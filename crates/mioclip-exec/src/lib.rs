@@ -27,6 +27,7 @@ pub use javascript::event_host::{
 };
 pub mod media;
 pub mod module_rt;
+pub mod pinyin_ops;
 pub mod shell;
 pub mod speak;
 pub mod steps;

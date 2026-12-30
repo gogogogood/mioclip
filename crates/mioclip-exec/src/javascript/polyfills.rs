@@ -850,6 +850,25 @@ globalThis.mioclip = {{
             ));
             if (!res.ok) throw new Error(res.error || "text.segment failed");
             return res.value;
+        }},
+        pinyinMatch: function(text, query) {{
+            return Boolean(__mioclip_native_text_pinyin_match(
+                String(text == null ? "" : text),
+                String(query == null ? "" : query)
+            ));
+        }},
+        pinyinFilter: function(texts, query) {{
+            if (!Array.isArray(texts)) throw new Error("text.pinyinFilter expects an array of strings");
+            var arr = new Array(texts.length);
+            for (var i = 0; i < texts.length; i++) {{
+                arr[i] = String(texts[i] == null ? "" : texts[i]);
+            }}
+            var res = JSON.parse(__mioclip_native_text_pinyin_filter(
+                JSON.stringify(arr),
+                String(query == null ? "" : query)
+            ));
+            if (!res.ok) throw new Error(res.error || "text.pinyinFilter failed");
+            return res.value;
         }}
     }},
     screen: {{

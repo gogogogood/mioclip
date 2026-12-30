@@ -313,15 +313,14 @@ where
                 )
                 .child(dynamic(move || {
                     let _ = crate::i18n::language();
-                    let q = search_sig.get().trim().to_ascii_lowercase();
+                    let q = search_sig.get();
+                    let pq = mioclip_exec::pinyin_ops::PinyinQuery::new(&q);
                     let cur = scope_filter.get();
                     let all = source_items_for(&get_exts_list());
                     let filtered: Vec<(SharedString, SharedString, String)> = all
                         .into_iter()
                         .filter(|(_, label, raw_id)| {
-                            q.is_empty()
-                                || label.to_ascii_lowercase().contains(&q)
-                                || raw_id.contains(&q)
+                            pq.is_match(label.as_ref()) || pq.is_match(raw_id)
                         })
                         .collect();
                     untracked(move || {

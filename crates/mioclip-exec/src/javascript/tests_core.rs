@@ -1569,6 +1569,56 @@ fn text_segment_native_words_and_sentences() {
 }
 
 #[test]
+fn text_pinyin_match_and_filter_js_api() {
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let code = ScriptSource::Inline(
+        r#"
+        const items = [
+            "剪贴板历史",
+            "翻譯工具",
+            "AI改写助手",
+            "重庆火锅",
+            "Everything 搜索"
+        ];
+        return JSON.stringify({
+            simpInit: mioclip.text.pinyinMatch("剪贴板历史", "jtb"),
+            tradInit: mioclip.text.pinyinMatch("翻譯工具", "fy"),
+            tradConvert: mioclip.text.pinyinMatch("轉換格式", "zhgs"),
+            fullPy: mioclip.text.pinyinMatch("翻譯工具", "fanyi"),
+            partialPy: mioclip.text.pinyinMatch("翻译", "fany"),
+            hetCq: mioclip.text.pinyinMatch("重庆", "cq"),
+            hetZy: mioclip.text.pinyinMatch("重要", "zy"),
+            mixed: mioclip.text.pinyinMatch("拼音搜索Everything", "pysousuoeve"),
+            miss: mioclip.text.pinyinMatch("剪贴板", "xyz"),
+            filterEmpty: mioclip.text.pinyinFilter(items, ""),
+            filterFy: mioclip.text.pinyinFilter(items, "fy"),
+            filterCq: mioclip.text.pinyinFilter(items, "cq"),
+            filterAi: mioclip.text.pinyinFilter(items, "aigx"),
+            filterEve: mioclip.text.pinyinFilter(items, "EVE"),
+        });
+        "#
+        .into(),
+    );
+    let res = run(&code, None, None, &inv).unwrap().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&res).unwrap();
+    assert_eq!(v["simpInit"], true);
+    assert_eq!(v["tradInit"], true);
+    assert_eq!(v["tradConvert"], true);
+    assert_eq!(v["fullPy"], true);
+    assert_eq!(v["partialPy"], true);
+    assert_eq!(v["hetCq"], true);
+    assert_eq!(v["hetZy"], true);
+    assert_eq!(v["mixed"], true);
+    assert_eq!(v["miss"], false);
+    assert_eq!(v["filterEmpty"], serde_json::json!([0, 1, 2, 3, 4]));
+    assert_eq!(v["filterFy"], serde_json::json!([1]));
+    assert_eq!(v["filterCq"], serde_json::json!([3]));
+    assert_eq!(v["filterAi"], serde_json::json!([2]));
+    assert_eq!(v["filterEve"], serde_json::json!([4]));
+}
+
+#[test]
 fn js_extensions_screen_and_ocr_bridge() {
     use std::sync::{Arc, Mutex};
 
@@ -2241,4 +2291,80 @@ fn live_wss_tls_echo_roundtrip() {
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["echoed"]["type"], "text");
     assert_eq!(v["echoed"]["data"], "mioclip-wss-live-ping");
+}
+
+#[test]
+fn ui_event_file_drop_payload_reaches_js() {
+    let options = HashMap::new();
+    let inv = test_inv("", "", &options);
+    let event = crate::ui::UiEventPayload {
+        event: "fileDrop".to_owned(),
+        component: "col".to_owned(),
+        id: "dropzone".to_owned(),
+        action: Some("handleDrop".to_owned()),
+        payload: Some(serde_json::json!({ "target": "zone" })),
+        value: Some(serde_json::json!({
+            "paths": ["C:\\docs\\a.txt", "C:\\docs\\folder"],
+            "items": [
+                {
+                    "path": "C:\\docs\\a.txt",
+                    "name": "a.txt",
+                    "isDir": false,
+                    "isFile": true,
+                    "size": 12,
+                    "mimeType": "text/plain"
+                },
+                {
+                    "path": "C:\\docs\\folder",
+                    "name": "folder",
+                    "isDir": true,
+                    "isFile": false,
+                    "size": 0,
+                    "mimeType": ""
+                }
+            ],
+            "links": []
+        })),
+        values: HashMap::new(),
+        state: serde_json::Value::Null,
+        text: String::new(),
+        window_pinned: true,
+    };
+    let code = ScriptSource::Inline(
+        r#"
+        const ev = mioclip.input.uiEvent;
+        mioclip.showText(JSON.stringify({
+            event: ev.event,
+            component: ev.component,
+            id: ev.id,
+            action: ev.action,
+            target: ev.payload && ev.payload.target,
+            count: ev.value.paths.length,
+            first: ev.value.items[0],
+            second: ev.value.items[1],
+            pinned: ev.windowPinned
+        }));
+        "#
+        .to_owned(),
+    );
+    let eff = crate::javascript::run_ui_event(&code, None, None, &event, &inv).unwrap();
+    let crate::Effect::ShowResult { text, .. } = eff else {
+        panic!("expected ShowResult, got {eff:?}");
+    };
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["event"], "fileDrop");
+    assert_eq!(v["component"], "col");
+    assert_eq!(v["id"], "dropzone");
+    assert_eq!(v["action"], "handleDrop");
+    assert_eq!(v["target"], "zone");
+    assert_eq!(v["count"], 2);
+    assert_eq!(v["first"]["name"], "a.txt");
+    assert_eq!(v["first"]["isFile"], true);
+    assert_eq!(v["first"]["isDir"], false);
+    assert_eq!(v["first"]["size"], 12);
+    assert_eq!(v["second"]["name"], "folder");
+    assert_eq!(v["second"]["isFile"], false);
+    assert_eq!(v["second"]["isDir"], true);
+    assert_eq!(v["second"]["size"], 0);
+    assert_eq!(v["pinned"], true);
 }

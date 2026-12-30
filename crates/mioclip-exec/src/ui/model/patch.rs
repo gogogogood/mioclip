@@ -16,6 +16,9 @@ impl UiModel {
                 *style = clean;
             }
         }
+        if let PatchField::Set(items) = &mut patch.context_menu {
+            sanitize_menu_items(items);
+        }
 
         // Check tab-panel target first (`tab.id`).
         if let Some(&(tabs_key, tab_idx)) = self.tab_id_to_slot.get(id) {
@@ -73,6 +76,13 @@ impl UiModel {
                 PatchField::Absent => {}
                 PatchField::Clear => common.style = None,
                 PatchField::Set(st) => common.style = Some(st),
+            }
+            match patch.context_menu.clone() {
+                PatchField::Absent => {}
+                PatchField::Clear => common.context_menu = None,
+                PatchField::Set(items) => {
+                    common.context_menu = (!items.is_empty()).then_some(items);
+                }
             }
         }
 
@@ -823,6 +833,7 @@ impl UiModel {
             styles: self.meta.styles.clone(),
             actions: self.meta.actions.clone(),
             shortcuts: self.meta.shortcuts.clone(),
+            on: self.meta.on.clone(),
             state: self.state.clone(),
             header,
             blocks,

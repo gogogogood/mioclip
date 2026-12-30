@@ -798,22 +798,18 @@ where
         if !searching.get() {
             return Rc::new(Vec::new());
         }
-        let q = debounced_search.with(|s| s.trim().to_ascii_lowercase());
+        let q = debounced_search.with(|s| s.trim().to_owned());
+        let pq = mioclip_exec::pinyin_ops::PinyinQuery::new(&q);
         let _ = crate::i18n::language();
         extensions_rc.with(|all| {
             let rows = all
                 .iter()
                 .filter(|item| {
                     !item.separator
-                        && (t_owned(&item.name).to_ascii_lowercase().contains(&q)
-                            || item.name.to_ascii_lowercase().contains(&q)
-                            || item.id.to_ascii_lowercase().contains(&q)
-                            || item
-                                .description
-                                .as_deref()
-                                .unwrap_or("")
-                                .to_ascii_lowercase()
-                                .contains(&q))
+                        && (pq.is_match(&t_owned(&item.name))
+                            || pq.is_match(&item.name)
+                            || pq.is_match(&item.id)
+                            || pq.is_match(item.description.as_deref().unwrap_or("")))
                 })
                 .map(|item| TreeRow {
                     item: Rc::clone(item),

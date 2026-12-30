@@ -2814,3 +2814,300 @@ fn ui_engine_doc_timer_ticks_and_stops_when_cleared() -> Result<(), String> {
     assert_eq!(ticks.lock().unwrap().len(), count_after_stop);
     Ok(())
 }
+
+#[test]
+fn ui_engine_row_context_menu_in_virtualized_scroll_works() -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session_fill};
+    use mioclip_exec::ui::{UiDoc, WindowId};
+    use nsh_core::prelude::*;
+
+    let doc: UiDoc = serde_json::from_value::<UiDoc>(serde_json::json!({
+        "title": "剪贴板历史",
+        "width": 560,
+        "maxHeight": 500,
+        "blocks": [
+            {
+                "type": "scroll",
+                "id": "clipList",
+                "virtualized": true,
+                "estimatedItemHeight": 56,
+                "style": { "flex": 1 },
+                "gap": "xs",
+                "children": [
+                    {
+                        "type": "row",
+                        "id": "clip-item-1",
+                        "gap": "xs",
+                        "align": "center",
+                        "contextMenu": [
+                            {
+                                "id": "detail",
+                                "label": "查看 / 编辑",
+                                "icon": "eye",
+                                "on": { "press": { "action": "openDetail", "payload": { "id": 1 } } }
+                            },
+                            {
+                                "id": "actions",
+                                "label": "用动作条处理",
+                                "icon": "zap",
+                                "on": { "press": { "action": "triggerActions", "payload": { "id": 1 } } }
+                            },
+                            { "divider": true },
+                            {
+                                "id": "del",
+                                "label": "删除",
+                                "icon": "trash",
+                                "tone": "danger",
+                                "on": { "press": { "action": "delete", "payload": { "id": 1 } } }
+                            }
+                        ],
+                        "children": [
+                            {
+                                "type": "row",
+                                "id": "clip-main-1",
+                                "gap": "sm",
+                                "align": "center",
+                                "style": { "flex": 1 },
+                                "on": { "press": { "action": "paste", "payload": { "id": 1 } } },
+                                "children": [
+                                    { "type": "text", "text": "HELLO_CLIP_ITEM" }
+                                ]
+                            },
+                            {
+                                "type": "button",
+                                "id": "clip-actions-1",
+                                "icon": "zap",
+                                "variant": "ghost",
+                                "on": { "press": { "action": "triggerActions", "payload": { "id": 1 } } }
+                            },
+                            {
+                                "type": "menu",
+                                "id": "clip-more-1",
+                                "icon": "moreHorizontal",
+                                "variant": "ghost",
+                                "items": [
+                                    { "id": "del", "label": "删除", "tone": "danger", "on": { "press": { "action": "delete", "payload": { "id": 1 } } } }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }))
+    .unwrap()
+    .sanitize()
+    .expect("sanitize");
+
+    let events = Arc::new(Mutex::new(Vec::<(String, String, Option<String>)>::new()));
+    let closed = Arc::new(AtomicBool::new(false));
+    let ev_cb = Arc::clone(&events);
+    let cl_cb = Arc::clone(&closed);
+
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(42), doc.clone());
+        let ev_in = Arc::clone(&ev_cb);
+        let cl_in = Arc::clone(&cl_cb);
+        let cbs = UiCallbacks {
+            on_close: Rc::new(move || {
+                cl_in.store(true, Ordering::Release);
+            }),
+            on_event_for_view: Rc::new(move |_vid, _gen, _sk, ev| {
+                ev_in
+                    .lock()
+                    .unwrap()
+                    .push((ev.event, ev.component, ev.action));
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(560.0))
+            .h(px(400.0))
+            .child(render_ui_session_fill(sess, String::new(), false, cbs))
+            .into_element()
+    });
+
+    let mut cfg = EngineConfig {
+        viewport: Size::new(Points(560.0), Points(400.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    };
+    cfg.environment.os = Os::Windows;
+    let mut app = Headless::start(cfg).expect("start context menu test");
+
+    app.wait_for("text:/HELLO_CLIP_ITEM/")?;
+
+    // 1. Left-click main row -> paste.
+    app.press("id:card-node-clip-main-1")?;
+    app.settle();
+    assert_eq!(
+        events.lock().unwrap().last(),
+        Some(&("press".into(), "row".into(), Some("paste".into())))
+    );
+
+    // 2. Left-click permanent zap button -> triggerActions.
+    app.press("id:card-btn-clip-actions-1")?;
+    app.settle();
+    assert_eq!(
+        events.lock().unwrap().last(),
+        Some(&(
+            "press".into(),
+            "button".into(),
+            Some("triggerActions".into())
+        ))
+    );
+
+    // 3. Right-click text inside row -> opens context menu, does not close window.
+    app.right_click("text:/HELLO_CLIP_ITEM/")?;
+    app.wait_for("查看 / 编辑")?;
+    app.wait_for("用动作条处理")?;
+    app.wait_for("删除")?;
+    assert!(!closed.load(Ordering::Acquire));
+
+    // 4. Select "用动作条处理" from context menu -> dispatches component == "contextMenu" and closes menu.
+    app.press("id:card-ctx-menu-item-clip-item-1-actions")?;
+    app.wait_for_gone("查看 / 编辑", Duration::from_secs(1))?;
+    assert_eq!(
+        events.lock().unwrap().last(),
+        Some(&(
+            "press".into(),
+            "contextMenu".into(),
+            Some("triggerActions".into())
+        ))
+    );
+
+    // 5. Right-click again and press Escape -> closes context menu without calling on_close.
+    app.right_click("text:/HELLO_CLIP_ITEM/")?;
+    app.wait_for("查看 / 编辑")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("查看 / 编辑", Duration::from_secs(1))?;
+    assert!(
+        !closed.load(Ordering::Acquire),
+        "Escape should close ContextMenu without closing the card window"
+    );
+    Ok(())
+}
+
+#[test]
+fn ui_engine_file_drop_dispatches_files_and_folders() -> Result<(), String> {
+    use mioclip_app::ui::ui_engine::{UiCallbacks, UiSessionHandle, render_ui_session_fill};
+    use mioclip_exec::ui::{UiDoc, WindowId};
+    use nsh_core::prelude::*;
+
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let file_path = tmp.path().join("sample.txt");
+    let dir_path = tmp.path().join("my_folder");
+    std::fs::write(&file_path, b"hello mioclip").map_err(|e| e.to_string())?;
+    std::fs::create_dir(&dir_path).map_err(|e| e.to_string())?;
+
+    let file_uri = url::Url::from_file_path(&file_path)
+        .map_err(|()| "file uri".to_owned())?
+        .to_string();
+    let dir_uri = url::Url::from_file_path(&dir_path)
+        .map_err(|()| "dir uri".to_owned())?
+        .to_string();
+
+    let doc: UiDoc = serde_json::from_value::<UiDoc>(serde_json::json!({
+        "title": "Drop Tool",
+        "width": 460,
+        "window": { "closeOnBlur": false, "alwaysOnTop": true },
+        "on": { "fileDrop": { "action": "docDrop" } },
+        "blocks": [
+            {
+                "type": "col",
+                "id": "dropzone",
+                "style": { "height": 120 },
+                "on": { "fileDrop": { "action": "zoneDrop" } },
+                "children": [
+                    { "type": "text", "text": "DROP_HERE" }
+                ]
+            },
+            {
+                "type": "col",
+                "id": "outside",
+                "style": { "height": 80 },
+                "children": [
+                    { "type": "text", "text": "OUTSIDE_HERE" }
+                ]
+            }
+        ]
+    }))
+    .unwrap()
+    .sanitize()
+    .expect("sanitize");
+
+    let events = Arc::new(Mutex::new(Vec::<mioclip_exec::ui::UiEventPayload>::new()));
+    let ev_cb = Arc::clone(&events);
+
+    let fid = register_test_fixture(move || {
+        let sess = UiSessionHandle::new(WindowId(77), doc.clone());
+        let ev_in = Arc::clone(&ev_cb);
+        let cbs = UiCallbacks {
+            on_event_for_view: Rc::new(move |_vid, _gen, _sk, ev| {
+                ev_in.lock().unwrap().push(ev);
+            }),
+            ..UiCallbacks::default()
+        };
+        view()
+            .w(px(460.0))
+            .h(px(320.0))
+            .child(render_ui_session_fill(sess, String::new(), true, cbs))
+            .into_element()
+    });
+
+    let mut cfg = EngineConfig {
+        viewport: Size::new(Points(460.0), Points(320.0)),
+        ..EngineConfig::new(windowed_root_with::<TestHost>(move || TestHostProps {
+            id: fid,
+        }))
+    };
+    cfg.environment.os = Os::Windows;
+    let mut app = Headless::start(cfg).expect("start file drop test");
+
+    app.wait_for("text:/DROP_HERE/")?;
+    app.drop_files(
+        "id:card-node-dropzone",
+        vec![file_uri.clone(), dir_uri.clone()],
+    )?;
+    app.settle();
+
+    {
+        let log = events.lock().unwrap();
+        let ev = log.last().expect("zoneDrop event");
+        assert_eq!(ev.event, "fileDrop");
+        assert_eq!(ev.component, "col");
+        assert_eq!(ev.id, "dropzone");
+        assert_eq!(ev.action.as_deref(), Some("zoneDrop"));
+        let val = ev.value.as_ref().expect("drop value");
+        let paths = val["paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        let items = val["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["name"], "sample.txt");
+        assert_eq!(items[0]["isFile"], true);
+        assert_eq!(items[0]["isDir"], false);
+        assert_eq!(items[0]["size"], 13);
+        assert_eq!(items[1]["name"], "my_folder");
+        assert_eq!(items[1]["isFile"], false);
+        assert_eq!(items[1]["isDir"], true);
+        assert_eq!(items[1]["size"], 0);
+    }
+
+    app.drop_files("id:card-node-outside", vec![dir_uri])?;
+    app.settle();
+    {
+        let log = events.lock().unwrap();
+        let ev = log.last().expect("docDrop event");
+        assert_eq!(ev.event, "fileDrop");
+        assert_eq!(ev.component, "document");
+        assert_eq!(ev.action.as_deref(), Some("docDrop"));
+        let items = ev.value.as_ref().unwrap()["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["name"], "my_folder");
+        assert_eq!(items[0]["isDir"], true);
+    }
+    Ok(())
+}

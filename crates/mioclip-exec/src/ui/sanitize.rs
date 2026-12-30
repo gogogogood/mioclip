@@ -75,6 +75,12 @@ pub(crate) fn sanitize_rect(rect: &mut Option<UiRect>) {
 pub(crate) fn sanitize_common(common: &mut NodeCommon) {
     sanitize_rect(&mut common.rect);
     sanitize_style_ref(&mut common.style);
+    if let Some(items) = &mut common.context_menu {
+        sanitize_menu_items(items);
+        if items.is_empty() {
+            common.context_menu = None;
+        }
+    }
     if let Some(id) = &mut common.id {
         let trimmed = id.trim();
         if trimmed.is_empty() {
@@ -405,6 +411,7 @@ pub(crate) fn sanitize_node(
         UiNode::Canvas {
             width,
             height,
+            on,
             children,
             ..
         } => {
@@ -414,6 +421,7 @@ pub(crate) fn sanitize_node(
             *height = height
                 .filter(|x| x.is_finite())
                 .map(|x| x.clamp(24.0, 1200.0));
+            sanitize_action_map(on);
             for ch in children {
                 sanitize_node(ch, depth + 1, count)?;
             }
@@ -727,6 +735,7 @@ impl UiDoc {
             act.clamp();
         }
         sanitize_action_map(&mut self.shortcuts);
+        sanitize_action_map(&mut self.on);
         self.timers = sanitize_timers(self.timers);
         let mut count = 0usize;
         if let Some(header) = &mut self.header {

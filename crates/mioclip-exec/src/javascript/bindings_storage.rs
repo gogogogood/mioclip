@@ -286,6 +286,50 @@ pub(super) fn register_fs_and_storage_bindings<'js>(
         .set("__mioclip_native_text_segment", text_segment_fn)
         .map_err(|e| ExecError::JavaScript(e.to_string()))?;
 
+    let text_pinyin_match_fn = Function::new(ctx.clone(), |text: String, query: String| -> bool {
+        let q = crate::pinyin_ops::clamp_utf8_bytes(&query, crate::pinyin_ops::MAX_QUERY_BYTES);
+        let t = crate::pinyin_ops::clamp_utf8_bytes(&text, crate::pinyin_ops::MAX_TEXT_BYTES);
+        crate::pinyin_ops::is_match(t, q)
+    })
+    .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    let text_pinyin_filter_fn =
+        Function::new(ctx.clone(), |items_json: String, query: String| -> String {
+            let q = crate::pinyin_ops::clamp_utf8_bytes(&query, crate::pinyin_ops::MAX_QUERY_BYTES);
+            let raw_items: Vec<String> = match serde_json::from_str(&items_json) {
+                Ok(v) => v,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("invalid text.pinyinFilter items: {e}")
+                    })
+                    .to_string();
+                }
+            };
+            if raw_items.len() > crate::pinyin_ops::MAX_FILTER_ITEMS {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!(
+                        "text.pinyinFilter exceeds max item limit of {}",
+                        crate::pinyin_ops::MAX_FILTER_ITEMS
+                    )
+                })
+                .to_string();
+            }
+            let clamped: Vec<&str> = raw_items
+                .iter()
+                .map(|s| crate::pinyin_ops::clamp_utf8_bytes(s, crate::pinyin_ops::MAX_TEXT_BYTES))
+                .collect();
+            let indices = crate::pinyin_ops::filter_indices(&clamped, q);
+            serde_json::json!({ "ok": true, "value": indices }).to_string()
+        })
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_text_pinyin_match", text_pinyin_match_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+    globals
+        .set("__mioclip_native_text_pinyin_filter", text_pinyin_filter_fn)
+        .map_err(|e| ExecError::JavaScript(e.to_string()))?;
+
     // 7c. Native storage (per-extension local KV cache with TTL + syncable JSON store + OS-encrypted secret store)
     type MemStorageMap = std::collections::BTreeMap<String, (serde_json::Value, Option<u64>)>;
     let mem_local: Rc<RefCell<MemStorageMap>> =

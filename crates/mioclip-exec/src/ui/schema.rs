@@ -87,6 +87,8 @@ pub struct NodeCommon {
     pub rect: Option<UiRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<StyleRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_menu: Option<Vec<UiMenuItem>>,
 }
 
 /// Single color token (`"#FF3B30"`, `"primary"`, etc.) or adaptive light/dark pair.
@@ -286,7 +288,7 @@ fn default_scroll_to() -> String {
 }
 
 /// Declarative action specification attached to a component event slot
-/// (`on: { press, rightClick, change, toggle, submit }`).
+/// (`on: { press, rightClick, change, toggle, submit, fileDrop }`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiActionSpec {
@@ -510,6 +512,8 @@ pub enum UiNode {
         height: Option<f32>,
         #[serde(default)]
         drag: bool,
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        on: HashMap<String, UiActionRef>,
         #[serde(default)]
         children: Vec<UiNode>,
     },
@@ -886,6 +890,24 @@ impl UiNode {
         self.common().map(|c| c.hidden).unwrap_or_default()
     }
 
+    pub fn on(&self) -> Option<&HashMap<String, UiActionRef>> {
+        match self {
+            Self::Row { on, .. }
+            | Self::Col { on, .. }
+            | Self::Canvas { on, .. }
+            | Self::Scroll { on, .. }
+            | Self::Group { on, .. }
+            | Self::Tabs { on, .. }
+            | Self::ListItem { on, .. }
+            | Self::Image { on, .. }
+            | Self::Button { on, .. }
+            | Self::Select { on, .. }
+            | Self::Toggle { on, .. }
+            | Self::Input { on, .. } => Some(on),
+            _ => None,
+        }
+    }
+
     /// Returns whether this node is hidden (`Collapse` or `KeepSpace`).
     pub fn is_hidden(&self) -> bool {
         self.visibility().is_hidden()
@@ -919,7 +941,7 @@ impl UiNode {
 
     /// Estimates UTF-8 byte size of visible/stored textual content for view budgets.
     pub fn text_byte_len(&self) -> usize {
-        match self {
+        let base = match self {
             Self::Text { text, .. } | Self::Markdown { text, .. } => text.len(),
             Self::Group { title, status, .. } => {
                 title.len() + status.as_deref().map_or(0, str::len)
@@ -947,7 +969,14 @@ impl UiNode {
             } => value.len() + placeholder.as_deref().map_or(0, str::len),
             Self::Tabs { tabs, .. } => tabs.iter().map(|t| t.label.len()).sum(),
             _ => 0,
-        }
+        };
+        let menu_bytes = self
+            .common()
+            .and_then(|c| c.context_menu.as_deref())
+            .map_or(0, |items| {
+                items.iter().map(|item| item.label.len()).sum::<usize>()
+            });
+        base + menu_bytes
     }
 }
 
@@ -993,6 +1022,8 @@ pub struct UiDoc {
     pub actions: HashMap<String, UiActionSpec>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub shortcuts: HashMap<String, UiActionRef>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub on: HashMap<String, UiActionRef>,
     #[serde(default)]
     pub state: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]

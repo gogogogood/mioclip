@@ -1721,3 +1721,171 @@ fn ui_doc_timers_sanitize_and_set_meta_updates_or_clears() {
             .is_empty()
     );
 }
+
+#[test]
+fn node_common_context_menu_sanitizes_and_patches_set_clear() {
+    let raw = json!({
+        "blocks": [
+            {
+                "type": "row",
+                "id": "clip-item-1",
+                "contextMenu": [
+                    { "id": "actions", "label": "Run actions", "action": "triggerActions", "payload": { "id": 1 } },
+                    { "divider": true },
+                    { "id": "del", "label": "Delete", "tone": "danger", "action": "delete", "payload": { "id": 1 } }
+                ],
+                "children": [{ "type": "text", "text": "hello" }]
+            },
+            {
+                "type": "row",
+                "id": "empty-menu-row",
+                "contextMenu": [],
+                "children": [{ "type": "text", "text": "world" }]
+            }
+        ]
+    });
+    let doc = serde_json::from_value::<UiDoc>(raw)
+        .unwrap()
+        .sanitize()
+        .expect("sanitize");
+
+    let UiNode::Row { common, .. } = &doc.blocks[0] else {
+        panic!("expected row");
+    };
+    let items = common.context_menu.as_ref().expect("contextMenu kept");
+    assert_eq!(items.len(), 3);
+    assert_eq!(
+        doc.resolve_action(&items[0].on["press"])
+            .unwrap()
+            .action
+            .as_deref(),
+        Some("triggerActions")
+    );
+    assert!(items[1].divider);
+    assert_eq!(items[2].tone.as_deref(), Some("danger"));
+
+    let UiNode::Row {
+        common: empty_c, ..
+    } = &doc.blocks[1]
+    else {
+        panic!("expected empty-menu row");
+    };
+    assert!(empty_c.context_menu.is_none());
+
+    let mut session = UiSession::new(WindowId(1), doc).expect("session");
+    let (eid, _) = session.executions.begin_execution(ViewId(1), 1, None);
+    let patch_set = UiUpdate::single_op(UiOp::PatchNode {
+        id: "clip-item-1".to_owned(),
+        patch: Box::new(NodePropsPatch {
+            context_menu: PatchField::Set(vec![
+                serde_json::from_value(json!({
+                    "id": "copy",
+                    "label": "Copy only",
+                    "action": "copy"
+                }))
+                .unwrap(),
+            ]),
+            ..Default::default()
+        }),
+    });
+    assert!(matches!(
+        session.apply_envelope(UiEnvelope {
+            window_id: WindowId(1),
+            view_id: ViewId(1),
+            generation: 1,
+            execution_id: eid,
+            sequence: 1,
+            update: patch_set,
+            single_entry_ignore_missing: false,
+        }),
+        EnvelopeOutcome::Applied { .. }
+    ));
+    let view = session.view_by_id(ViewId(1)).unwrap();
+    let key = *view.model.id_to_key.get("clip-item-1").unwrap();
+    let UiNode::Row { common, .. } = view.model.nodes.get(&key).unwrap() else {
+        panic!("expected row");
+    };
+    assert_eq!(common.context_menu.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        view.model.nodes.get(&key).unwrap().text_byte_len(),
+        "Copy only".len()
+    );
+
+    let patch_clear = UiUpdate::single_op(UiOp::PatchNode {
+        id: "clip-item-1".to_owned(),
+        patch: Box::new(NodePropsPatch {
+            context_menu: PatchField::Clear,
+            ..Default::default()
+        }),
+    });
+    assert!(matches!(
+        session.apply_envelope(UiEnvelope {
+            window_id: WindowId(1),
+            view_id: ViewId(1),
+            generation: 1,
+            execution_id: eid,
+            sequence: 2,
+            update: patch_clear,
+            single_entry_ignore_missing: false,
+        }),
+        EnvelopeOutcome::Applied { .. }
+    ));
+    let view = session.view_by_id(ViewId(1)).unwrap();
+    let UiNode::Row { common, .. } = view.model.nodes.get(&key).unwrap() else {
+        panic!("expected row");
+    };
+    assert!(common.context_menu.is_none());
+}
+
+#[test]
+fn file_drop_action_sanitizes_and_resolves_on_doc_and_nodes() {
+    let raw = json!({
+        "actions": {
+            "handleDrop": { "action": "onFiles", "payload": { "source": "doc" } }
+        },
+        "on": {
+            "fileDrop": "handleDrop"
+        },
+        "blocks": [
+            {
+                "type": "col",
+                "id": "dropzone",
+                "on": {
+                    "fileDrop": { "action": "zoneDrop", "debounceMs": 99999 }
+                },
+                "children": []
+            },
+            {
+                "type": "canvas",
+                "id": "cvs",
+                "on": {
+                    "fileDrop": "handleDrop"
+                },
+                "children": []
+            }
+        ]
+    });
+    let doc = serde_json::from_value::<UiDoc>(raw)
+        .unwrap()
+        .sanitize()
+        .expect("sanitize");
+    assert_eq!(
+        doc.resolve_action(&doc.on["fileDrop"])
+            .unwrap()
+            .action
+            .as_deref(),
+        Some("onFiles")
+    );
+    let zone_on = doc.blocks[0].on().expect("col has on");
+    let zone_spec = doc.resolve_action(&zone_on["fileDrop"]).unwrap();
+    assert_eq!(zone_spec.action.as_deref(), Some("zoneDrop"));
+    assert_eq!(zone_spec.debounce_ms, Some(5_000));
+    let cvs_on = doc.blocks[1].on().expect("canvas has on");
+    assert_eq!(
+        doc.resolve_action(&cvs_on["fileDrop"])
+            .unwrap()
+            .action
+            .as_deref(),
+        Some("onFiles")
+    );
+}

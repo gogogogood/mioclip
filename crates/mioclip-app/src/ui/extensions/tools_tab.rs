@@ -931,19 +931,20 @@ pub(super) fn tools_commands_view(params: ToolsTabParams) -> impl IntoElement {
         items_rc.with(|all| Rc::new(flatten_tools_tree(all, &col_set)))
     });
     let search_rows: Memo<Rc<Vec<ToolsTreeRow>>> = computed(move || {
-        let q = search.get().trim().to_ascii_lowercase();
+        let q = search.get().trim().to_owned();
         if q.is_empty() {
             return Rc::new(Vec::new());
         }
+        let pq = mioclip_exec::pinyin_ops::PinyinQuery::new(&q);
         items_rc.with(|all| {
             Rc::new(
                 all.iter()
                     .filter(|i| {
                         !i.separator
                             && !i.folder
-                            && (i.title.to_ascii_lowercase().contains(&q)
-                                || i.extension_name.to_ascii_lowercase().contains(&q)
-                                || i.extension_id.to_ascii_lowercase().contains(&q))
+                            && (pq.is_match(&i.title)
+                                || pq.is_match(&i.extension_name)
+                                || pq.is_match(&i.extension_id))
                     })
                     .map(|i| ToolsTreeRow {
                         item: Rc::clone(i),

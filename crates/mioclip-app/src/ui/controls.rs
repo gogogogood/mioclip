@@ -1299,7 +1299,27 @@ pub fn apple_combobox(
     width: Option<f32>,
     on_change: impl Fn(&str) + 'static,
 ) -> ComboboxElement {
-    let has_empty_opt = items.iter().any(|i| i.value.is_empty());
+    let all_items = Rc::new(items);
+    let query_sig = signal(String::new());
+    let has_empty_opt = all_items.iter().any(|i| i.value.is_empty());
+    let all_for_filter = Rc::clone(&all_items);
+    let filtered_items = move || {
+        let q = query_sig.get();
+        let pq = mioclip_exec::pinyin_ops::PinyinQuery::new(&q);
+        if pq.is_empty() {
+            return (*all_for_filter).clone();
+        }
+        all_for_filter
+            .iter()
+            .filter(|item| {
+                pq.is_match(item.title.as_ref())
+                    || pq.is_match(item.value.as_ref())
+                    || item.group.as_deref().is_some_and(|g| pq.is_match(g))
+                    || item.keywords.iter().any(|kw| pq.is_match(kw.as_ref()))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     let val_fn: Rc<dyn Fn() -> SharedString> = Rc::new(value);
     let val_prop = val_fn.clone();
     let val_item = val_fn.clone();
@@ -1309,10 +1329,16 @@ pub fn apple_combobox(
     let sc = crate::ui::surface::ui_scale();
 
     let mut cb = combobox()
-        .items(items)
+        .items(filtered_items)
         .multiple(false)
-        .filterable(true)
+        .filterable(false)
         .cleanable(clearable)
+        .on_query_change(move |q: &SharedString| {
+            query_sig.set(q.to_string());
+        })
+        .on_close(move || {
+            query_sig.set(String::new());
+        })
         .value(move || {
             let cur = val_prop();
             if cur.is_empty() && !has_empty_opt {
