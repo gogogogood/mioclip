@@ -301,6 +301,7 @@ pub(crate) fn init_tracing() {
             Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _,
         };
 
+        #[cfg(not(test))]
         if let Some(dir) = settings::local_dir() {
             mioclip_core::diag_log::init_for_local_dir(&dir);
         }
@@ -1840,5 +1841,131 @@ mod diag_layer_tests {
             ..Default::default()
         };
         assert!(v_skip.diag_logged);
+    }
+
+    #[test]
+    fn diag_log_layer_end_to_end_captures_anomalies_dedupes_filters_and_rotates() {
+        use mioclip_core::diag_log;
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        struct ResetVerbose;
+        impl Drop for ResetVerbose {
+            fn drop(&mut self) {
+                diag_log::set_verbose(false);
+            }
+        }
+        let _reset_verbose = ResetVerbose;
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("mioclip_e2e_diag_{nanos}"));
+        let local_dir = dir.join("local");
+        std::fs::create_dir_all(&local_dir).unwrap();
+        let log_path = local_dir.join("diagnostic.log");
+        let prev_path = diag_log::previous_log_path(&log_path);
+
+        diag_log::init_for_path(log_path.clone());
+        diag_log::set_verbose(false);
+
+        let settings_path = dir.join("settings.json");
+        std::fs::write(&settings_path, "{}").unwrap();
+        std::fs::write(
+            local_dir.join("secrets.json"),
+            r#"{ "demo.ext": { "apiKey": "sk-super-secret-plain-123" } }"#,
+        )
+        .unwrap();
+
+        let subscriber = tracing_subscriber::registry().with(DiagLogLayer);
+        tracing::subscriber::with_default(subscriber, || {
+            let _ = Settings::load(&settings_path);
+            tracing::warn!(
+                target: "mioclip_core::secret",
+                account = "demo.ext.apiKey",
+                error = "CryptProtectData failed (code=0x8009000b)",
+                "DPAPI protection failed, keeping plaintext"
+            );
+            tracing::error!(
+                target: "mioclip_app::updater",
+                error = "network timeout",
+                "update install_and_restart failed"
+            );
+            tracing::warn!(
+                target: "mioclip_app::backend::store",
+                diag_logged = true,
+                "should be deduped"
+            );
+            tracing::warn!(target: "mioclip_js", "js console ignored by layer");
+            tracing::warn!(target: "reqwest::connect", "external crate ignored");
+            tracing::info!(
+                target: "mioclip_app::backend::model",
+                "info hidden when verbose off"
+            );
+            diag_log::set_verbose(true);
+            tracing::info!(
+                target: "mioclip_app::backend::model",
+                "info visible when verbose on"
+            );
+            diag_log::set_verbose(false);
+            diag_log::warn(
+                "ext:demo.ext",
+                "wsConnect failed (wss://example.com/ws): handshake error",
+            );
+        });
+        diag_log::flush_log_file(&log_path);
+
+        let content = std::fs::read_to_string(&log_path).unwrap();
+        println!("=== E2E diagnostic.log ===\n{content}==========================");
+
+        assert!(content.contains("local/secrets.json contains unprotected plaintext entries"));
+        assert!(content.contains("demo.ext.apiKey"));
+        assert!(content.contains("CryptProtectData failed (code=0x8009000b)"));
+        assert!(content.contains("update install_and_restart failed"));
+        assert!(content.contains("info visible when verbose on"));
+        assert!(content.contains("wsConnect failed (wss://example.com/ws): handshake error"));
+
+        assert!(!content.contains("sk-super-secret-plain-123"));
+        assert!(!content.contains("should be deduped"));
+        assert!(!content.contains("js console ignored by layer"));
+        assert!(!content.contains("external crate ignored"));
+        assert!(!content.contains("info hidden when verbose off"));
+
+        let sys_page = diag_log::read_log_tail(
+            &log_path,
+            diag_log::DEFAULT_LOG_READ_BYTES,
+            Some("warn"),
+            Some("mioclip"),
+            None,
+        )
+        .unwrap();
+        let sys_scopes: Vec<&str> = sys_page.lines.iter().map(|l| l.scope.as_str()).collect();
+        assert_eq!(sys_scopes, vec!["settings", "secret", "updater"]);
+
+        let ext_page = diag_log::read_log_tail(
+            &log_path,
+            diag_log::DEFAULT_LOG_READ_BYTES,
+            Some("warn"),
+            Some("ext:demo.ext"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(ext_page.lines.len(), 1);
+        assert!(ext_page.lines[0].text.contains("wsConnect failed"));
+
+        diag_log::init_for_path(log_path.clone());
+        assert!(!log_path.exists());
+        assert!(prev_path.exists());
+        let prev_page = diag_log::read_log_tail(
+            &prev_path,
+            diag_log::DEFAULT_LOG_READ_BYTES,
+            Some("warn"),
+            Some("mioclip"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(prev_page.lines.len(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
