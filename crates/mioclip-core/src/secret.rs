@@ -375,10 +375,7 @@ pub fn unprotect_scoped_secret(scope: &str, stored: &str) -> Option<String> {
             None
         }
     } else {
-        #[cfg(not(target_os = "linux"))]
-        tracing::warn!(scope, "using unprotected plaintext scoped secret");
-        #[cfg(target_os = "linux")]
-        tracing::debug!(scope, "using unprotected plaintext scoped secret");
+        let _ = scope;
         Some(stored.to_string())
     }
 }
@@ -467,7 +464,30 @@ mod win_dpapi {
 
     const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
 
+    #[cfg(test)]
+    thread_local! {
+        static FORCE_PROTECT_ERR: std::cell::RefCell<Option<String>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    #[cfg(test)]
+    pub fn with_forced_protect_error<R>(err: &str, f: impl FnOnce() -> R) -> R {
+        struct Guard(Option<String>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                FORCE_PROTECT_ERR.with(|slot| *slot.borrow_mut() = self.0.take());
+            }
+        }
+        let prev = FORCE_PROTECT_ERR.with(|slot| slot.replace(Some(err.to_owned())));
+        let _guard = Guard(prev);
+        f()
+    }
+
     pub fn protect(data: &[u8], entropy: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        #[cfg(test)]
+        if let Some(err) = FORCE_PROTECT_ERR.with(|slot| slot.borrow().clone()) {
+            return Err(err);
+        }
         let in_blob = DataBlob {
             cb_data: data.len() as u32,
             pb_data: data.as_ptr() as *mut u8,
@@ -737,5 +757,115 @@ mod tests {
             unprotect_scoped_secret("ext.a", "raw-plaintext"),
             Some("raw-plaintext".to_string())
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn simulate_dpapi_failure_fallback_and_diag_logging() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        #[derive(Default)]
+        struct TestVisitor {
+            message: Option<String>,
+            fields: Vec<String>,
+        }
+
+        impl tracing::field::Visit for TestVisitor {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if field.name() == "message" {
+                    self.message = Some(value.to_owned());
+                } else {
+                    self.fields.push(format!("{}={value}", field.name()));
+                }
+            }
+
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.message = Some(format!("{value:?}"));
+                } else {
+                    self.fields.push(format!("{}={value:?}", field.name()));
+                }
+            }
+        }
+
+        struct TestDiagLayer;
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for TestDiagLayer {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _ctx: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                if *event.metadata().level() != tracing::Level::WARN {
+                    return;
+                }
+                let mut v = TestVisitor::default();
+                event.record(&mut v);
+                let msg = match (v.message, v.fields.is_empty()) {
+                    (Some(m), true) => m,
+                    (Some(m), false) => format!("{m} ({})", v.fields.join(", ")),
+                    (None, false) => v.fields.join(", "),
+                    (None, true) => String::new(),
+                };
+                if !msg.is_empty() {
+                    crate::diag_log::log_entry("WARN", "secret", &msg);
+                }
+            }
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("mioclip_sim_secret_{nanos}"));
+        let log_path = dir.join("diagnostic.log");
+        crate::diag_log::init_for_path(log_path.clone());
+        crate::diag_log::set_verbose(false);
+
+        let subscriber = tracing_subscriber::registry().with(TestDiagLayer);
+        let plain_json = r#"{"keys":{"p_default":"sk-secret-999"}}"#;
+        tracing::subscriber::with_default(subscriber, || {
+            let (saved_scoped, saved_named) = win_dpapi::with_forced_protect_error(
+                "CryptProtectData failed (code=0x8009000b)",
+                || {
+                    let s = protect_scoped_secret(
+                        "ext:com.mioclip.extension.ai-rewrite",
+                        "ai_rewrite_secrets_v2",
+                        plain_json,
+                    )
+                    .unwrap();
+                    let n = protect_named_secret(
+                        "com.mioclip.extension.ai-rewrite.apiKey",
+                        "sk-secret-999",
+                    );
+                    (s, n)
+                },
+            );
+            assert_eq!(saved_scoped, plain_json);
+            assert_eq!(saved_named, "sk-secret-999");
+
+            let read_plain =
+                unprotect_scoped_secret("ext:com.mioclip.extension.ai-rewrite", &saved_scoped);
+            assert_eq!(read_plain, Some(saved_scoped));
+
+            let bad_cipher = unprotect_scoped_secret(
+                "ext:com.mioclip.extension.ai-rewrite",
+                "dpapi-scoped:AAAA",
+            );
+            assert!(bad_cipher.is_none());
+        });
+
+        crate::diag_log::flush_log_file(&log_path);
+        let content = std::fs::read_to_string(&log_path).unwrap();
+        println!("=== SIMULATED diagnostic.log ===\n{content}================================");
+
+        assert!(content.contains("scoped DPAPI protection failed, falling back to plaintext"));
+        assert!(content.contains("DPAPI protection failed, keeping plaintext"));
+        assert!(content.contains("CryptProtectData failed (code=0x8009000b)"));
+        assert!(!content.contains("using unprotected plaintext scoped secret"));
+        assert!(content.contains("scoped DPAPI decryption failed"));
+        assert!(content.contains("CryptUnprotectData failed"));
+        assert!(!content.contains("sk-secret-999"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
