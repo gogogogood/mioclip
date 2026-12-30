@@ -149,6 +149,7 @@ pub struct ActionBarState {
     pub rev: u32,
     pub place: BarPlace,
     pub labels: Vec<ActionOffer>,
+    pub is_tools_bar: bool,
     pub work_area: Option<[f32; 4]>,
 }
 
@@ -181,6 +182,7 @@ impl Default for ActionBarState {
             rev: 0,
             place: BarPlace::Below,
             labels: Vec::new(),
+            is_tools_bar: false,
             work_area: None,
         }
     }

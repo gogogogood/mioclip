@@ -189,6 +189,7 @@ fn overlay_layout_keeps_pill_stationary_and_flips_on_work_area() {
                 ],
             ),
         ],
+        is_tools_bar: false,
         work_area: Some([0.0, 0.0, 1280.0, 720.0]),
     };
 
@@ -403,6 +404,7 @@ fn overflow_collapse_count_width_and_action_lookup() {
         rev: 1,
         place: BarPlace::Below,
         labels: collapsed,
+        is_tools_bar: false,
         work_area: Some([0.0, 0.0, 1280.0, 720.0]),
     };
     assert_eq!(find_menu_action(&st, 5).unwrap().0, "A5");
@@ -446,6 +448,7 @@ fn main_pill_clamps_horizontally_within_work_area() {
         rev: 1,
         place: BarPlace::Below,
         labels: labels.clone(),
+        is_tools_bar: false,
         work_area: Some([0.0, 25.0, 1280.0, 720.0]),
     };
     let lo_left = compute_overlay_layout(&left_edge, &[]);

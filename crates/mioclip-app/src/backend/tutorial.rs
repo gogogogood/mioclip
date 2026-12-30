@@ -275,7 +275,7 @@ pub(super) fn try_deliver_tools_bar(
         label_json(&crate::i18n::t("Current Time"), "clock"),
         label_json(&crate::i18n::t("Quick Tip"), "lightbulb"),
     ];
-    let bar_h = f64::from(m.prefs.bar_size.height_px() * m.prefs.ui_scale.factor());
+    let bar_h = f64::from(m.prefs.tools_bar_size.height_px() * m.prefs.ui_scale.factor());
     let (adj_y, place_str) = match work_area {
         Some([_, wt, _, wb]) => {
             if y - bar_h - 10.0 >= f64::from(wt) + 4.0 {
@@ -305,6 +305,7 @@ pub(super) fn try_deliver_tools_bar(
         "place": place_str,
         "labels": labels,
         "rev": rev,
+        "isToolsBar": true,
         "workArea": work_area,
     })
     .to_string();

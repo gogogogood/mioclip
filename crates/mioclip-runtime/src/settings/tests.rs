@@ -286,6 +286,7 @@ fn save_then_load_is_the_identity() {
         click_feedback: ClickFeedback::Off,
         tooltip_speed: TooltipSpeed::Fast,
         bar_size: BarSize::Large,
+        tools_bar_size: BarSize::Compact,
         bar_max_items: 10,
         ui_scale: UiScale::Scale120,
         cloud_provider: CloudProvider::S3,
@@ -638,6 +639,50 @@ fn bar_size_serializes_as_integer_enum_in_locals() {
 
     let (bad_str, w2) = Settings::from_value(&json!({ "bar size": "large" }));
     assert_eq!(bad_str.bar_size, BarSize::Normal);
+    assert_eq!(w2.len(), 1);
+}
+
+#[test]
+fn tools_bar_size_serializes_independently_in_locals() {
+    let def = Settings::default();
+    assert_eq!(def.tools_bar_size, BarSize::Normal);
+    assert_eq!(def.to_value()["tools bar size"], json!(1));
+    assert!(def.sync_value().get("tools bar size").is_none());
+    assert_eq!(def.local_value()["tools bar size"], json!(1));
+
+    let (parsed, w) = Settings::from_value(&json!({ "bar size": 0, "tools bar size": 3 }));
+    assert!(w.is_empty());
+    assert_eq!(parsed.bar_size, BarSize::Compact);
+    assert_eq!(parsed.tools_bar_size, BarSize::ExtraLarge);
+
+    let dir = std::env::temp_dir().join("mioclip-settings-tools-bar-size-local");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let saved = Settings {
+        bar_size: BarSize::Compact,
+        tools_bar_size: BarSize::Large,
+        ..Settings::default()
+    };
+    saved.save(&path).unwrap();
+    let local_raw: Value =
+        serde_json::from_slice(&std::fs::read(Settings::locals_path(&path)).unwrap()).unwrap();
+    assert_eq!(local_raw["bar size"], json!(0));
+    assert_eq!(local_raw["tools bar size"], json!(2));
+    let shared_raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(shared_raw.get("tools bar size").is_none());
+    let (reloaded, rw) = Settings::load(&path);
+    assert!(rw.is_empty());
+    assert_eq!(reloaded.bar_size, BarSize::Compact);
+    assert_eq!(reloaded.tools_bar_size, BarSize::Large);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (bad_num, w1) = Settings::from_value(&json!({ "tools bar size": 9 }));
+    assert_eq!(bad_num.tools_bar_size, BarSize::Normal);
+    assert_eq!(w1.len(), 1);
+
+    let (bad_str, w2) = Settings::from_value(&json!({ "tools bar size": "large" }));
+    assert_eq!(bad_str.tools_bar_size, BarSize::Normal);
     assert_eq!(w2.len(), 1);
 }
 

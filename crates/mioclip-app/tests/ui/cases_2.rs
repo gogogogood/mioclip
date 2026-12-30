@@ -334,6 +334,7 @@ fn show_image_e2e_local_file_data_uri_svg_4096_limit_and_async_copy() -> Result<
             rev: 1,
             place: BarPlace::Below,
             labels: Vec::new(),
+            is_tools_bar: false,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         });
         let result: Signal<Option<ResultBubbleState>> = signal(None);
@@ -1057,6 +1058,7 @@ fn toolbar_overflow_setting_and_dispatch() -> Result<(), String> {
             rev: 1,
             place: BarPlace::Below,
             labels: collapsed.clone(),
+            is_tools_bar: false,
             work_area: Some([0.0, 0.0, 1280.0, 720.0]),
         });
         let result: Signal<Option<ResultBubbleState>> = signal(None);

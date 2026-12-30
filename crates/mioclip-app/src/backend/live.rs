@@ -3858,6 +3858,7 @@ pub(super) fn trigger_tools_bar_with_source(
         "place": place,
         "labels": labels,
         "rev": rev,
+        "isToolsBar": true,
         "workArea": work_area,
     })
     .to_string();

@@ -436,6 +436,8 @@ pub struct Settings {
     pub tooltip_speed: TooltipSpeed,
     /// Toolbar display size preset: 0 = Compact (36px), 1 = Standard (40px, default), 2 = Large (44px), 3 = Extra Large (48px).
     pub bar_size: BarSize,
+    /// Independent Tools Bar display size preset (stored in `local/locals.json`).
+    pub tools_bar_size: BarSize,
     /// Maximum visible toolbar items before collapsing overflow into `...` (0 = unlimited, or 4..=30; stored in `local/locals.json`).
     pub bar_max_items: u32,
     /// Overall UI display scale multiplier: 0 = 100% (default), 1 = 110%, 2 = 120%, 3 = 130%, 4 = 140%, 5 = 150% (stored in `local/locals.json`).
@@ -529,6 +531,7 @@ impl Default for Settings {
             click_feedback: ClickFeedback::default(),
             tooltip_speed: TooltipSpeed::default(),
             bar_size: BarSize::default(),
+            tools_bar_size: BarSize::default(),
             bar_max_items: 0,
             ui_scale: UiScale::default(),
             cloud_provider: CloudProvider::default(),
@@ -581,6 +584,7 @@ const KNOWN: &[&str] = &[
     "click feedback",
     "tooltip speed",
     "bar size",
+    "tools bar size",
     "bar max items",
     "ui scale",
     "cloud provider",
@@ -1320,6 +1324,25 @@ impl Settings {
             )),
         }
 
+        match map.get("tools bar size") {
+            None => {}
+            Some(Value::Number(n)) => match n
+                .as_u64()
+                .and_then(|v| u8::try_from(v).ok())
+                .and_then(BarSize::from_u8)
+            {
+                Some(size) => settings.tools_bar_size = size,
+                None => warnings.push(format!(
+                    "\"tools bar size\" should be 0 (Compact), 1 (Normal), 2 (Large) or 3 (ExtraLarge), found {n}; using {}",
+                    settings.tools_bar_size.as_u8()
+                )),
+            },
+            Some(other) => warnings.push(format!(
+                "\"tools bar size\" should be an integer, found {other}; using {}",
+                settings.tools_bar_size.as_u8()
+            )),
+        }
+
         match map.get("bar max items") {
             None => {}
             Some(Value::Number(n)) => match n
@@ -1484,6 +1507,7 @@ impl Settings {
             "click feedback": self.click_feedback.as_u8(),
             "tooltip speed": self.tooltip_speed.as_u8(),
             "bar size": self.bar_size.as_u8(),
+            "tools bar size": self.tools_bar_size.as_u8(),
             "bar max items": self.bar_max_items,
             "ui scale": self.ui_scale.as_u8(),
             "cloud provider": self.cloud_provider.as_u8(),

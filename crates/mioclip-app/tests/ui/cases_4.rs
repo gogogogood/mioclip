@@ -175,6 +175,7 @@ fn loading_pill_replaces_bar_blocks_submenu_and_cancels_cleanly() -> Result<(), 
             x: 320.0,
             y: 80.0,
             place: BarPlace::Below,
+            is_tools_bar: false,
             work_area: Some([0.0, 0.0, 1280.0, 720.0]),
             labels: vec![translate_offer.clone(), folder_offer],
         });

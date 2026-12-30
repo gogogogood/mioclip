@@ -202,7 +202,11 @@ where
                             };
                             let cf = snap.click_feedback;
                             let ts = snap.tooltip_speed;
-                            let bs = snap.bar_size;
+                            let bs = if is_tools {
+                                snap.tools_bar_size
+                            } else {
+                                snap.bar_size
+                            };
                             let max_items = snap.bar_max_items;
                             let actions = collapse_overflow_actions(
                                 &actions,

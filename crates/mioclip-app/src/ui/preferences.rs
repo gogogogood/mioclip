@@ -1312,7 +1312,7 @@ where
                         .justify_between()
                         .py_3()
                         .child(
-                            text(|| t_owned("Toolbar size"))
+                            text(|| t_owned("Action bar size"))
                                 .text_size(px(13.0))
                                 .text_color(move || theme().foreground),
                         )
@@ -1332,10 +1332,49 @@ where
                                             SelectItem::new("3", t_owned("Extra Large")),
                                         ],
                                         move || SharedString::from(gs_s().bar_size.to_string()),
-                                        move || t_owned("Toolbar size"),
+                                        move || t_owned("Action bar size"),
                                         false,
                                         Some(140.0),
                                         move |next| ch_s("barSize", next, true),
+                                    )
+                                })
+                            }
+                        })),
+                )
+                .child(pref_divider())
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .py_3()
+                        .child(
+                            text(|| t_owned("Tools bar size"))
+                                .text_size(px(13.0))
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(dynamic({
+                            let gs_tsz = gs_cfb.clone();
+                            let ch_tsz = ch_cfb.clone();
+                            move || {
+                                let _ = crate::i18n::language();
+                                let gs_s = gs_tsz.clone();
+                                let ch_s = ch_tsz.clone();
+                                untracked(move || {
+                                    apple_select(
+                                        vec![
+                                            SelectItem::new("0", t_owned("Compact")),
+                                            SelectItem::new("1", t_owned("Standard")),
+                                            SelectItem::new("2", t_owned("Large")),
+                                            SelectItem::new("3", t_owned("Extra Large")),
+                                        ],
+                                        move || {
+                                            SharedString::from(gs_s().tools_bar_size.to_string())
+                                        },
+                                        move || t_owned("Tools bar size"),
+                                        false,
+                                        Some(140.0),
+                                        move |next| ch_s("toolsBarSize", next, true),
                                     )
                                 })
                             }

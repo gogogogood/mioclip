@@ -368,6 +368,8 @@ pub struct AppSnapshot {
     pub tooltip_speed: u8,
     #[serde(default = "default_bar_size")]
     pub bar_size: u8,
+    #[serde(default = "default_bar_size")]
+    pub tools_bar_size: u8,
     #[serde(default)]
     pub bar_max_items: u32,
     #[serde(default)]
@@ -502,6 +504,7 @@ impl Default for AppSnapshot {
             click_feedback: 1,
             tooltip_speed: 3,
             bar_size: 1,
+            tools_bar_size: 1,
             bar_max_items: 0,
             ui_scale: 0,
             cloud_provider: 0,
@@ -557,6 +560,8 @@ pub struct BarPayload {
     pub place: Option<String>,
     #[serde(default)]
     pub labels: Vec<ActionOffer>,
+    #[serde(default)]
+    pub is_tools_bar: bool,
     #[serde(default)]
     pub work_area: Option<[f32; 4]>,
 }

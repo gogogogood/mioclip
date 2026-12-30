@@ -636,6 +636,7 @@ pub fn action_toolbar_preview(
         rev: 1,
         place: BarPlace::Below,
         labels: actions.clone(),
+        is_tools_bar: false,
         work_area: None,
     };
 

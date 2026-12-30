@@ -274,7 +274,11 @@ pub fn mioclip_shell(cfg: ShellConfig) -> impl IntoElement {
         let is_loading_pill = loading_pill_active.get();
         let (cur_bar_size, cur_ui_scale) = snapshot.with(|s| {
             (
-                s.bar_size,
+                if st.is_tools_bar {
+                    s.tools_bar_size
+                } else {
+                    s.bar_size
+                },
                 mioclip_runtime::settings::UiScale::factor_for_u8(s.ui_scale),
             )
         });

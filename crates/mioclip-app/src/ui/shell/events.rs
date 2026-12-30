@@ -122,6 +122,7 @@ pub(crate) fn parse_toolbar_event(raw: &str) -> ToolbarEvent {
                 rev: payload.rev,
                 place: BarPlace::parse(payload.place.as_deref()),
                 labels: payload.labels,
+                is_tools_bar: payload.is_tools_bar,
                 work_area: payload.work_area,
             })
         }
@@ -371,5 +372,25 @@ pub(super) fn set_macos_dock_visible(visible: bool) -> bool {
     {
         let _ = visible;
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_toolbar_event_tracks_is_tools_bar_flag() {
+        let tools_json = r#"{"x":10,"y":20,"rev":3,"place":"above","labels":[],"isToolsBar":true}"#;
+        match parse_toolbar_event(tools_json) {
+            ToolbarEvent::Show(st) => assert!(st.is_tools_bar),
+            other => panic!("expected Show, got {other:?}"),
+        }
+
+        let action_json = r#"{"x":10,"y":20,"rev":4,"place":"below","labels":[]}"#;
+        match parse_toolbar_event(action_json) {
+            ToolbarEvent::Show(st) => assert!(!st.is_tools_bar),
+            other => panic!("expected Show, got {other:?}"),
+        }
     }
 }

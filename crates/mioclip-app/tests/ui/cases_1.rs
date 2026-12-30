@@ -1270,6 +1270,7 @@ mioclip.fetch({url_json}, {{
             rev: 1,
             place: BarPlace::Below,
             labels: Vec::new(),
+            is_tools_bar: false,
             work_area: Some([0.0, 0.0, 1920.0, 1080.0]),
         });
         let result: Signal<Option<ResultBubbleState>> = signal(None);

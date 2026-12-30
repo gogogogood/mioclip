@@ -132,7 +132,11 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                         let (cur_bar_size, cur_bar_max_items, cur_ui_scale) = snapshot
                             .with_untracked(|s| {
                                 (
-                                    s.bar_size,
+                                    if next_st.is_tools_bar {
+                                        s.tools_bar_size
+                                    } else {
+                                        s.bar_size
+                                    },
                                     s.bar_max_items,
                                     mioclip_runtime::settings::UiScale::factor_for_u8(s.ui_scale),
                                 )
@@ -241,9 +245,14 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                         }
                         let already_showing_result =
                             result_state.with_untracked(|cur| cur.is_some());
+                        let is_tools_bar = bar_state.with_untracked(|st| st.is_tools_bar);
                         let (cur_bar_size, cur_ui_scale) = snapshot.with_untracked(|s| {
                             (
-                                s.bar_size,
+                                if is_tools_bar {
+                                    s.tools_bar_size
+                                } else {
+                                    s.bar_size
+                                },
                                 mioclip_runtime::settings::UiScale::factor_for_u8(s.ui_scale),
                             )
                         });
@@ -508,7 +517,16 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                                         ctrl_content.clone(),
                                         move || snapshot.with(|s| s.click_feedback),
                                         move || snapshot.with(|s| s.tooltip_speed),
-                                        move || snapshot.with(|s| s.bar_size),
+                                        move || {
+                                            let is_tools = bar_state.with(|st| st.is_tools_bar);
+                                            snapshot.with(|s| {
+                                                if is_tools {
+                                                    s.tools_bar_size
+                                                } else {
+                                                    s.bar_size
+                                                }
+                                            })
+                                        },
                                         move || {
                                             mioclip_runtime::settings::UiScale::factor_for_u8(
                                                 snapshot.with(|s| s.ui_scale),
@@ -939,10 +957,15 @@ pub(super) fn build_apply_toolbar_event(ctx: OverlayEventCtx) -> Rc<dyn Fn(Toolb
                             continue;
                         }
                         if let Some((cx, cy)) = b_guard.cursor_pos_dip() {
-                            let cur_rev = bar_state.with_untracked(|s| s.rev);
+                            let (cur_rev, is_tools_bar) =
+                                bar_state.with_untracked(|s| (s.rev, s.is_tools_bar));
                             let (cur_bar_size, cur_ui_scale) = snapshot.with_untracked(|s| {
                                 (
-                                    s.bar_size,
+                                    if is_tools_bar {
+                                        s.tools_bar_size
+                                    } else {
+                                        s.bar_size
+                                    },
                                     mioclip_runtime::settings::UiScale::factor_for_u8(s.ui_scale),
                                 )
                             });
