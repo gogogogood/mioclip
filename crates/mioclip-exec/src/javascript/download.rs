@@ -97,6 +97,11 @@ pub(super) fn parse_content_range_total(header: &str) -> Option<u64> {
     (total > 0).then_some(total)
 }
 
+fn is_mirror_proxy_url(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    low.contains("/https://") || low.contains("/http://")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_segmented_download(
     url: &str,
@@ -404,6 +409,7 @@ pub(super) fn execute_single_download(
 
     let progress = ProgressReporter::new(on_progress);
     let can_segment = threads > 1
+        && !is_mirror_proxy_url(trimmed_url)
         && fetch_opts.method == "GET"
         && fetch_opts.body.is_none()
         && fetch_opts.body_file.is_none()
@@ -570,7 +576,7 @@ pub(super) fn execute_download_with_candidates(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_content_range_total;
+    use super::{is_mirror_proxy_url, parse_content_range_total};
 
     #[test]
     fn parse_content_range_total_validates_headers() {
@@ -582,5 +588,19 @@ mod tests {
         assert_eq!(parse_content_range_total("bytes 0-0/*"), None);
         assert_eq!(parse_content_range_total("bytes 0-0/0"), None);
         assert_eq!(parse_content_range_total("invalid"), None);
+    }
+
+    #[test]
+    fn is_mirror_proxy_url_detects_wrapped_proxy_urls() {
+        assert!(is_mirror_proxy_url(
+            "https://gh-proxy.com/https://github.com/kevinzhow/mili-tts/releases/download/v0.2.0/mili-tts-zh-suqing-q8_0.gguf"
+        ));
+        assert!(is_mirror_proxy_url(
+            "https://gh-proxy.org/https://github.com/mioclip/mioclip-extensions/releases/download/mili-tts-v0.1.0/mili-tts-cli-windows-x64.zip"
+        ));
+        assert!(!is_mirror_proxy_url(
+            "https://github.com/kevinzhow/mili-tts/releases/download/v0.2.0/mili-tts-zh-suqing-q8_0.gguf"
+        ));
+        assert!(!is_mirror_proxy_url("http://127.0.0.1:8080/file.bin"));
     }
 }
