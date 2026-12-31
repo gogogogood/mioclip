@@ -1,6 +1,8 @@
 name: Build Personal CPU-NoTray MioClip
 
 on:
+  push:
+    tags: ['personal-warp-v*']
   workflow_dispatch:
 
 permissions:
@@ -84,14 +86,14 @@ jobs:
           retention-days: 14
 
       - name: Publish personal prerelease
+        if: startsWith(github.ref, 'refs/tags/personal-warp-v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "personal-cpu-notray-v0.8.0"
-          gh release view $tag --repo ${{ github.repository }} 2>$null
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag --repo gogogogood/mioclip 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release delete $tag --repo ${{ github.repository }} --yes --cleanup-tag
-            if ($LASTEXITCODE) { throw "failed to delete old release" }
+            gh release delete $tag --repo gogogogood/mioclip --yes --cleanup-tag
           }
-          gh release create $tag personal-out/* --repo ${{ github.repository }} --target ${{ github.sha }} --prerelease --title "MioClip 0.8.0 CPU渲染 + 隐藏托盘图标个人版" --notes "个人自编译版（基于 mioclip v0.8.0，与上游无关）：`n- NSH 强制使用 WARP（CPU 软件光栅）渲染，独显显存占用为 0。`n- 设置 -> 启动与系统 新增「隐藏托盘图标」开关（本机私有配置，不同步）。`n- 隐藏托盘图标后，双击 MioClip.exe 即可唤出主窗口重新开启。`n- 已禁用指向官方仓库的自动更新，不会被官方热更新覆盖。`n- 安装版（setup.exe）和便携版（zip，需连同 nsh/ 目录一起使用）均已提供。"
-          if ($LASTEXITCODE) { throw "gh release failed" }
+          gh release create $tag personal-out/* --repo gogogogood/mioclip --target ${ github.sha } --prerelease --title "MioClip 0.8.0 CPU+NoTray personal build" --notes "Personal custom build of MioClip 0.8.0: NSH forced to WARP (CPU software rasterizer) with 0 dedicated VRAM; added Hide tray icon toggle in Preferences (stored locally, not synced); double-click MioClip.exe to reopen main window while tray icon is hidden; official auto-update disabled."
+          if ($LASTEXITCODE -ne 0) { throw "gh release failed" }
