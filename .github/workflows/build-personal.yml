@@ -1,0 +1,97 @@
+name: Build Personal CPU-NoTray MioClip
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RUST_MIN_STACK: "268435456"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: "symbols"
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Exclude build dirs from Windows Defender
+        run: |
+          foreach ($p in @($env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", $env:RUNNER_TEMP)) {
+            Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue
+          }
+
+      - name: Setup Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Configure lld-link
+        run: |
+          $lld = (Get-Command lld-link -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $lld -and (Test-Path 'C:\Program Files\LLVM\bin\lld-link.exe')) {
+            $lld = 'C:\Program Files\LLVM\bin\lld-link.exe'
+          }
+          if ($lld) {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lld" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          shared-key: "mioclip-personal-cpu-notray"
+          cache-all-crates: true
+
+      - name: Ensure Inno Setup
+        run: |
+          $hasIscc = (Get-Command iscc -ErrorAction SilentlyContinue) -or
+            (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe') -or
+            (Test-Path 'C:\Program Files\Inno Setup 6\ISCC.exe')
+          if (-not $hasIscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { throw 'Failed to install Inno Setup' }
+          }
+
+      - name: Vendor and patch NSH to force WARP CPU rendering
+        run: python scripts/patch-warp.py
+
+      - name: Build release exe + zip + setup.exe
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+
+      - name: Verify vendored WARP crate was compiled
+        run: cargo tree -p mioclip-app -i nsh-platform-windows
+
+      - name: Rename artifacts with personal suffix
+        run: |
+          New-Item -ItemType Directory -Force -Path personal-out | Out-Null
+          Get-ChildItem release -File | ForEach-Object {
+            $newName = $_.Name -replace 'MioClip-([0-9.]+)-windows-x86_64', 'MioClip-$1-cpu-notray-windows-x86_64'
+            Copy-Item $_.FullName (Join-Path personal-out $newName) -Force
+          }
+          Get-ChildItem personal-out
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mioclip-cpu-notray-windows
+          path: personal-out/*
+          retention-days: 14
+
+      - name: Publish personal prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "personal-cpu-notray-v0.8.0"
+          gh release view $tag --repo ${{ github.repository }} 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete $tag --repo ${{ github.repository }} --yes --cleanup-tag
+            if ($LASTEXITCODE) { throw "failed to delete old release" }
+          }
+          gh release create $tag personal-out/* --repo ${{ github.repository }} --target ${{ github.sha }} --prerelease --title "MioClip 0.8.0 CPU渲染 + 隐藏托盘图标个人版" --notes "个人自编译版（基于 mioclip v0.8.0，与上游无关）：`n- NSH 强制使用 WARP（CPU 软件光栅）渲染，独显显存占用为 0。`n- 设置 -> 启动与系统 新增「隐藏托盘图标」开关（本机私有配置，不同步）。`n- 隐藏托盘图标后，双击 MioClip.exe 即可唤出主窗口重新开启。`n- 已禁用指向官方仓库的自动更新，不会被官方热更新覆盖。`n- 安装版（setup.exe）和便携版（zip，需连同 nsh/ 目录一起使用）均已提供。"
+          if ($LASTEXITCODE) { throw "gh release failed" }
